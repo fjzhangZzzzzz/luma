@@ -141,6 +141,18 @@ Each confirmed request can disclose up to 12 pending titles, their resolution, p
 
 ### After preview
 
+To review deliveries before indexing, pass `-staging DIRECTORY` on the native
+server. Use a dedicated flat directory outside all library roots and mounts.
+Only a trusted receiver should publish finished files here, using atomic
+rename and a fresh modification time. Never reuse the same size and timestamp
+for a replacement. Identity uses the directory, target name, size and mtime,
+without hashing video contents. Keep hard links and mount aliases out.
+The loopback review dialog offers inline browser playback for a matching
+approved, accepted delivery. Reload the queue after delivery. Playback depends
+on browser codec support. Staging decisions apply only to that staged version.
+They never import files, change library recommendations or expose videos to
+paired clients. The server only reads this directory.
+
 On the loopback review page, filter the queue by stage, code or title. When an
 accepted target matches exactly one playable file, verify its content in the
 player and return to the original candidate. Keep, archive and mark for upgrade

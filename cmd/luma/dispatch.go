@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"time"
 )
@@ -54,64 +55,7 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 		return e
 	}
 	registerPreviewDecisions(mux, db)
-	mux.HandleFunc("GET /api/v1/dispatch", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		rows, e := db.QueryContext(r.Context(), "SELECT candidate,source_id,target,status,at, EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=dispatch_outbox.candidate AND e.action='dispatch-reconciled') FROM dispatch_outbox ORDER BY at DESC")
-		if e != nil {
-			w.WriteHeader(500)
-			return
-		}
-		defer rows.Close()
-		type record struct {
-			acquisitionMatch
-			previewDecision
-			CanReconcile bool `json:"canReconcile,omitempty"`
-			Reconciled   bool `json:"reconciled,omitempty"`
-			dispatchPayload
-			ID     int64  `json:"id"`
-			Status string `json:"status"`
-			At     int64  `json:"at"`
-		}
-		result := []record{}
-		for rows.Next() {
-			var v record
-			if e = rows.Scan(&v.ID, &v.SourceID, &v.Target, &v.Status, &v.At, &v.Reconciled); e != nil {
-				w.WriteHeader(500)
-				return
-			}
-			v.CanReconcile = enabled && v.Status == "unknown" && localAdminRequest(r)
-			result = append(result, v)
-		}
-		if rows.Err() != nil {
-			w.WriteHeader(500)
-			return
-		}
-		matches, err := acquisitionIndex(db)
-		if err != nil {
-			w.WriteHeader(500)
-			return
-		}
-		var decisions map[previewKey]previewDecision
-		if localAdminRequest(r) {
-			decisions, err = readDecisions(db)
-			if err != nil {
-				w.WriteHeader(500)
-				return
-			}
-		}
-		for i, v := range result {
-			if v.Status == "accepted" {
-				match := matches[v.Target]
-				result[i].acquisitionMatch = match
-				if decisions != nil && match.MediaID != "" {
-					result[i].previewDecision = decisions[previewKey{v.ID, match.MediaID}]
-					result[i].CanDecide = true
-				}
-			}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(result)
-	})
+	registerDispatchHistory(mux, db, enabled, nil)
 	if !enabled {
 		return nil
 	}
@@ -278,4 +222,83 @@ func (v *dispatchRequest) decode(d *json.Decoder) bool {
 	delete(fields, "revision")
 	tok, e = d.Token()
 	return e == nil && tok == json.Delim('}') && len(fields) == 0 && d.Decode(new(any)) == io.EOF
+}
+
+func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, root *os.Root) {
+	if root != nil {
+		registerStaging(mux, db, root)
+	}
+	mux.HandleFunc("GET /api/v1/dispatch", func(w http.ResponseWriter, r *http.Request) {
+		if root != nil && !localAdminRequest(r) {
+			w.WriteHeader(403)
+			return
+		}
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		rows, e := db.QueryContext(r.Context(), "SELECT candidate,source_id,target,status,at, EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=dispatch_outbox.candidate AND e.action='dispatch-reconciled'), EXISTS(SELECT 1 FROM candidates c WHERE c.id=dispatch_outbox.candidate AND c.status='approved') FROM dispatch_outbox ORDER BY at DESC")
+		if e != nil {
+			w.WriteHeader(500)
+			return
+		}
+		defer rows.Close()
+		type record struct {
+			approved bool
+			acquisitionMatch
+			previewDecision
+			Staged       *stagedMedia `json:"staged,omitempty"`
+			CanReconcile bool         `json:"canReconcile,omitempty"`
+			Reconciled   bool         `json:"reconciled,omitempty"`
+			dispatchPayload
+			ID     int64  `json:"id"`
+			Status string `json:"status"`
+			At     int64  `json:"at"`
+		}
+		result := []record{}
+		for rows.Next() {
+			var v record
+			if e = rows.Scan(&v.ID, &v.SourceID, &v.Target, &v.Status, &v.At, &v.Reconciled, &v.approved); e != nil {
+				w.WriteHeader(500)
+				return
+			}
+			v.CanReconcile = enabled && v.Status == "unknown" && localAdminRequest(r)
+			result = append(result, v)
+		}
+		if rows.Err() != nil {
+			w.WriteHeader(500)
+			return
+		}
+		matches, err := acquisitionIndex(db)
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		var decisions map[previewKey]previewDecision
+		if localAdminRequest(r) {
+			decisions, err = readDecisions(db)
+			if err != nil {
+				w.WriteHeader(500)
+				return
+			}
+		}
+		for i, v := range result {
+			if v.Status == "accepted" {
+				if root != nil && decisions != nil && v.approved {
+					if id, ok := stagingID(root, v.Target); ok {
+						d := decisions[previewKey{v.ID, id}]
+						d.CanDecide = true
+						result[i].Staged = &stagedMedia{id, d}
+					}
+				}
+				match := matches[v.Target]
+				result[i].acquisitionMatch = match
+				if decisions != nil && match.MediaID != "" {
+					result[i].previewDecision = decisions[previewKey{v.ID, match.MediaID}]
+					result[i].CanDecide = true
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(result)
+	})
 }
