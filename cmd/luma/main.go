@@ -295,7 +295,16 @@ func main() {
 	model := flag.String("translate-model", "", "translation model")
 	limit := flag.Int("translate-limit", 0, "maximum new translations on startup, default cache only")
 	external := flag.Bool("allow-remote-translation", false, "permit plot text to be sent to configured HTTPS endpoint")
+	secureAddr := flag.String("https-addr", "", "optional dedicated Web TLS listen address")
+	secureHost := flag.String("https-host", "", "exact public HTTPS web authority")
+	cert := flag.String("tls-cert", "", "TLS certificate chain path")
+	keyFile := flag.String("tls-key", "", "TLS private key path")
+	feedURL := flag.String("discover-url", "", "optional trusted candidate JSON subscription URL")
+	every := flag.Duration("discover-every", 0, "poll period (minimum 15m), default once at startup")
 	flag.Parse()
+	if *every != 0 && (*feedURL == "" || *every < 15*time.Minute || *indexOnly) {
+		log.Fatal("Invalid subscription interval")
+	}
 	if *endpoint != "" {
 		target, err := translationURL(*endpoint)
 		if err != nil || *limit < 0 || *model == "" || (*limit > 0 && strings.HasPrefix(target, "https:") && !*external) {
@@ -423,10 +432,39 @@ func main() {
 	if translateCatalog(context.Background(), db, items, *endpoint, *model, os.Getenv("LUMA_TRANSLATE_KEY"), *limit) != nil {
 		log.Print("Translation incomplete; keeping original plot where needed")
 	}
+	if *feedURL != "" {
+		poll := func() {
+			if discover(context.Background(), db, *feedURL) != nil {
+				log.Print("Candidate discovery failed; existing decisions preserved")
+			}
+		}
+		poll()
+		if *every > 0 {
+			go func() {
+				ticker := time.NewTicker(*every)
+				defer ticker.Stop()
+				for range ticker.C {
+					poll()
+				}
+			}()
+		}
+	}
 	if *indexOnly {
 		return
 	}
 	handler := mediaServer(items, db, *ffmpeg)
+	if *secureAddr != "" || *secureHost != "" || *cert != "" || *keyFile != "" {
+		protected, err := authenticatedWeb(handler, *secureHost, os.Getenv("LUMA_WEB_PASSWORD"))
+		if err != nil || *secureAddr == "" || *cert == "" || *keyFile == "" || *containerHTTP {
+			log.Fatal("Invalid HTTPS options")
+		}
+		secure := http.Server{Addr: *secureAddr, Handler: protected, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
+		go func() {
+			if err := secure.ListenAndServeTLS(*cert, *keyFile); err != nil {
+				log.Fatal("Cannot start HTTPS listener")
+			}
+		}()
+	}
 	if *tv {
 		pair, err := loadPairing(db)
 		if err != nil {

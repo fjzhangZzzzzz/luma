@@ -29,17 +29,37 @@ native archive and manifest. It checks the native checksum and archive layout,
 then runs the extracted server with -index-only using a temporary media stub
 and a new database. It seeds a favorite, rating, reason and playback position,
 uses SQLite backup to snapshot and restore to separate files, checks database
-integrity, discards simulated device pairing and verifies its removal, forces reindexing and verifies stable identity and retained state.
+integrity, clears two linked devices and one legacy pairing on the restored
+copy, forces reindexing and verifies identity, retained state and revocation.
 It opens no HTTP listener and accepts no real media or database paths.
 Run it on each target OS to qualify that binary. Cross-compiling alone does
 not verify runtime behavior.
+
+## Native Linux smoke test
+
+On a Linux amd64 or arm64 host, run the following from the repository root.
+Use a trusted manifest and the matching native ZIP. The first command checks
+all five archives when the full set is available. With only the native ZIP,
+run the second command alone. It verifies that ZIP before extracting it.
+
+    (cd cache/server-001 && sha256sum -c SHA256SUMS)
+    python3 scripts/release.py drill cache/server-001
+
+The native process runs twice with -index-only -local <temporary-media>
+-db <temporary-database>. Both invocations exit before starting HTTP or TV
+listeners. A successful drill prints PASS linux-amd64 or PASS linux-arm64.
+Use an executable temporary filesystem. A noexec mount prevents startup.
+
+## Recovery checklist
 
 For a real recovery, keep media, application configuration and a consistent
 SQLite snapshot separately from the release. Preserve the original media root
 and relative paths because local IDs depend on them. Start with a separate
 restored database and the matching trusted server version. Before starting
-any listener, run DELETE FROM paired_device on the offline restored copy if
-that table exists. Commit and confirm zero rows. Pair devices again even on
+any listener, inspect the offline restored copy for linked_devices and the
+legacy paired_device table. In one transaction run DELETE FROM linked_devices
+and DELETE FROM paired_device for each table that exists. Commit and confirm
+each existing table has zero rows. Preserve the original snapshot. Pair devices again even on
 rollback so a previously revoked session cannot return. Verify identity,
 feedback and playback before switching. Keep the previous binary and its
 matching pre-upgrade snapshot for rollback. This synthetic drill does not

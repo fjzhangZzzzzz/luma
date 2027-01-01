@@ -53,16 +53,24 @@ func TestPairing(t *testing.T) {
 	if linked() != 204 {
 		t.Fatal("restart")
 	}
-	p.until = time.Now().Add(-time.Second)
+	if _, err = db.Exec("UPDATE linked_devices SET expires=0"); err != nil {
+		t.Fatal(err)
+	}
 	if linked() != 401 {
 		t.Fatal("expired")
 	}
-	p.until = time.Now().Add(time.Hour)
+	if _, err = db.Exec("UPDATE linked_devices SET expires=?", time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
 	if confirm("disconnect") != 204 || linked() != 401 {
 		t.Fatal("revoke")
 	}
 	p, err = loadPairing(db)
-	if err != nil || len(p.digest) != 0 {
+	if err != nil {
+		t.Fatal(err)
+	}
+	d = p.device(http.NotFoundHandler())
+	if linked() != 401 {
 		t.Fatal("revoked session restored")
 	}
 }
@@ -80,7 +88,13 @@ func TestDeviceLibrary(t *testing.T) {
 	}
 	defer db.Close()
 	digest := sha256.Sum256([]byte("demo"))
-	pair := &pairing{digest: digest[:], until: time.Now().Add(time.Minute)}
+	pair, err := loadPairing(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO linked_devices(digest,expires) VALUES(?,?)", digest[:], time.Now().Add(time.Minute).Unix()); err != nil {
+		t.Fatal(err)
+	}
 	api := pair.device(server([]item{x}, db))
 	for _, test := range []struct {
 		method, path string
@@ -106,5 +120,125 @@ func TestDeviceLibrary(t *testing.T) {
 	m, err := readStates(db)
 	if err != nil || !m["demo"].Favorite {
 		t.Fatal("missing device feedback")
+	}
+}
+
+func TestDeviceMigrationAndCapacity(t *testing.T) {
+	db, e := openStore(":memory:", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	digest := sha256.Sum256([]byte("old-token"))
+	if _, e = db.Exec("CREATE TABLE paired_device(id INTEGER PRIMARY KEY CHECK(id=1),digest BLOB NOT NULL,expires INTEGER NOT NULL); INSERT INTO paired_device VALUES(1,?,?)", digest[:], time.Now().Add(time.Hour).Unix()); e != nil {
+		t.Fatal(e)
+	}
+	var web, api http.Handler
+	reload := func() {
+		p, e := loadPairing(db)
+		if e != nil {
+			t.Fatal(e)
+		}
+		web = p.web(http.NotFoundHandler())
+		api = p.device(http.NotFoundHandler())
+	}
+	reload()
+	call := func(h http.Handler, method, endpoint, key, val string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "http://127.0.0.1:"+endpoint, nil)
+		if key != "" {
+			req.Header.Set(key, val)
+		}
+		if key == "X-Luma-Device" {
+			req.Header.Set("Origin", "http://127.0.0.1:18096")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	confirm := func(code string) int { return call(web, "POST", "18096/api/v1/device", "X-Luma-Device", code).Code }
+	linked := func(token string) int {
+		return call(api, "GET", "18097/api/v1/linked", "Authorization", "Bearer "+token).Code
+	}
+	list := func(n int) {
+		t.Helper()
+		w := call(web, "GET", "18096/api/v1/device", "", "")
+		var items []map[string]int64
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &items) != nil || len(items) != n {
+			t.Fatalf("bad number of devices: %d", len(items))
+		}
+		for _, item := range items {
+			if len(item) != 2 || item["id"] < 1 || item["expires"] <= time.Now().UnixMilli() {
+				t.Fatal("invalid device fields")
+			}
+		}
+	}
+	if linked("old-token") != 204 {
+		t.Fatal("session lost in migration")
+	}
+	list(1)
+	if call(web, "GET", "18096/api/v1/device", "Origin", "http://example.invalid").Code != 403 || call(api, "GET", "18097/api/v1/device", "Authorization", "Bearer old-token").Code != 403 {
+		t.Fatal("exposed device management")
+	}
+	type pending struct{ Code, Token string }
+	start := func() pending {
+		t.Helper()
+		var x pending
+		w := call(api, "POST", "18097/api/v1/pair", "X-Luma-Pair", "start")
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &x) != nil || x.Token == "" || len(x.Code) != 6 {
+			t.Fatal("pair request")
+		}
+		return x
+	}
+	var links []pending
+	for i := 0; i < 8; i++ {
+		links = append(links, start())
+	}
+	if call(api, "POST", "18097/api/v1/pair", "X-Luma-Pair", "start").Code != 429 {
+		t.Fatal("pending limit")
+	}
+	for _, link := range links[:7] {
+		if linked(link.Token) != 401 || confirm(link.Code) != 204 || linked(link.Token) != 204 {
+			t.Fatal("parallel pairing")
+		}
+	}
+	if confirm(links[7].Code) != 409 {
+		t.Fatal("active device limit")
+	}
+	list(8)
+	if confirm("disconnect:2") != 204 || linked(links[0].Token) != 401 || linked("old-token") != 204 || confirm("disconnect:2") != 404 {
+		t.Fatal("wrong session revoked")
+	}
+	if confirm(links[7].Code) != 204 {
+		t.Fatal("retry after targeted revoke")
+	}
+	reload()
+	list(8)
+	for _, link := range links[1:] {
+		if linked(link.Token) != 204 {
+			t.Fatal("restart lost session")
+		}
+	}
+	if _, e = db.Exec("UPDATE linked_devices SET expires=0 WHERE id=1"); e != nil {
+		t.Fatal(e)
+	}
+	list(7)
+	if linked("old-token") != 401 || confirm(start().Code) != 204 {
+		t.Fatal("expiry did not free slot")
+	}
+	list(8)
+	var count int
+	if e = db.QueryRow("SELECT count(*) FROM linked_devices WHERE length(digest)=32 AND typeof(digest)='blob'").Scan(&count); e != nil || count != 8 {
+		t.Fatal("unexpected digest storage")
+	}
+	outstanding := start()
+	if confirm("disconnect") != 204 || confirm(outstanding.Code) != 403 {
+		t.Fatal("disconnect all")
+	}
+	reload()
+	list(0)
+	for _, link := range links {
+		if linked(link.Token) != 401 {
+			t.Fatal("revoked session restored")
+		}
 	}
 }

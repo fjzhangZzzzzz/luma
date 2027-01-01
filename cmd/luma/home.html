@@ -186,7 +186,7 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <div id="details"></div>
 </section>
 <p id="status" role="status">正在加载媒体库…</p>
-<footer><span id="privacy">单用户 · 进度与评价保存在此服务器</span><button id="inbox">候选审核</button><button id="clear">清除本库进度</button></footer>
+<footer><span id="privacy">单用户 · 进度与评价保存在此服务器</span><form method="post" action="/logout" id="signout" hidden><button>退出登录</button></form><button id="inbox">候选审核</button><button id="clear">清除本库进度</button></footer>
 <dialog id="candidates">
 <form method="dialog"><button style="float:right">关闭</button><h2>候选审核</h2></form>
 <p class="muted">仅记录决定，不下载或移动文件。</p>
@@ -202,10 +202,10 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <p role="status" id="queueNote"></p><div id="decisions"></div>
 </dialog>
 <dialog id="device"><form method="dialog"><h2>连接设备</h2>
-<p>输入手机或电视上的六位码。新配对会替换旧设备，授权有效期 30 天，可随时断开。</p>
+<p>输入手机或电视上的六位码。最多连接 8 台设备，有效期 30 天。</p>
 <input id="code" inputmode="numeric" maxlength="6" placeholder="设备配对码">
 <button id="link" type="button">允许访问</button>
-<button id="unlink" type="button">断开设备</button>
+<div id="linkedDevices"></div><button id="unlink" type="button">断开全部设备</button>
 <button>关闭</button><p id="result" role="status"></p></form></dialog>
 </main>
 <script src="/recommend.js"></script>
@@ -214,7 +214,7 @@ const $=id=>document.getElementById(id), video=document.querySelector('video')
 let items=[], current=null, ready=false
 
 const source=x=>x.source==='Local'?'本地':x.source==='NFO'?'仅资料':x.source
-const title=x=>x.title||x.name.replace(/\.[^.]+$/,'')
+const title=x=>x.series?[x.series,'S'+String(x.season||0).padStart(2,'0')+'E'+String(x.episode||0).padStart(2,'0'),x.title].filter(Boolean).join(' · '):x.title||x.name.replace(/\.[^.]+$/,'')
 const seconds=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
 const msg=t=>$('status').textContent=t
 let queue=Promise.resolve(), lastWrite=0
@@ -410,6 +410,12 @@ function render(){
    tile.append(el('b','',pages[key]),el('small','',group.length+' 部'));libs.append(tile)
   }
   shelf(grid,'继续观看',select('resume'),'resume')
+  const series=new Map()
+  for(const row of items)if(row.series){
+   const prev=series.get(row.series)
+   if(!prev||row.p.at>prev.p.at||(!prev.p.at&&((row.season||0)-(prev.season||0)|| (row.episode||0)-(prev.episode||0))<0))series.set(row.series,row)
+  }
+  shelf(grid,'电视剧',Array.from(series.values()))
   const suggestions=select('suggest')
   if(suggestions.length)shelf(grid,'为你推荐',suggestions,'suggest')
   else if(items.some(x=>x.actors?.length||x.genres?.length))grid.append(el('p','muted','点击海报上的心形或喜欢，即可按相同演员、题材生成推荐。'))
@@ -421,7 +427,7 @@ function render(){
   for(const [g,group] of [...seen].sort((a,b)=>b[1].length-a[1].length).slice(0,4))shelf(grid,g,group)
  }else{
   const q=$('q').value.trim().toLowerCase()
-  const list=select(page).filter(x=>(!$('source').value||x.source===$('source').value)&&[x.title,x.name,...(x.actors||[]),...(x.genres||[]),x.plot].join(' ').toLowerCase().includes(q))
+  const list=select(page).filter(x=>(!$('source').value||x.source===$('source').value)&&[x.title,x.name,x.series,...(x.actors||[]),...(x.genres||[]),x.plot].join(' ').toLowerCase().includes(q))
   if(page==='suggest')list.splice(12)
   else if(page!=='resume'&&$('sort').value==='year')list.sort((a,b)=>Number(b.year||0)-Number(a.year||0))
   $('count').textContent=pages[page]+' · '+list.length
@@ -465,6 +471,20 @@ function detail(x,focus){
  reasonsBox.prepend(el('small','','评价原因'))
  copy.append(reasonsBox)
  root.append(panel)
+ if(x.series){
+  const episodes=items.filter(y=>y.series===x.series).sort((a,b)=>(a.season||0)-(b.season||0)||(a.episode||0)-(b.episode||0))
+  const section=el('section',''),seasons=el('div','chips'),list=el('div','chips')
+  const choose=season=>{
+   list.replaceChildren()
+   for(const b of seasons.children)b.setAttribute('aria-pressed',String(b.dataset.season===String(season)))
+   for(const ep of episodes.filter(y=>(y.season||0)===season)){
+    const b=btn('第 '+(ep.episode||0)+' 集'+(ep.p.t?' · '+seconds(ep.p.t):''),()=>detail(ep))
+    b.title=title(ep);b.disabled=ep===x;list.append(b)
+   }
+  }
+  for(const n of new Set(episodes.map(y=>y.season||0))){const b=btn(n?'第 '+n+' 季':'特别篇',()=>choose(n));b.dataset.season=n;seasons.append(b)}
+  choose(x.season||0);section.append(el('h2','',x.series),seasons,list);root.append(section)
+ }
  if(x.actors?.length){
   const h=el('div','heading');h.append(el('h2','','演员'));root.append(h)
   const cast=el('div','cast')
@@ -551,13 +571,32 @@ $('candidate').onsubmit=e=>{
  const f=new FormData(e.target)
  queueUpdate({action:'add',code:f.get('code'),title:f.get('title'),height:Number(f.get('height')),classic:f.has('classic'),qualified:f.has('qualified'),story:f.has('story'),subtitles:f.has('subtitles')})
 }
-$('pair').onclick=()=>{$('code').value='';$('result').textContent='';$('device').showModal()}
+async function devices(){
+ const root=$('linkedDevices');root.replaceChildren()
+ try{
+  const response=await fetch('/api/v1/device')
+  if(!response.ok)throw Error()
+  for(const entry of await response.json()||[]){
+   const row=el('div','')
+   row.append(el('span','','设备 '+entry.id+' · '+new Date(entry.expires).toLocaleDateString()+' 到期'),btn('断开',async()=>{
+    try{
+     const res=await fetch('/api/v1/device',{method:'POST',headers:{'X-Luma-Device':'disconnect:'+entry.id}})
+     if(!res.ok)throw Error()
+     await devices()
+    }catch{$('result').textContent='断开失败，请重试'}
+   }))
+   root.append(row)
+  }
+ }catch{root.textContent='设备服务未启用'}
+}
+$('pair').onclick=()=>{devices();$('code').value='';$('result').textContent='';$('device').showModal()}
 for(const id of ['link','unlink'])$(id).onclick=async()=>{
  const code=id==='link'?$('code').value.trim():'disconnect'
  if(id==='link'&&!/^[0-9]{6}$/.test(code)){$('result').textContent='请输入六位数字';return}
  try{
   const r=await fetch('/api/v1/device',{method:'POST',headers:{'X-Luma-Device':code}})
-  $('result').textContent=r.ok?(id==='link'?'电视已连接':'已断开'):(r.status===403?'配对码无效或已过期':'请用 -tv 参数启动服务')
+  $('result').textContent=r.ok?(id==='link'?'设备已连接':'已断开'):(r.status===409?'已达设备上限，请先断开旧设备':r.status===403?'配对码无效或已过期':'请用 -tv 参数启动服务')
+  if(r.ok)await devices()
   $('code').value=''
  }catch{$('result').textContent='连接失败'}
 }
@@ -571,7 +610,8 @@ async function load(){
  if(rows.some(x=>x.source==='NFO')){
   $('clear').hidden=true
   $('privacy').textContent='仅资料预览 · 反馈保存在本机'
- }else $('pair').hidden=false
+ }else $('pair').hidden=location.protocol==='https:'
+ $('signout').hidden=location.protocol!=='https:'
  items=rows;render()
 }
 load().catch(()=>msg('目录加载失败，请刷新重试。'))

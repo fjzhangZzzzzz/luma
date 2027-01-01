@@ -6,6 +6,7 @@ cmd/**
 !cmd/luma/
 cmd/luma/**
 !cmd/luma/device.go
+!cmd/luma/access.go
 !cmd/luma/main.go
 !cmd/luma/metadata.go
 !cmd/luma/remote_tree.go
@@ -15,6 +16,7 @@ cmd/luma/**
 !cmd/luma/transcode.go
 !cmd/luma/catalog.go
 !cmd/luma/feed.go
+!cmd/luma/discovery.go
 !cmd/luma/planner.go
 !cmd/luma/translate.go
 !cmd/luma/home.html

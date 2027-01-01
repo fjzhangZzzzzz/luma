@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.KeyEvent
 import android.widget.*
 import androidx.media3.common.C
 import androidx.media3.common.TrackSelectionOverride
@@ -43,13 +44,16 @@ class Library : Activity() {
     private val session by lazy { android.util.AtomicFile(java.io.File(noBackupFilesDir, "device-session")) }
     private val images = Executors.newSingleThreadExecutor()
     @Volatile private var imagePage = 0
+    private var reportedPage = -1
     private var reasonDialog: android.app.AlertDialog? = null
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     @Volatile private var token = ""
     private var player: ExoPlayer? = null
     private var query = ""
+    private var filter = LibraryFilter.ALL
     private var playing = ""
+    private var ignoreBackUntil = 0L
     private var resumePoint = 0L
     private var hasStarted = false
     private lateinit var list: LinearLayout
@@ -71,6 +75,7 @@ class Library : Activity() {
         }
         playing = ""
         query = ""
+        filter = LibraryFilter.ALL
         configure()
         if (expired) note.text = "配对已失效，请重新连接"
     }
@@ -82,7 +87,7 @@ class Library : Activity() {
     }
 
     private fun remember() {
-        if (serverOrigin(base) == null) return
+        if (sessionOrigin(base) == null) return
         val data = JSONObject().put("server", base).put("token", token).toString().toByteArray()
         val out = session.startWrite()
         try {
@@ -139,6 +144,14 @@ class Library : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) {
+                if (player != null) returnToLibrary()
+                else if (android.os.SystemClock.uptimeMillis() >= ignoreBackUntil) finish()
+            }
+        }
         note = TextView(this).apply { textSize = if (television) 20f else 16f; maxLines = 3 }
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll = ScrollView(this).apply { addView(list) }
@@ -147,7 +160,7 @@ class Library : Activity() {
             visibility = View.GONE
             addView(button("音轨") { chooseTrack(C.TRACK_TYPE_AUDIO) })
             addView(button("字幕") { chooseTrack(C.TRACK_TYPE_TEXT) })
-            addView(button("返回片库") { closePlayer(); refresh() })
+            addView(button("返回片库") { returnToLibrary() })
         }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -161,7 +174,7 @@ class Library : Activity() {
             addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
         })
         val saved = runCatching { JSONObject(session.readFully().decodeToString()) }.getOrNull()
-        val origin = saved?.let { serverOrigin(it.optString("server")) }
+        val origin = saved?.let { sessionOrigin(it.optString("server")) }
         if (origin != null && !saved.optString("token").isNullOrBlank()) {
             base = origin
             token = saved.getString("token")
@@ -183,7 +196,7 @@ class Library : Activity() {
         }
         list.addView(address)
         list.addView(TextView(this).apply {
-            text = "仅连接你信任的 HTTPS 设备服务。配对成功后，原设备会断开。"
+            text = "仅连接你信任的 HTTPS 设备服务。最多可配对 8 台设备。"
         })
         list.addView(button("获取配对码") {
             val endpoint = serverOrigin(address.text.toString())
@@ -215,7 +228,7 @@ class Library : Activity() {
             if (ticket != epoch) return@work
             token = response.getString("token")
             runOnUiThread {
-                if (ticket == epoch) note.text = "在电脑端 Luma 点击连接电视，输入  " + code
+                if (ticket == epoch) note.text = "在电脑端 Luma 点击连接设备，输入  " + code
             }
             poll(ticket, 58)
         }
@@ -256,6 +269,10 @@ class Library : Activity() {
             } catch (_: Exception) { null }
             runOnUiThread {
                 if (ticket == epoch && page == imagePage && !isDestroyed) {
+                    if (reportedPage != page) {
+                        reportedPage = page
+                        PlaybackChecks.poster(bitmap != null)
+                    }
                     if (bitmap == null) view.visibility = View.GONE else view.setImageBitmap(bitmap)
                 }
             }
@@ -291,10 +308,19 @@ class Library : Activity() {
                 fun page(number: Int, focusId: String = "") {
                     imagePage++
                     results.removeAllViews()
-                    val filtered = items.filter { titleOf(it).contains(query, ignoreCase = true) }
+                    val matching = items.filter { item ->
+                        val state = states.getJSONObject(item.getString("id"))
+                        titleOf(item).contains(query, ignoreCase = true) &&
+                            filter.matches(state.optDouble("t", 0.0), state.optDouble("d", 0.0),
+                                state.optBoolean("favorite"), state.optString("rating"))
+                    }
+                    val filtered = if (filter == LibraryFilter.RESUME)
+                        matching.sortedByDescending { states.getJSONObject(it.getString("id")).optLong("at") }
+                    else matching
                     val focusIndex = filtered.indexOfFirst { it.optString("id") == focusId }
-                    val current = if (focusIndex >= 0) focusIndex / PAGE_SIZE else number
                     val pages = (filtered.size + PAGE_SIZE - 1) / PAGE_SIZE
+                    val current = if (focusIndex >= 0) focusIndex / PAGE_SIZE
+                        else number.coerceIn(0, maxOf(0, pages - 1))
                     if (filtered.isEmpty()) {
                         results.addView(TextView(this).apply { text = "没有匹配的作品" })
                         return
@@ -319,7 +345,11 @@ class Library : Activity() {
                         val start = button((if (pos > 0) "续播 ${pos.toInt()}s · " else "播放 · ") + title) {
                             play(id, title, (pos * 1000).toLong())
                         }
-                        if (television) row.addView(start, LinearLayout.LayoutParams(0, -2, 1f))
+                        if (television) {
+                            val density = resources.displayMetrics.density
+                            poster(x, ticket)?.let { row.addView(it, (36 * density).toInt(), (54 * density).toInt()) }
+                            row.addView(start, LinearLayout.LayoutParams(0, -2, 1f))
+                        }
                         val reasonButton = Button(this)
                         if (!television) {
                             val header = LinearLayout(this)
@@ -387,8 +417,14 @@ class Library : Activity() {
                                         "reason-only" -> reason = choice
                                         else -> rating = next
                                     }
-                                    s.put("favorite", fav).put("rating", rating).put("reason", reason)
-                                    render()
+                                    when (action) {
+                                        "favorite" -> s.put("favorite", fav)
+                                        "reason-only" -> s.put("reason", reason)
+                                        else -> s.put("rating", rating)
+                                    }
+                                    if (row.isAttachedToWindow && !filter.matches(pos, s.optDouble("d", 0.0), fav, rating))
+                                        page(current)
+                                    else render()
                                     note.text = hint
                                 }
                             }
@@ -425,13 +461,32 @@ class Library : Activity() {
                         .hideSoftInputFromWindow(search.windowToken, 0)
                 }
                 search.setOnEditorActionListener { _, _, _ -> find(); true }
+                val tabs = LinearLayout(this)
+                fun markFilter() {
+                    LibraryFilter.entries.forEachIndexed { i, option ->
+                        val control = tabs.getChildAt(i) as Button
+                        control.text = if (filter == option) "✓ ${option.label}" else option.label
+                    }
+                }
+                LibraryFilter.entries.forEach { option ->
+                    val tab = button(option.label) {
+                        filter = option
+                        markFilter()
+                        find()
+                    }
+                    tabs.addView(tab, LinearLayout.LayoutParams(0, -2,
+                        if (option == LibraryFilter.RESUME) 1.6f else 1f))
+                }
+                markFilter()
+                list.addView(tabs, 0)
                 list.addView(LinearLayout(this).apply {
                     addView(search, LinearLayout.LayoutParams(0, -2, 1f))
                     addView(button("搜索") { find() })
-                    addView(button("全部") { search.setText(""); find() })
-                })
-                list.addView(results)
+                    addView(button("清空") { search.setText(""); find() })
+                }, 1)
+                list.addView(results, 2)
                 page(0, restore)
+                if (television && restore.isEmpty()) tabs.getChildAt(filter.ordinal).requestFocus()
             }
         }
     }
@@ -493,7 +548,8 @@ class Library : Activity() {
         scroll.visibility = View.GONE
         val mediaUrl = "$base/api/v1/media/$id"
         val bearer = token
-        val http = DataSource.Factory { MediaStream(mediaUrl, bearer) { unauthorized(bearer) } }
+        val timings = StreamTimings()
+        val http = DataSource.Factory { MediaStream(mediaUrl, bearer, timings) { unauthorized(bearer) } }
         val sources = DefaultMediaSourceFactory(http).experimentalParseSubtitlesDuringExtraction(false)
         val p = ExoPlayer.Builder(this, playbackRenderers()).setMediaSourceFactory(sources).build()
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -516,6 +572,7 @@ class Library : Activity() {
                 if (!isPlaying && p.playbackState == Player.STATE_READY) save()
             }
         })
+        PlaybackChecks.watch(p, pos, timings)
         p.setMediaItem(MediaItem.fromUri(mediaUrl), pos)
         p.prepare()
         p.play()
@@ -528,7 +585,35 @@ class Library : Activity() {
             p.playbackState != Player.STATE_ENDED) return
         val t = if (p.playbackState == Player.STATE_ENDED) 0.0 else p.currentPosition / 1000.0
         val body = JSONObject().put("action", "progress").put("id", playing).put("t", t).put("d", p.duration / 1000.0)
-        work { request("/api/v1/state", body) }
+        work {
+            request("/api/v1/state", body)
+            PlaybackChecks.saved((t * 1000).toLong())
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val p = player
+        val key = event.keyCode
+        if (key == KeyEvent.KEYCODE_BACK && (p != null || event.eventTime < ignoreBackUntil)) {
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && p != null) returnToLibrary()
+            return true
+        }
+        val mediaKey = key == KeyEvent.KEYCODE_MEDIA_REWIND || key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+        val arrow = key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT
+        if (p != null && (mediaKey || (arrow && !tracks.hasFocus()))) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                if (p.isCurrentMediaItemSeekable) {
+                    val forward = key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || key == KeyEvent.KEYCODE_DPAD_RIGHT
+                    val limit = if (p.duration > 0) p.duration - 1 else Long.MAX_VALUE
+                    p.seekTo((p.currentPosition + (if (forward) 10_000L else -10_000L)).coerceIn(0, limit))
+                    screen.showController()
+                } else {
+                    Toast.makeText(this, "当前媒体暂不可跳转", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun closePlayer() {
@@ -543,9 +628,17 @@ class Library : Activity() {
         scroll.visibility = View.VISIBLE
     }
 
+    private fun returnToLibrary() {
+        if (player == null) return
+        closePlayer()
+        ignoreBackUntil = android.os.SystemClock.uptimeMillis() + 750
+        refresh()
+    }
+
     @Deprecated("Activity back handling")
     override fun onBackPressed() {
-        if (player == null) finish() else { closePlayer(); refresh() }
+        if (player != null) returnToLibrary()
+        else if (android.os.SystemClock.uptimeMillis() >= ignoreBackUntil) finish()
     }
 
     override fun onStop() {

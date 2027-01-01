@@ -10,14 +10,16 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 // Bearer credentials must never follow a redirect, even to another HTTPS origin.
-internal class MediaStream(private val url: String, private val token: String, private val unauthorized: () -> Unit) : BaseDataSource(true) {
+internal class MediaStream(private val url: String, private val token: String, private val timings: StreamTimings, private val unauthorized: () -> Unit) : BaseDataSource(true) {
     private var connection: HttpURLConnection? = null
     private var stream: InputStream? = null
+    private var firstRead = true
     private var remaining = C.LENGTH_UNSET.toLong()
 
     override fun open(spec: DataSpec): Long {
         if (spec.uri.toString() != url) throw IOException("Unexpected media URL")
         transferInitializing(spec)
+        timings.start()
         val c = URL(url).openConnection() as HttpURLConnection
         connection = c
         c.instanceFollowRedirects = false
@@ -31,6 +33,7 @@ internal class MediaStream(private val url: String, private val token: String, p
             c.setRequestProperty("Range", "bytes=${spec.position}-$end")
         }
         val status = c.responseCode
+        timings.response()
         if (status == 401) unauthorized()
         if (status == 206) {
             if (c.getHeaderField("Content-Range")?.startsWith("bytes ${spec.position}-") != true)
@@ -50,6 +53,10 @@ internal class MediaStream(private val url: String, private val token: String, p
         val limit = if (remaining < 0) length else minOf(length.toLong(), remaining).toInt()
         val count = checkNotNull(stream).read(buffer, offset, limit)
         if (count > 0) {
+            if (firstRead) {
+                timings.firstByte()
+                firstRead = false
+            }
             if (remaining > 0) remaining -= count
             bytesTransferred(count)
         } else if (count < 0 && remaining > 0) throw java.io.EOFException()

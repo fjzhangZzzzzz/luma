@@ -19,13 +19,16 @@ func TestCatalogAssociation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("catalog.json", fmt.Sprintf(`[{"id":"%s","title":"Example","year":2024,"plot":"Story","actors":["A"],"genres":["Drama"]}]`, id))
+	write("catalog.json", fmt.Sprintf(`[{"id":"%s","title":"Example","series":"Orbit","season":2,"episode":4,"year":2024,"plot":"Story","actors":["A"],"genres":["Drama"]}]`, id))
 	write(id+"-poster.jpg", "\xff\xd8\xffposter")
 	write(id+"-backdrop.jpg", "\xff\xd8\xffbackdrop")
 	x := item{ID: id, Name: "same.strm", Source: "STRM", open: func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }}
 	items := []item{x, {ID: identify("STRM", "test", "b"), Name: x.Name, Source: "STRM"}, {ID: id, Source: "Local"}}
 	if err := enrichCatalog(items, dir); err != nil {
 		t.Fatal(err)
+	}
+	if items[0].details.Series != "Orbit" || items[0].details.Season != 2 || items[0].details.Episode != 4 {
+		t.Fatal("episode association")
 	}
 	if items[1].details.Title != "" || items[2].details.Title != "" {
 		t.Fatal("nonmatching item changed")

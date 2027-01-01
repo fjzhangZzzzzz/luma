@@ -10,6 +10,9 @@ import (
 )
 
 type metadata struct {
+	Series       string `xml:"-" json:"series,omitempty"`
+	Season       int    `xml:"-" json:"season,omitempty"`
+	Episode      int    `xml:"-" json:"episode,omitempty"`
 	OriginalPlot string `xml:"-" json:"originalPlot,omitempty"`
 	Backdrop     string `xml:"-" json:"backdrop,omitempty"`
 	background   http.HandlerFunc

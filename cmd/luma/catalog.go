@@ -16,12 +16,14 @@ var catalogID = regexp.MustCompile("^[0-9a-f]{64}$")
 var invalidCatalog = errors.New("invalid offline catalog")
 
 type catalogRow struct {
-	ID     string
-	Title  string
-	Plot   string
-	Year   json.RawMessage
-	Actors []string
-	Genres []string
+	Series          string
+	Season, Episode int
+	ID              string
+	Title           string
+	Plot            string
+	Year            json.RawMessage
+	Actors          []string
+	Genres          []string
 }
 
 func enrichCatalog(items []item, root string) error {
@@ -44,7 +46,7 @@ func enrichCatalog(items []item, root string) error {
 	byID := make(map[string]catalogRow, len(rows))
 	years := make(map[string]string)
 	for _, row := range rows {
-		if _, dup := byID[row.ID]; dup || !catalogID.MatchString(row.ID) {
+		if _, dup := byID[row.ID]; dup || row.Season < 0 || row.Episode < 0 || !catalogID.MatchString(row.ID) {
 			return invalidCatalog
 		}
 		var year string
@@ -65,6 +67,7 @@ func enrichCatalog(items []item, root string) error {
 			continue
 		}
 		m := &x.details
+		m.Series, m.Season, m.Episode = row.Series, row.Season, row.Episode
 		if row.Title != "" {
 			m.Title = row.Title
 		}

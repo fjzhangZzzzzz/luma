@@ -10,3 +10,9 @@ internal fun serverOrigin(input: String): String? {
         (uri.port != -1 && uri.port !in 1..65535)) return null
     return "https://${uri.rawAuthority}"
 }
+
+// Stored origins must match verbatim. Only debug builds may restore the fixed ADB tunnel.
+internal fun sessionOrigin(value: String): String? {
+    if (BuildConfig.DEBUG && value.isNotEmpty() && value == BuildConfig.ADB_ORIGIN) return value
+    return value.takeIf { serverOrigin(it) == it }
+}

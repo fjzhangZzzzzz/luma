@@ -55,6 +55,19 @@ def index(binary, media, db):
         return rows[0][0]
 
 
+def pairing_tables(conn):
+    return [row[0] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('linked_devices','paired_device')"
+    )]
+
+
+def clear_pairings(conn):
+    # Only the restored copy. Keep AUTOINCREMENT state intact.
+    with conn:
+        for table in pairing_tables(conn):
+            conn.execute(f"DELETE FROM {table}")
+
+
 def drill(out):
     machine = platform.machine().lower()
     arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
@@ -82,6 +95,11 @@ def drill(out):
         restored = base / "restored.sqlite"
         with closing(sqlite3.connect(original)) as src, closing(sqlite3.connect(snapshot)) as backup:
             src.execute("UPDATE media SET favorite=1,rating='like',reason='story',position=12,duration=90")
+            src.execute("CREATE TABLE IF NOT EXISTS linked_devices("
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                        "digest BLOB UNIQUE NOT NULL CHECK(length(digest)=32),expires INTEGER NOT NULL)")
+            src.executemany("INSERT INTO linked_devices(digest,expires) VALUES(?,4102444800)",
+                            [(bytes([n]) * 32,) for n in (1, 2)])
             src.execute("CREATE TABLE IF NOT EXISTS paired_device(id INTEGER PRIMARY KEY CHECK(id=1),"
                         "digest BLOB NOT NULL, expires INTEGER NOT NULL)")
             src.execute("INSERT INTO paired_device VALUES(1,zeroblob(32),4102444800)")
@@ -89,8 +107,7 @@ def drill(out):
             src.backup(backup)
         with closing(sqlite3.connect(snapshot)) as backup, closing(sqlite3.connect(restored)) as dst:
             backup.backup(dst)
-            dst.execute("DELETE FROM paired_device")
-            dst.commit()
+            clear_pairings(dst)
             if dst.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                 raise RuntimeError("SQLite integrity check failed")
             # Force the recovery check to observe a new indexing pass.
@@ -99,12 +116,13 @@ def drill(out):
         if index(binary, media, restored) != stable_id:
             raise RuntimeError("Media identity changed")
         with closing(sqlite3.connect(restored)) as conn:
-            if conn.execute("SELECT count(*) FROM paired_device").fetchone() != (0,):
+            if any(conn.execute(f"SELECT count(*) FROM {table}").fetchone() != (0,)
+                   for table in ("linked_devices", "paired_device")):
                 raise RuntimeError("Restored device pairing survived")
             rows = conn.execute("SELECT favorite,rating,reason,position,duration FROM media").fetchall()
             if rows != [(1, "like", "story", 12, 90)]:
                 raise RuntimeError("Feedback or playback position lost")
-    print("PASS", target, "native archive, SQLite restore, reindex and feedback retention")
+    print("PASS", target, "native archive, SQLite restore, pairing cleanup, reindex and feedback retention")
 
 
 if __name__ == "__main__":
