@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -75,8 +76,11 @@ func local(root *os.Root) ([]item, error) {
 	}
 	return out, nil
 }
-func server(items []item) http.Handler {
+func server(items []item, db *sql.DB) http.Handler {
 	mux := http.NewServeMux()
+	if db != nil {
+		stateAPI(mux, db)
+	}
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(home)
@@ -205,6 +209,7 @@ func main() {
 	folder := flag.String("local", "", "local media folder")
 	base := flag.String("openlist", "", "OpenList origin without trailing slash")
 	dir := flag.String("dir", "", "OpenList folder")
+	dbPath := flag.String("db", "", "SQLite file (defaults to user config directory)")
 	flag.Parse()
 	var items []item
 	if *folder != "" {
@@ -233,7 +238,23 @@ func main() {
 		flag.Usage()
 		return
 	}
+	if *dbPath == "" {
+		cfg, e := os.UserConfigDir()
+		if e != nil {
+			log.Fatal("Set -db explicitly")
+		}
+		dir := filepath.Join(cfg, "Luma")
+		if os.MkdirAll(dir, 0700) != nil {
+			log.Fatal("Cannot create app directory")
+		}
+		*dbPath = filepath.Join(dir, "library.sqlite")
+	}
+	db, e := openStore(*dbPath, items)
+	if e != nil {
+		log.Fatal("Cannot initialize library database")
+	}
+	defer db.Close()
 	log.Print("http://127.0.0.1:18096")
-	s := http.Server{Addr: "127.0.0.1:18096", Handler: server(items), ReadHeaderTimeout: 5 * time.Second}
+	s := http.Server{Addr: "127.0.0.1:18096", Handler: server(items, db), ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(s.ListenAndServe())
 }

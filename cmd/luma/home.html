@@ -23,34 +23,71 @@ progress{position:absolute;bottom:0;width:100%;height:5px;accent-color:#80ebce}
 <header><strong>Luma</strong><input type="search" id="q" aria-label="搜索视频" placeholder="搜索片名或文件名"></header>
 <article hidden id="hero"><small id="label"></small><h1 id="title"></h1><button id="play"></button></article>
 <div id="watch" hidden><video controls playsinline></video><section><h2 id="now"></h2><button id="close">返回媒体库</button></section></div>
-<p id="status" role="status">正在加载媒体库…</p>
+<nav id="actions" hidden>
+<button id="star">☆ 收藏</button><button id="like">喜欢</button><button id="dislike">不喜欢</button>
+<select id="reason" aria-label="评价原因">
+<option value="">评价原因（可选）</option><option value="cast">演员</option><option value="story">剧情</option><option value="theme">题材</option><option value="quality">画质</option><option value="subtitles">字幕</option><option value="duplicate">内容重复</option>
+</select></nav>
+<p role="alert" id="warning"></p><p id="status" role="status">正在加载媒体库…</p>
 <section><h2 id="count">媒体库</h2><nav><button id="all" aria-pressed="true">全部</button><button id="resume" aria-pressed="false">继续观看</button>
-<select id="source" aria-label="来源"><option value="">所有来源</option><option value="Local">本地</option><option>OpenList</option></select></nav></section>
+<button id="favorites" aria-pressed="false">我的收藏</button><select id="source" aria-label="来源"><option value="">所有来源</option><option value="Local">本地</option><option>OpenList</option></select></nav></section>
 <div id="grid"></div>
-<footer>观看进度仅保存在当前浏览器<button id="clear">清除本库进度</button></footer>
+<footer>单用户 · 进度与评价保存在此服务器<button id="clear">清除本库进度</button></footer>
 </main>
 <script>
 const $=id=>document.getElementById(id), video=document.querySelector('video')
-let items=[], current=null, resume=false, ready=false
-const key=x=>'luma.v1.'+x.id
+let items=[], current=null, resume="all", ready=false
+
 const source=x=>x.source==='Local'?'本地':x.source
 const title=x=>x.name.replace(/\.[^.]+$/,'')
 const seconds=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
 const msg=t=>$('status').textContent=t
-function read(x){
- try{return JSON.parse(localStorage.getItem(key(x)))||{}}catch{return {}}
+let queue=Promise.resolve(), lastWrite=0
+function write(action,x,fields={}){
+ const body=JSON.stringify({action,id:x?.id,...fields})
+ queue=queue.then(async()=>{
+  const r=await fetch('/api/v1/state',{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive:true})
+  if(!r.ok)throw Error()
+ }).catch(()=>{$('warning').textContent='保存失败，请刷新后检查服务器记录。'})
+ return queue
 }
-function save(){
+function save(force=true){
  if(!ready||!current||!Number.isFinite(video.duration)||video.seeking)return
- const t=video.currentTime
- try{
-  if(video.ended||t<1)localStorage.removeItem(key(current))
-  else localStorage.setItem(key(current),JSON.stringify({t,d:video.duration,at:Date.now()}))
- }catch{msg('浏览器无法保存进度')}
+ const now=Date.now()
+ if(!force&&now-lastWrite<4000)return
+ lastWrite=now
+ const t=video.ended||video.currentTime<1?0:video.currentTime
+ const fields={t,d:video.duration,at:t?now:0}
+ Object.assign(current.p,fields)
+ write('progress',current,{t,d:video.duration})
+}
+function actions(){
+ $('actions').hidden=!current
+ if(!current)return
+ const p=current.p
+ $('star').textContent=p.favorite?'★ 已收藏':'☆ 收藏'
+ $('star').setAttribute('aria-pressed',String(p.favorite))
+ for(const id of ['like','dislike'])$(id).setAttribute('aria-pressed',String(p.rating===id))
+ $('reason').value=p.reason
+}
+$('star').onclick=()=>{
+ const favorite=!current.p.favorite
+ current.p.favorite=favorite
+ write('favorite',current,{favorite});actions();render()
+}
+for(const id of ['like','dislike','reason']){
+ const update=()=>{
+  const p=current.p
+  if(id!=='reason')p.rating=p.rating===id?'':id
+  p.reason=$('reason').value
+  write('rating',current,{rating:p.rating,reason:p.reason});actions();render()
+ }
+ if(id==='reason')$(id).onchange=update
+ else $(id).onclick=update
 }
 function render(){
  const query=$('q').value.trim().toLowerCase()
- const list=items.filter(x=>(!resume||x.p.t)&&(!$('source').value||x.source===$('source').value)&&x.name.toLowerCase().includes(query))
+ const list=items.filter(x=>(resume==="all"||(resume==="resume"?x.p.t:x.p.favorite))&&(!$('source').value||x.source===$('source').value)&&x.name.toLowerCase().includes(query))
  list.sort((a,b)=>(b.p.at||0)-(a.p.at||0)||a.name.localeCompare(b.name,'zh',{numeric:true}))
  $('count').textContent='媒体库 · '+list.length
  $('hero').hidden=!!current||!list.length
@@ -67,7 +104,7 @@ function render(){
   b.className='card';b.title=x.name;b.onclick=()=>play(x)
   b.innerHTML='<span class="art">▶</span><b></b><small></small>'
   b.style.setProperty('--h',parseInt(x.id.slice(0,4),16)%360)
-  b.children[1].textContent=title(x)
+  b.children[1].textContent=(x.p.favorite?'★ ':'')+title(x)
   b.lastChild.textContent=source(x)+' · '+x.name.split('.').pop().toUpperCase()+(x.p.t?' · '+seconds(x.p.t):'')
   if(x.p.t){const bar=document.createElement('progress');bar.value=x.p.t/x.p.d;b.firstChild.append(bar)}
   return b
@@ -75,19 +112,19 @@ function render(){
  $('grid').replaceChildren(...cards)
 }
 function play(x){
- save();items.forEach(row=>row.p=read(row));ready=false;current=x;msg('')
+ save();ready=false;current=x;actions();lastWrite=Date.now();msg('')
  $('hero').hidden=true;$('watch').hidden=false;$('now').textContent=x.name
  video.src=x.stream
  video.onloadedmetadata=()=>{
-  const pos=read(x).t; if(pos>0&&pos<video.duration)video.currentTime=pos
+  const pos=x.p.t; if(pos>0&&pos<video.duration)video.currentTime=pos
   ready=true
  }
  video.play().catch(e=>{if(e.name!=='AbortError'&&current===x)msg('无法播放，请检查来源与浏览器格式支持。')})
  video.scrollIntoView({block:'nearest'})
 }
-function refresh(){items.forEach(x=>x.p=read(x));render()}
+function refresh(){actions();render()}
 video.onpause=video.onended=()=>{if(ready){save();refresh()}}
-video.ontimeupdate=save
+video.ontimeupdate=()=>save(false)
 window.addEventListener('pagehide',save)
 $('close').onclick=()=>{
  save();ready=false;current=null;video.removeAttribute('src');video.load()
@@ -95,16 +132,23 @@ $('close').onclick=()=>{
 }
 $('clear').onclick=()=>{
  if(current){msg('请先返回媒体库再清除进度');return}
- if(confirm('清除当前媒体库在此浏览器的观看进度？')){
-  try{items.forEach(x=>localStorage.removeItem(key(x)));refresh()}catch{msg('无法访问浏览器存储')}
+ if(confirm('清除服务器上当前媒体库的观看进度？收藏与评价将保留。')){
+  write('clear');items.forEach(x=>Object.assign(x.p,{t:0,d:0,at:0}));refresh()
  }
 }
 $('source').onchange=$('q').oninput=render
-for(const id of ['all','resume'])$(id).onclick=()=>{
- resume=id==='resume'
- $('all').setAttribute('aria-pressed',String(!resume))
- $('resume').setAttribute('aria-pressed',String(resume));render()
+for(const id of ['all','resume','favorites'])$(id).onclick=()=>{
+ resume=id
+ for(const tab of ['all','resume','favorites'])$(tab).setAttribute('aria-pressed',String(tab===id))
+ render()
 }
-fetch('/api/v1/library').then(r=>r.json()).then(rows=>{items=rows;refresh()}).catch(()=>msg('目录加载失败，请刷新重试。'))
+async function load(){
+ const [rows,states]=await Promise.all(['/api/v1/library','/api/v1/state'].map(async url=>{
+  const r=await fetch(url);if(!r.ok)throw Error();return r.json()
+ }))
+ for(const x of rows)x.p=states[x.id]
+ items=rows;refresh()
+}
+load().catch(()=>msg('目录加载失败，请刷新重试。'))
 </script>
 </html>

@@ -47,7 +47,7 @@ func TestPlayback(t *testing.T) {
 	if err != nil || len(more) != 1 {
 		t.Fatal("remote")
 	}
-	h := server(append(items, more...))
+	h := server(append(items, more...), nil)
 	for _, route := range []string{"/api/v1/library", "/media/0", "/media/1", "/api/v1/media/" + more[0].ID} {
 		req := httptest.NewRequest("GET", "http://127.0.0.1:18096"+route, nil)
 		req.Header.Set("Range", "bytes=1-3")
@@ -79,7 +79,7 @@ func TestCatalogIdentity(t *testing.T) {
 		t.Fatal("id collision")
 	}
 	for _, items := range [][]item{{a, b}, {b, a}, {}} {
-		h := server(items)
+		h := server(items, nil)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:18096/api/v1/library", nil))
 		var catalog []entry

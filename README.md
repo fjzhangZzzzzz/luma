@@ -24,7 +24,7 @@ Never attach account credentials, signed URLs, personal catalogs or viewing hist
 
 ## Loopback media browser
 
-Run `go run ./cmd/luma -local "/path/to/videos"` and open http://127.0.0.1:18096 on the same machine. Use a trusted single-user machine. Other local processes can access the selected videos. The index covers one directory level at startup. Playback depends on browser codec support. Search and source filters run locally. Resume positions are stored in this browser only. Use the footer to clear progress for indexed files. Renaming a file or moving it to another directory changes its identity. Replacing a file in place retains its progress.
+Run `go run ./cmd/luma -local "/path/to/videos"` and open http://127.0.0.1:18096 on the same machine. Use a trusted single-user machine. Other local processes can access the selected videos. The index covers one directory level at startup. Playback depends on browser codec support. Search and source filters run locally. The server saves filenames, favorites, ratings, reason codes and resume positions in a single-user SQLite database. The default is Luma/library.sqlite under the OS user configuration directory. Override with `-db PATH` or use `-db :memory:` for disposable sessions. Prior browser-only progress is left untouched. Reload another browser to read changes. Concurrent updates to the same field use the last write received. The footer clears progress for currently indexed files and preserves feedback. Removed files retain their records in the database but disappear from API results. Keep the database private. Renaming a file or moving it to another directory changes its identity. Replacing a file in place retains its progress.
 
 Optionally append `-openlist https://storage.example -dir /demo`. Set LUMA_OPENLIST_TOKEN in the process environment from a restricted read-only account. Never use an administrator token. The adapter uses POST /api/fs/list and streams via /p with the listing signature. Redirects are rejected. Restart to renew the index if links expire. Live server compatibility is pending.
 
@@ -63,3 +63,7 @@ For a temporary debug build, save the printed URL in android/src/debug/assets/fi
 ### Read-only library API
 
 GET /api/v1/library returns an array of id, name, source and stream fields. Use the returned relative stream URL for GET or HEAD with optional byte ranges. IDs derive from source, folder and filename and survive directory reordering. The numeric /media/0 route is retained for earlier probes and can change between launches. This loopback development API has no authentication. Do not expose it to a network.
+
+### Single-user state
+
+GET /api/v1/state returns active IDs mapped to favorite, rating, reason, t (seconds), d (duration in seconds) and at (progress update time in Unix milliseconds). POST to the same endpoint with same-origin JSON. Actions are favorite, rating, progress and clear. Rating and reason are independent of the favorite flag. No feedback is sent to external models.
