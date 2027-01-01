@@ -220,6 +220,12 @@ can use a fresh destination, but reusing an earlier ID is refused.
 
 Open pairing on the loopback Web interface. Family pairing shares the entire owner library, history and feedback. For a guest, choose the restricted list **before confirming** the six-digit code. Select 1 to 100 playable files and review the count. Each version is a separate grant. Existing devices keep their current access. To change a grant, disconnect that device and pair it again.
 
+Revoking a device cancels its open media requests. The signed Android player
+checks the session when foreground playback opens or resumes and ten seconds
+after each check completes, including while paused or buffering. A confirmed
+401 closes playback and clears the saved session. Network errors alone do
+not sign a device out. Bytes already delivered cannot be recalled.
+
 Guest progress, ratings, favorites and recommendations belong to that device. The server filters file and image requests as well as the catalog. Grants follow file IDs, so replacing content at the same path can make the replacement available. Revoke access before reusing a shared path. Removing the pairing deletes its guest state. Revocation blocks new requests, but cannot recall data already delivered or stop every in-flight response. For recovery, follow [the offline checklist](docs/release.md).
 
 ## Measuring recommendations

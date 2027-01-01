@@ -71,6 +71,28 @@ class Library : Activity() {
         active = { foreground && player?.isPlaying == true },
         write = { save(periodic = true) }
     )
+    private val linkWorker = Executors.newSingleThreadExecutor()
+    private val playbackLink = PlaybackLink(
+        schedule = { task, delay -> handler.postDelayed(task, delay) },
+        cancel = { handler.removeCallbacks(it) },
+        probe = { done ->
+            val endpoint = checkNotNull(server)
+            val bearer = token
+            linkWorker.execute {
+                val status = try {
+                    val connection = endpoint.open("/api/v1/linked")
+                    try {
+                        connection.connectTimeout = 3000
+                        connection.readTimeout = 3000
+                        connection.setRequestProperty("Authorization", "Bearer $bearer")
+                        connection.responseCode
+                    } finally { connection.disconnect() }
+                } catch (_: Exception) { null }
+                handler.post { done(status) }
+            }
+        },
+        revoked = { logout(true) }
+    )
     private lateinit var list: LinearLayout
     private lateinit var note: TextView
     private lateinit var tracks: LinearLayout
@@ -867,6 +889,7 @@ class Library : Activity() {
         p.setMediaItem(MediaItem.fromUri(mediaUrl), pos)
         p.prepare()
         p.play()
+        if (foreground) playbackLink.start()
     }
 
     private fun save(periodic: Boolean = false) {
@@ -910,6 +933,7 @@ class Library : Activity() {
     }
 
     private fun closePlayer() {
+        playbackLink.stop()
         checkpoints.stop()
         save()
         val previous = player
@@ -942,7 +966,10 @@ class Library : Activity() {
         super.onResume()
         foreground = true
         checkpoints.update()
-        if (player != null) return
+        if (player != null) {
+            playbackLink.start()
+            return
+        }
         if (reloadOnResume) {
             reloadOnResume = false
             refresh()
@@ -951,6 +978,7 @@ class Library : Activity() {
 
     override fun onPause() {
         foreground = false
+        playbackLink.stop()
         checkpoints.stop()
         progressRequests.cancel()
         super.onPause()
@@ -966,6 +994,8 @@ class Library : Activity() {
 
     override fun onDestroy() {
         epoch++
+        playbackLink.stop()
+        linkWorker.shutdownNow()
         handler.removeCallbacksAndMessages(null)
         reasonDialog?.dismiss()
         episodeDialog?.dismiss()
