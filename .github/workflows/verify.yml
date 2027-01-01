@@ -1,0 +1,29 @@
+name: Verify
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: go mod download && go mod verify
+      - run: go test ./...
+      - run: go vet ./...
+      - run: node --test cmd/luma/recommend.test.cjs
+      - run: python3 -m unittest discover -s scripts
+      - run: go build -trimpath ./cmd/luma
