@@ -36,6 +36,8 @@ func TestBackupRestoreLiveWAL(t *testing.T) {
  UPDATE work_favorites SET favorite=1;
  UPDATE media SET rating='like',reason='story',position=42,duration=180,updated=123 WHERE id='a';
  INSERT INTO linked_devices(digest,expires) VALUES(zeroblob(32),4102444800);
+ INSERT INTO linked_devices(id,digest,expires) VALUES(9,randomblob(32),4102444800);
+ DELETE FROM linked_devices WHERE id=9;
  INSERT INTO device_scopes VALUES(1,'["a"]'),(99,'["b"]');
  INSERT INTO guest_state(device,id,rating) VALUES(1,'a','dislike'),(99,'b','like');
  CREATE TABLE paired_device(id INTEGER PRIMARY KEY,digest BLOB,expires INTEGER);
@@ -89,8 +91,12 @@ func TestBackupRestoreLiveWAL(t *testing.T) {
 		t.Fatal(err)
 	}
 	var seq int
-	if err = restoredDB.QueryRow("SELECT seq FROM sqlite_sequence WHERE name='linked_devices'").Scan(&seq); err != nil || seq != 1 {
+	if err = restoredDB.QueryRow("SELECT seq FROM sqlite_sequence WHERE name='linked_devices'").Scan(&seq); err != nil || seq != 9 {
 		t.Fatal("device sequence reset")
+	}
+	var next int
+	if err = restoredDB.QueryRow("INSERT INTO linked_devices(digest,expires) VALUES(zeroblob(32),4102444800) RETURNING id").Scan(&next); err != nil || next <= 9 {
+		t.Fatal("restored database reused a retired device ID", next, err)
 	}
 }
 
@@ -156,5 +162,87 @@ func TestBackupRejectsForeignDatabase(t *testing.T) {
 		if _, err := os.Stat(src); !create && !os.IsNotExist(err) {
 			t.Fatal("missing source was created")
 		}
+	}
+}
+
+func TestBackupMixedCaseDeviceTables(t *testing.T) {
+	dir := t.TempDir()
+	src, snap, out := filepath.Join(dir, "owner.sqlite"), filepath.Join(dir, "snapshot"), filepath.Join(dir, "recovered")
+	db, err := openStore(src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = loadPairing(db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`DROP TRIGGER remove_device_scope;
+ ALTER TABLE linked_devices RENAME TO tmp_links;
+ ALTER TABLE tmp_links RENAME TO Linked_Devices;
+ ALTER TABLE guest_state RENAME TO tmp_guest;
+ ALTER TABLE tmp_guest RENAME TO Guest_State;
+ ALTER TABLE device_scopes RENAME TO tmp_scopes;
+ ALTER TABLE tmp_scopes RENAME TO Device_Scopes;
+ CREATE TABLE Paired_Device(id INTEGER PRIMARY KEY,digest BLOB,expires INTEGER);
+ INSERT INTO Paired_Device VALUES(1,zeroblob(32),4102444800);
+ INSERT INTO Linked_Devices VALUES(8,zeroblob(32),4102444800);
+ INSERT INTO Device_Scopes VALUES(8,'["a"]');
+ INSERT INTO Guest_State(device,id,rating) VALUES(8,'a','like');`); err != nil {
+		t.Fatal(err)
+	}
+	backupRun(t, "backup", "-db", src, "-out", snap)
+	backupRun(t, "restore", "-from", snap, "-out", out)
+	restored, err := openStore(filepath.Join(out, snapshotName), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	for _, table := range []string{"linked_devices", "paired_device", "guest_state", "device_scopes"} {
+		var n int
+		if err = restored.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != 0 {
+			t.Fatal("mixed-case access data survived", table, n, err)
+		}
+	}
+	if _, err = loadPairing(restored); err != nil {
+		t.Fatal(err)
+	}
+	var next int
+	if err = restored.QueryRow("INSERT INTO linked_devices(digest,expires) VALUES(zeroblob(32),4102444800) RETURNING id").Scan(&next); err != nil || next <= 8 {
+		t.Fatal("mixed-case sequence reset", next, err)
+	}
+}
+
+func TestBackupRestoreRejectsNonstandardSchema(t *testing.T) {
+	for name, ddl := range map[string]string{
+		"view":              `CREATE VIEW Linked_Devices AS SELECT 1 AS id,zeroblob(32) AS digest,4102444800 AS expires`,
+		"unrelated_trigger": `CREATE TRIGGER custom AFTER UPDATE ON media BEGIN SELECT 1; END`,
+		"cleanup_trigger":   `CREATE TRIGGER extra AFTER DELETE ON paired_device BEGIN UPDATE media SET rating=''; END`,
+		"impostor": `CREATE TABLE linked_devices(id INTEGER PRIMARY KEY AUTOINCREMENT,digest BLOB UNIQUE NOT NULL CHECK(length(digest)=32),expires INTEGER NOT NULL);
+ CREATE TRIGGER remove_device_scope BEFORE DELETE ON linked_devices BEGIN UPDATE media SET position=0; END`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			src, snap, out := filepath.Join(dir, "owner.sqlite"), filepath.Join(dir, "snapshot"), filepath.Join(dir, "recovered")
+			db, err := openStore(src, []item{{ID: "a", Source: "Local", Name: "one.mp4"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err = db.Exec(`CREATE TABLE paired_device(id INTEGER PRIMARY KEY,digest BLOB,expires INTEGER);
+ INSERT INTO paired_device VALUES(1,zeroblob(32),4102444800);
+ UPDATE media SET rating='like',position=5;` + ddl); err != nil {
+				t.Fatal(err)
+			}
+			backupRun(t, "backup", "-db", src, "-out", snap)
+			if err = runBackupCommand([]string{"restore", "-from", snap, "-out", out}); err == nil {
+				t.Fatal("nonstandard schema accepted")
+			}
+			if _, err = os.Lstat(out); !os.IsNotExist(err) {
+				t.Fatal("rejected restore left output", err)
+			}
+			if paths, err := filepath.Glob(filepath.Join(dir, ".luma-prepare-*")); err != nil || len(paths) != 0 {
+				t.Fatal("staging directory not cleaned", err)
+			}
+		})
 	}
 }

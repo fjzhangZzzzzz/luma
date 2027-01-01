@@ -107,7 +107,10 @@ Store media, configuration, TLS material and the matching binary separately.
 
 Restore hashes the copied bytes before opening them, checks SQLite integrity,
 then clears guest_state, device_scopes, linked_devices and paired_device in one
-transaction on the restored copy. Absent legacy tables are skipped. It checks
+transaction on the restored copy. Absent legacy tables are skipped. Device
+table names follow SQLite's case-insensitive lookup. Restore rejects views or
+virtual tables in their place and rejects unexpected triggers before cleanup.
+Keep the original snapshot intact if this check fails. Restore also checks
 that no access rows remain and rechecks database integrity. Owner favorites,
 ratings, playback progress and device ID counters remain intact.
 

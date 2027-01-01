@@ -65,6 +65,12 @@ func requestedScope(w http.ResponseWriter, r *http.Request) ([]string, bool) {
 	return ids, e == nil && end == json.Delim('}') && d.Decode(new(any)) == io.EOF
 }
 
+const removeDeviceScope = `remove_device_scope BEFORE DELETE ON linked_devices
+ BEGIN
+ DELETE FROM guest_state WHERE device=OLD.id;
+ DELETE FROM device_scopes WHERE device=OLD.id;
+ END`
+
 // Keep existing credentials valid across the single-device schema upgrade.
 // AUTOINCREMENT prevents stale browser tabs from revoking a newly paired device.
 func loadPairing(db *sql.DB) (*pairing, error) {
@@ -85,11 +91,7 @@ func loadPairing(db *sql.DB) (*pairing, error) {
 		return nil, e
 	}
 	// Revoke credentials and their private data atomically, including expiry pruning.
-	if _, e = tx.Exec(`CREATE TRIGGER IF NOT EXISTS remove_device_scope BEFORE DELETE ON linked_devices
- BEGIN
- DELETE FROM guest_state WHERE device=OLD.id;
- DELETE FROM device_scopes WHERE device=OLD.id;
- END`); e != nil {
+	if _, e = tx.Exec("CREATE TRIGGER IF NOT EXISTS " + removeDeviceScope); e != nil {
 		return nil, e
 	}
 	var legacy bool
