@@ -40,7 +40,7 @@ func indexLibrary(db *sql.DB, items []item) error {
  id TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL,
  favorite INTEGER NOT NULL DEFAULT 0, rating TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '',
  position REAL NOT NULL DEFAULT 0,duration REAL NOT NULL DEFAULT 0,updated INTEGER NOT NULL DEFAULT 0);
- CREATE TEMP TABLE active(id TEXT PRIMARY KEY);`)
+ CREATE TEMP TABLE IF NOT EXISTS active(id TEXT PRIMARY KEY); DELETE FROM temp.active;`)
 	if err != nil {
 		return err
 	}

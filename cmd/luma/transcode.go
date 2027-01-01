@@ -18,11 +18,13 @@ func compatibleCommand(ctx context.Context, binary, source string) *exec.Cmd {
 		"-nostdin", "-hide_banner", "-loglevel", "error",
 		"-protocol_whitelist", "http,tcp",
 		"-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,rm",
-		"-threads", "2", "-i", source,
+		"-threads", "2", "-filter_threads", "2", "-i", source,
 		"-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn",
-		"-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "48",
+		"-vf", "scale=w='min(iw,1280)':h='min(ih,720)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear",
+		"-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-tune", "zerolatency", "-pix_fmt", "yuv420p",
+		"-force_key_frames", "expr:gte(t,n_forced*1)",
 		"-c:a", "aac", "-ac", "2", "-b:a", "160k",
-		"-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1")
+		"-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "250000", "-flush_packets", "1", "-f", "mp4", "pipe:1")
 	cmd.Env = []string{}
 	return cmd
 }
@@ -145,11 +147,25 @@ func registerCompatible(mux *http.ServeMux, items []item, command func(context.C
 			return
 		}
 		w.Header().Set("Content-Type", "video/mp4")
-		if _, err = w.Write(buf[:n]); err == nil {
-			if f, ok := w.(http.Flusher); ok {
-				f.Flush()
+		// Flush small startup fragments too, even when they do not fill the HTTP buffer.
+		controller := http.NewResponseController(w)
+		for sent := 0; ; {
+			if _, err = w.Write(buf[:n]); err != nil {
+				break
 			}
-			_, err = io.CopyBuffer(w, out, buf[:])
+			_ = controller.Flush()
+			sent += n
+			if sent >= len(buf) {
+				_, err = io.CopyBuffer(w, out, buf[:])
+				break
+			}
+			n, err = out.Read(buf[:])
+			if n == 0 {
+				if err == io.EOF {
+					err = nil
+				}
+				break
+			}
 		}
 		if err != nil {
 			cancel()

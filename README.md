@@ -2,7 +2,7 @@
 
 **Your cinema. Your taste.**
 
-Luma is an early prototype for a self-hosted personal cinema. The goal is a single experience across Web, Android and Android TV, from discovering a film to playing it and shaping future recommendations.
+Luma is a pilot release for a self-hosted personal cinema. The goal is a single experience across Web, Android and Android TV, from discovering a film to playing it and shaping future recommendations.
 
 ## Try the storage prototype
 
@@ -16,7 +16,7 @@ See the [functional roadmap](ROADMAP.md) for current limits, implementation orde
 
 ## Privacy and licensing
 
-Never attach account credentials, signed URLs, personal catalogs or viewing history to public issues. Use synthetic fixtures. Luma is independent of the upstream projects. Project licensing is under review before distribution. Third-party dependencies retain their own licenses.
+Never attach account credentials, signed URLs, personal catalogs or viewing history to public issues. Use synthetic fixtures. Luma is independent of the upstream projects. Luma’s original code is licensed under [Apache-2.0](LICENSE). Third-party dependencies retain their own licenses.
 
 ## Loopback media browser
 
@@ -70,9 +70,9 @@ Place movie.nfo beside movie.mp4, using the same basename. Luma reads title, plo
 
 ### Read-only pilot
 
-Use `-strm-root ROOT -strm-origin ORIGIN -strm-prefix /d/library/` to scan ROOT/Movies and ROOT/TV. Both folders must exist. Each pointer must match the origin and the corresponding Movies/ or TV/ subtree under the prefix. The proxy uses the same origin's /p/ route. It never follows redirects. Restart to rescan. Optionally supply `-catalog DIRECTORY` for a private catalog.json array keyed by library id with title, year, plot, genres and actors. Artwork filenames are ID-poster.jpg and ID-backdrop.jpg. Keep paths stable to retain feedback.
+Use `-strm-root ROOT -strm-origin ORIGIN -strm-prefix /d/library/` to scan ROOT/Movies and ROOT/TV. Both folders must exist. Each pointer must match the origin and the corresponding Movies/ or TV/ subtree under the prefix. The proxy uses the same origin's /p/ route. It never follows redirects. Restart to rescan or set `-strm-rescan 30m` on a dedicated STRM library. An unreadable or empty Movies or TV subtree keeps the last snapshot during periodic refresh. Optionally supply `-catalog DIRECTORY` for a private catalog.json array keyed by library id with title, year, plot, genres and actors. Artwork filenames are ID-poster.jpg and ID-backdrop.jpg. Keep paths stable to retain feedback.
 
-Use `-web-port 18196` for an alternate local port and `-ffmpeg /usr/bin/ffmpeg` to enable one on-demand browser compatibility stream. This mode starts at the beginning, omits subtitles and leaves the existing resume position untouched. Direct playback supports seeking when the source permits it.
+Use `-web-port 18196` for an alternate local port and `-ffmpeg /usr/bin/ffmpeg` to enable one on-demand browser compatibility stream. This mode outputs up to 1280×720, starts at the beginning, omits subtitles and leaves the existing resume position untouched. Direct playback supports seeking when the source permits it.
 
 Open the candidate review dialog from the footer or pass `-feeds DIRECTORY` to ingest local JSON arrays on startup. Example entry `{"code":"DEMO-123","title":"Example","height":1080,"classic":false,"qualified":false,"story":false,"subtitles":true}`. Reimporting a code preserves its original decision. Each file is atomic. Approval records intent only. No downloads or media changes occur. Keep candidate data and personal metadata out of the source tree.
 

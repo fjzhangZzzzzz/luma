@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -122,31 +125,89 @@ func TestTranscodeSource(t *testing.T) {
 	}
 }
 
+type firstFragmentWriter struct {
+	*httptest.ResponseRecorder
+	start time.Time
+	first time.Duration
+}
+
+func (w *firstFragmentWriter) Write(b []byte) (int, error) {
+	n, e := w.ResponseRecorder.Write(b)
+	if w.first == 0 && bytes.Contains(w.Body.Bytes(), []byte("mdat")) {
+		w.first = time.Since(w.start)
+	}
+	return n, e
+}
+
 func TestTranscodeReal(t *testing.T) {
 	binary := os.Getenv("LUMA_TEST_FFMPEG")
 	if binary == "" {
 		t.Skip("set LUMA_TEST_FFMPEG to an absolute path")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "-nostdin", "-f", "lavfi", "-i", "color=size=160x90:rate=10", "-f", "lavfi", "-i", "anullsrc", "-t", "1", "-c:v", "mpeg4", "-c:a", "aac", "-f", "matroska", "pipe:1")
-	data, e := cmd.Output()
-	if e != nil {
-		t.Fatal(e)
-	}
-	mux := http.NewServeMux()
-	registerTranscode(mux, []item{{ID: "test", open: func(w http.ResponseWriter, r *http.Request) {
-		http.ServeContent(w, r, "test.mkv", time.Time{}, bytes.NewReader(data))
-	}}}, binary)
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/api/v1/compatible/test", nil))
-	for _, atom := range []string{"ftyp", "moof", "mdat", "avc1", "mp4a"} {
-		if w.Code != 200 || !bytes.Contains(w.Body.Bytes(), []byte(atom)) {
-			t.Fatalf("status %d, missing %s", w.Code, atom)
-		}
+	for _, tc := range []struct{ input, want string }{{"160x90", "160x90"}, {"3840x2160", "1280x720"}, {"960x1280", "540x720"}} {
+		t.Run(tc.input, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, binary, "-nostdin", "-f", "lavfi", "-i", "color=size="+tc.input+":rate=24", "-f", "lavfi", "-i", "anullsrc", "-t", "1.5", "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", "-c:a", "aac", "-f", "matroska", "pipe:1")
+			data, e := cmd.Output()
+			if e != nil {
+				t.Fatal(e)
+			}
+			mux := http.NewServeMux()
+			registerTranscode(mux, []item{{ID: "test", open: func(w http.ResponseWriter, r *http.Request) {
+				http.ServeContent(w, r, "test.mkv", time.Time{}, bytes.NewReader(data))
+			}}}, binary)
+			w := &firstFragmentWriter{ResponseRecorder: httptest.NewRecorder(), start: time.Now()}
+			mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/api/v1/compatible/test", nil))
+			t.Logf("first mdat %s, total %s, fragments %d", w.first, time.Since(w.start), bytes.Count(w.Body.Bytes(), []byte("moof")))
+			for _, atom := range []string{"ftyp", "moof", "mdat", "avc1", "mp4a"} {
+				if w.Code != 200 || !bytes.Contains(w.Body.Bytes(), []byte(atom)) {
+					t.Fatalf("status %d, missing %s", w.Code, atom)
+				}
+			}
+			if w.first == 0 || bytes.Count(w.Body.Bytes(), []byte("moof")) < 4 {
+				t.Fatal("expected short media fragments")
+			}
+			// Read packet timestamps with the same binary, without an ffprobe dependency.
+			probe := exec.CommandContext(ctx, binary, "-v", "error", "-i", "pipe:0", "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-f", "framecrc", "pipe:1")
+			probe.Stdin = bytes.NewReader(w.Body.Bytes())
+			packets, e := probe.Output()
+			if e != nil {
+				t.Fatal(e)
+			}
+			if !bytes.Contains(packets, []byte("#dimensions 0: "+tc.want)) {
+				t.Errorf("expected %s", tc.want)
+			}
+			var scale, first, end [2]float64
+			for _, line := range strings.Split(string(packets), "\n") {
+				var stream, num, den int
+				if n, _ := fmt.Sscanf(line, "#tb %d: %d/%d", &stream, &num, &den); n == 3 {
+					scale[stream] = float64(num) / float64(den)
+					continue
+				}
+				fields := strings.Split(line, ",")
+				if len(fields) < 4 || strings.HasPrefix(line, "#") {
+					continue
+				}
+				parse := func(i int) int {
+					n, err := strconv.Atoi(strings.TrimSpace(fields[i]))
+					if err != nil {
+						t.Fatal(err)
+					}
+					return n
+				}
+				stream = parse(0)
+				if end[stream] == 0 {
+					first[stream] = float64(parse(2)) * scale[stream]
+				}
+				end[stream] = float64(parse(2)+parse(3)) * scale[stream]
+			}
+			if end[0] < 1.4 || math.Abs(first[0]-first[1]) > 0.1 || math.Abs(end[0]-end[1]) > 0.1 {
+				t.Fatalf("unexpected A/V timeline %v to %v", first, end)
+			}
+		})
 	}
 }
-
 func TestTranscodeNoPlaylist(t *testing.T) {
 	binary := os.Getenv("LUMA_TEST_FFMPEG")
 	if binary == "" {

@@ -19,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -271,6 +272,21 @@ func loopbackPort(host string, next http.Handler) http.Handler {
 	})
 }
 
+func scanMounted(root, origin, prefix, catalog string) ([]item, error) {
+	var items []item
+	for _, group := range []string{"Movies", "TV"} {
+		batch, err := scanSTRM(filepath.Join(root, group), origin, prefix+group+"/")
+		if err != nil || len(batch) == 0 {
+			return nil, unavailable
+		}
+		items = append(items, batch...)
+	}
+	if catalog != "" && enrichCatalog(items, catalog) != nil {
+		return nil, unavailable
+	}
+	return items, nil
+}
+
 func main() {
 	folder := flag.String("local", "", "local media folder")
 	base := flag.String("openlist", "", "OpenList origin without trailing slash")
@@ -301,7 +317,11 @@ func main() {
 	keyFile := flag.String("tls-key", "", "TLS private key path")
 	feedURL := flag.String("discover-url", "", "optional trusted candidate JSON subscription URL")
 	every := flag.Duration("discover-every", 0, "poll period (minimum 15m), default once at startup")
+	rescan := flag.Duration("strm-rescan", 0, "refresh a dedicated STRM library periodically (minimum 5m)")
 	flag.Parse()
+	if *rescan != 0 && (*strmRoot == "" || *folder != "" || *base != "" || *indexOnly || *rescan < 5*time.Minute) {
+		log.Fatal("Invalid STRM refresh interval or sources")
+	}
 	if *every != 0 && (*feedURL == "" || *every < 15*time.Minute || *indexOnly) {
 		log.Fatal("Invalid subscription interval")
 	}
@@ -367,9 +387,6 @@ func main() {
 			defer images.Close()
 			attachArtwork(images, items)
 		}
-		if *catalogRoot != "" && (*strmRoot == "" || enrichCatalog(items, *catalogRoot) != nil) {
-			log.Fatal("Invalid private STRM catalog")
-		}
 		if *dbPath == "" {
 			*dbPath = ":memory:"
 		}
@@ -384,7 +401,8 @@ func main() {
 			log.Fatal("Cannot open media folder")
 		}
 		defer root.Close()
-		items, e = local(root, *recursive)
+		more, e := local(root, *recursive)
+		items = append(items, more...)
 		if e != nil {
 			log.Fatal("Cannot list folder")
 		}
@@ -453,6 +471,33 @@ func main() {
 		return
 	}
 	handler := mediaServer(items, db, *ffmpeg)
+	if *rescan > 0 {
+		var live atomic.Pointer[http.Handler]
+		// Keep the initial interface separate from the wrapper below.
+		initial := handler
+		live.Store(&initial)
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*live.Load()).ServeHTTP(w, r) })
+		go func() {
+			ticker := time.NewTicker(*rescan)
+			defer ticker.Stop()
+			for range ticker.C {
+				next, err := scanMounted(*strmRoot, *strmOrigin, *strmPrefix, *catalogRoot)
+				if err != nil {
+					log.Print("STRM scan incomplete; previous library retained")
+					continue
+				}
+				if translateCatalog(context.Background(), db, next, *endpoint, *model, "", 0) != nil {
+					log.Print("Translation cache unavailable")
+				}
+				candidate := mediaServer(next, db, *ffmpeg)
+				if indexLibrary(db, next) != nil {
+					log.Print("STRM index unchanged")
+					continue
+				}
+				live.Store(&candidate)
+			}
+		}()
+	}
 	if *secureAddr != "" || *secureHost != "" || *cert != "" || *keyFile != "" {
 		protected, err := authenticatedWeb(handler, *secureHost, os.Getenv("LUMA_WEB_PASSWORD"))
 		if err != nil || *secureAddr == "" || *cert == "" || *keyFile == "" || *containerHTTP {

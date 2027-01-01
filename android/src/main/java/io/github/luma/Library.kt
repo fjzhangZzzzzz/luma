@@ -29,6 +29,11 @@ private val reasons = linkedMapOf(
     "quality" to "画质", "subtitles" to "字幕", "duplicate" to "重复"
 )
 
+private fun JSONObject.tags(key: String): List<String> {
+    val values = optJSONArray(key) ?: return emptyList()
+    return List(values.length()) { values.optString(it) }
+}
+
 private fun JSONObject.names(key: String): String {
     val values = optJSONArray(key) ?: return ""
     return (0 until minOf(values.length(), 100)).map { values.optString(it).trim() }
@@ -52,6 +57,7 @@ class Library : Activity() {
     private var player: ExoPlayer? = null
     private var query = ""
     private var filter = LibraryFilter.ALL
+    private var firstHome = true
     private var playing = ""
     private var ignoreBackUntil = 0L
     private var resumePoint = 0L
@@ -76,6 +82,7 @@ class Library : Activity() {
         playing = ""
         query = ""
         filter = LibraryFilter.ALL
+        firstHome = true
         configure()
         if (expired) note.text = "配对已失效，请重新连接"
     }
@@ -289,15 +296,26 @@ class Library : Activity() {
         work {
             val rows = JSONArray(request("/api/v1/library"))
             val states = JSONObject(request("/api/v1/state"))
+            val items = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+                .filter { it.optString("id").matches(MEDIA_ID) && states.optJSONObject(it.getString("id")) != null }
+            fun titleOf(item: JSONObject) = item.optString("title").ifBlank { item.optString("name", "未命名") }
+            val byId = items.associateBy { it.getString("id") }
+            // Only the serial worker reads or changes this profile.
+            val profile = items.map { item ->
+                val id = item.getString("id")
+                val state = states.getJSONObject(id)
+                PreferenceItem(id, titleOf(item), item.tags("actors"), item.tags("genres"),
+                    state.optBoolean("favorite"), state.optString("rating"), state.optString("reason"))
+            }.associateByTo(linkedMapOf()) { it.id }
+            var ranked = suggestions(profile.values.toList())
             runOnUiThread {
                 if (ticket != epoch || isDestroyed) return@runOnUiThread
+                if (firstHome && ranked.isNotEmpty()) filter = LibraryFilter.SUGGEST
+                firstHome = false
                 val hint = "Luma · ${rows.length()} 部 · 再按已选评价可撤销"
                 note.text = hint
                 val restore = playing
                 playing = ""
-                val items = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
-                    .filter { it.optString("id").matches(MEDIA_ID) && states.optJSONObject(it.getString("id")) != null }
-                fun titleOf(item: JSONObject) = item.optString("title").ifBlank { item.optString("name", "未命名") }
                 val search = EditText(this).apply {
                     this.hint = "搜索片名"
                     setSingleLine()
@@ -314,15 +332,27 @@ class Library : Activity() {
                             filter.matches(state.optDouble("t", 0.0), state.optDouble("d", 0.0),
                                 state.optBoolean("favorite"), state.optString("rating"))
                     }
-                    val filtered = if (filter == LibraryFilter.RESUME)
-                        matching.sortedByDescending { states.getJSONObject(it.getString("id")).optLong("at") }
-                    else matching
+                    val picks = if (filter == LibraryFilter.SUGGEST)
+                        ranked.filter { it.title.contains(query, ignoreCase = true) }.take(12)
+                    else emptyList()
+                    val filtered = when (filter) {
+                        LibraryFilter.RESUME -> matching.sortedByDescending { states.getJSONObject(it.getString("id")).optLong("at") }
+                        LibraryFilter.SUGGEST -> picks.mapNotNull { byId[it.id] }
+                        else -> matching
+                    }
+                    if (picks.isNotEmpty()) results.addView(TextView(this).apply {
+                        text = "为你推荐 · 根据收藏和评价"
+                    })
                     val focusIndex = filtered.indexOfFirst { it.optString("id") == focusId }
                     val pages = (filtered.size + PAGE_SIZE - 1) / PAGE_SIZE
                     val current = if (focusIndex >= 0) focusIndex / PAGE_SIZE
                         else number.coerceIn(0, maxOf(0, pages - 1))
                     if (filtered.isEmpty()) {
-                        results.addView(TextView(this).apply { text = "没有匹配的作品" })
+                        results.addView(TextView(this).apply {
+                            text = if (filter == LibraryFilter.SUGGEST && query.isBlank())
+                                "暂无推荐。收藏或喜欢作品后，可在这里查看相同演员或题材的作品。"
+                            else "没有匹配的作品"
+                        })
                         return
                     }
                     if (pages > 1) results.addView(LinearLayout(this).apply {
@@ -342,7 +372,9 @@ class Library : Activity() {
                         val row = LinearLayout(this).apply {
                             if (!television) orientation = LinearLayout.VERTICAL
                         }
-                        val start = button((if (pos > 0) "续播 ${pos.toInt()}s · " else "播放 · ") + title) {
+                        val why = picks.firstOrNull { it.id == id }?.reasons?.take(2)?.joinToString(" / ")
+                        val label = (if (pos > 0) "续播 ${pos.toInt()}s · " else "播放 · ") + title
+                        val start = button(if (why == null) label else "$label\n$why") {
                             play(id, title, (pos * 1000).toLong())
                         }
                         if (television) {
@@ -409,6 +441,13 @@ class Library : Activity() {
                                 note.text = "保存未确认，请刷新媒体库后重试 · $title"
                             }) {
                                 request("/api/v1/state", body)
+                                val before = profile.getValue(id)
+                                profile[id] = when (action) {
+                                    "favorite" -> before.copy(favorite = body.getBoolean("favorite"))
+                                    "reason-only" -> before.copy(reason = choice)
+                                    else -> before.copy(rating = next)
+                                }
+                                val updated = suggestions(profile.values.toList())
                                 runOnUiThread saved@{
                                     if (ticket != epoch || isDestroyed) return@saved
                                     saving = false
@@ -422,7 +461,9 @@ class Library : Activity() {
                                         "reason-only" -> s.put("reason", reason)
                                         else -> s.put("rating", rating)
                                     }
-                                    if (row.isAttachedToWindow && !filter.matches(pos, s.optDouble("d", 0.0), fav, rating))
+                                    ranked = updated
+                                    if (filter == LibraryFilter.SUGGEST ||
+                                        (row.isAttachedToWindow && !filter.matches(pos, s.optDouble("d", 0.0), fav, rating)))
                                         page(current)
                                     else render()
                                     note.text = hint
@@ -473,6 +514,10 @@ class Library : Activity() {
                         filter = option
                         markFilter()
                         find()
+                    }
+                    if (!television) {
+                        tab.textSize = 13f
+                        tab.setPadding(2, 0, 2, 0)
                     }
                     tabs.addView(tab, LinearLayout.LayoutParams(0, -2,
                         if (option == LibraryFilter.RESUME) 1.6f else 1f))

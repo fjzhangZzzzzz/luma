@@ -7,6 +7,30 @@ import (
 	"testing"
 )
 
+func TestRescanKeepsPreviousIndexOnFailure(t *testing.T) {
+	a, b := item{ID: "a", Name: "demo"}, item{ID: "b", Name: "other"}
+	db, err := openStore(":memory:", []item{a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec("UPDATE media SET favorite=1"); err != nil {
+		t.Fatal(err)
+	}
+	if indexLibrary(db, []item{b, b}) == nil {
+		t.Fatal("duplicate")
+	}
+	if m, e := readStates(db); e != nil || len(m) != 1 || !m["a"].Favorite {
+		t.Fatal("damaged snapshot")
+	}
+	if indexLibrary(db, []item{b}) != nil || indexLibrary(db, []item{a, b}) != nil {
+		t.Fatal("rescan")
+	}
+	if m, e := readStates(db); e != nil || len(m) != 2 || !m["a"].Favorite {
+		t.Fatal("feedback lost")
+	}
+}
+
 func TestDurableState(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.sqlite")
 	items := []item{{metadata{}, nil, "sample.mp4", "Local", "a", nil}}

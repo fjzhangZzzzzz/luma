@@ -11,7 +11,7 @@ The first usable release should let someone find a title, play it, switch device
 
 ## 1. A playable library
 
-**Today** · The local adapter streams files and reads adjacent metadata. Recursive scanning is opt-in. OpenList can also scan nested folders on request at startup. Playback uses the supplied links. The metadata-only preview has separate IDs and cannot play anything. SQLite keys are derived from the source and path.
+**Today** · The server scans local, OpenList and signed STRM media, can refresh a dedicated STRM library on a timer and accepts a private Jellyfin catalog. Series metadata drives episode navigation. IDs still depend on source paths.
 
 **Next** · Separate titles, episodes and file versions. Record stable external identifiers when available, with manual review for ambiguous matches. Support repeatable imports, refreshing expired links, rescans and explicit version selection. Start with local media and OpenList. Keep direct 115 integration optional until independent application authorization is available.
 
@@ -19,7 +19,7 @@ The first usable release should let someone find a title, play it, switch device
 
 ## 2. Everyday clients and private access
 
-**Today** · The host UI is unauthenticated and loopback-only. The debug Android activity pairs through ADB. A single-file LAN probe is separate from the library. Media3 handles the tested short clips. The subtitle workaround is confined to the probe.
+**Today** · Loopback administration pairs up to eight devices. Android supports phone and TV with saved sessions and audio/subtitle controls. An optional authenticated TLS web listener is separate from the device API. An opt-in FFmpeg compatibility stream starts from the beginning.
 
 **Next** · Authenticate the host UI before supporting LAN access. Add trusted transport, persistent revocable device sessions, per-profile library boundaries and private search, recommendation and artwork results. Bring audio and subtitle controls into the actual player. Verify both Android phone and TV release builds. Evaluate alternate decoders, remux and transcoding against demonstrated failures.
 
@@ -27,7 +27,7 @@ The first usable release should let someone find a title, play it, switch device
 
 ## 3. Learning from feedback
 
-**Today** · The Web client ranks known items by shared actors and genres. The server stores the latest single-user rating and reason. Text preview and playback libraries do not share feedback.
+**Today** · The Web client learns from actors, genres and explicit story votes. Android shares actor and genre scoring. Plot translation is opt-in and cached. The latest rating and reason are persisted. The preview and playback databases remain separate.
 
 **Next** · Serve recommendations centrally. Store explicit feedback separately from inferred signals and technical issues. Add opt-in translation and structured metadata enrichment with source, model, cost limits and cache invalidation. Keep raw descriptions and source-specific scores and vote counts. Keep the library usable offline.
 
@@ -35,7 +35,7 @@ The first usable release should let someone find a title, play it, switch device
 
 ## 4. Discovery and acquisition
 
-**Today** · No provider discovery, acquisition queue or autonomous agent ships with the prototype.
+**Today** · Optional local or HTTPS feeds populate a review queue. Quality rules and declared versions produce a proposed selection and filename. Approval and undo are audited. No provider download or file mutation runs automatically.
 
 **Next** · Add permitted catalog providers, candidates without files, explainable shortlists, authorized acquisition, preview storage and explicit keep, archive or upgrade actions. Treat the agent as a planner with scoped tools. Enforce quotas, deduplication, approval boundaries and a durable operation history outside the model.
 
@@ -43,7 +43,7 @@ The first usable release should let someone find a title, play it, switch device
 
 ## 5. Distribution and recovery
 
-**Today** · Source builds and debug APKs are development artifacts.
+**Today** · Source builds include a release Android client and offline server archive tooling. The restoration drill checks indexing, playback state, ratings and revoked access. Distribution inventory is tracked separately.
 
 **Next** · Complete dependency and license review before distribution, add clean-build checks, versioned migrations, backup and restore, a guided setup, container packaging and signed clients.
 
