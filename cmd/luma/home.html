@@ -5,8 +5,8 @@
 <title>Luma · 私人影院</title>
 <style>
 *{box-sizing:border-box}
-:root{color-scheme:dark;--blue:#54c9ff;--edge:4.2vw;--gap:clamp(12px,1.3vw,24px);--n:7}
-body{margin:0;background:#101114;color:#f5f6f8;font:16px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+:root{color-scheme:dark;--blue:#38bdf4;--edge:4.6vw;--gap:clamp(12px,1.2vw,20px);--n:7}
+body{margin:0;background:#101010;color:#f5f6f8;font:16px/1.5 system-ui,"Microsoft YaHei",sans-serif}
 button,input,select{color:inherit;font:inherit;background:none;border:0;padding:0;cursor:pointer}
 input,select,dialog button{background:#25272c;padding:10px 14px;border-radius:6px}
 input{cursor:text;min-width:0;width:100%}
@@ -14,7 +14,7 @@ button:hover,button:focus-visible,[aria-pressed=true]{color:var(--blue)}
 :focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 svg{width:22px;height:22px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linejoin:round;stroke-linecap:round;vertical-align:middle;flex:none}
 header,nav,.flex,.bar,.rate,.heading,.tabs,.shelf,.cast{display:flex;align-items:center;gap:12px}
-header{position:sticky;top:0;z-index:10;background:#101114f5;padding:0 var(--edge);height:68px;justify-content:space-between}
+header{position:sticky;top:0;z-index:10;background:#101010f5;padding:0 var(--edge);height:62px;justify-content:space-between}
 .brand{font-size:26px;letter-spacing:-1px;font-weight:700;display:flex;align-items:center;gap:10px}
 .brand:before{content:"";width:30px;height:30px;clip-path:polygon(6% 0,96% 50%,6% 100%,6% 76%,52% 50%,6% 24%);background:linear-gradient(150deg,#ab85ff,#00c9ff)}
 .tabs{position:absolute;left:50%;transform:translateX(-50%);gap:26px;white-space:nowrap}
@@ -32,44 +32,27 @@ small,footer,.muted{color:#a5aab5;font-size:14px}
 .shelf .card{flex:0 0 calc((100% - (var(--n) - 1)*var(--gap))/var(--n))}
 .grid{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:24px var(--gap)}
 .card{position:relative;min-width:0;text-align:center}
-.open{width:100%;display:block;min-width:0}
+
 .art,.cover{display:flex;isolation:isolate;position:relative;align-items:center;justify-content:center;aspect-ratio:2/3;width:100%;border-radius:7px;overflow:hidden;background:linear-gradient(155deg,hsl(var(--h) 30% 32%),#151922)}
-.art:before,.cover:before{content:"";position:absolute;inset:8%;border:1px solid #ffffff30;border-radius:50% 50% 0 0;z-index:-1}
+
 .art em,.cover em{padding:12%;font:600 clamp(17px,1.45vw,25px)/1.4 serif;color:white;text-align:center;overflow-wrap:anywhere}
 .art img,.cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .open:hover .art,.open:focus-visible .art{box-shadow:0 0 0 3px var(--blue)}
 .open b,.open small,.why{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.open b{font-size:15px;margin:9px 0 1px;font-weight:500}
+
 .why{color:#96d4eb;font-size:13px}
-.rate{gap:6px;flex-wrap:wrap}
+.rate{gap:6px;flex-wrap:wrap}.card .rate{flex-wrap:nowrap}
 .rate button,.round{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:42px;min-height:42px;border-radius:30px}
 .round:hover,.rate button:hover{background:#ffffff1c}
 .rate button[aria-pressed=true] svg{fill:currentColor}
 .rate [data-a=favorite][aria-pressed=true]{color:#ff6686}
 .rate [data-a=dislike][aria-pressed=true]{color:#ffad73}
-.card .rate{position:absolute;top:0;right:0;left:0;justify-content:center;border-radius:7px 7px 0 0;background:linear-gradient(#000d,transparent);gap:0;flex-wrap:nowrap;padding:3px 0 17px;opacity:0;pointer-events:none}
-.card .rate button{pointer-events:auto;min-width:0;width:32%;text-shadow:0 1px 4px black}
-.card:hover .rate,.card:focus-within .rate,.card .rate:has([aria-pressed=true]){opacity:1}
-.card:not(:hover):not(:focus-within) .rate:not(:has([aria-pressed=true])) button{pointer-events:none}
 progress{position:absolute;bottom:0;width:100%;height:6px;accent-color:var(--blue)}
-.libraries{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:var(--gap)}
-.tile{height:clamp(112px,11vw,200px);position:relative;background:#1b2636 linear-gradient(130deg,#265d78,#32344e);overflow:hidden;border-radius:8px;text-align:left;padding:18px;display:flex;flex-direction:column;justify-content:end;isolation:isolate}
+.libraries{display:grid;gap:var(--gap)}
+.tile{position:relative;background:#1b2636 linear-gradient(130deg,#265d78,#32344e);overflow:hidden;border-radius:8px;text-align:left;padding:18px;display:flex;flex-direction:column;justify-content:end;isolation:isolate}
 .tile img,.backdrop{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
 .tile:after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(25deg,#02060de6,transparent 95%)}
 .tile b{font-size:21px}.tile small{color:#ecedf0}.tile:hover{outline:3px solid var(--blue)}
-.detail{position:relative;isolation:isolate;margin:0 calc(-1 * var(--edge));padding:40px var(--edge);display:grid;align-items:center;grid-template-columns:clamp(170px,19vw,320px) 1fr;gap:4vw;background:#16191f}
-.detail:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#101114ab,#101114c9 48%,#10111440),linear-gradient(transparent 10%,#101114 100%);z-index:-1}
-.cover{box-shadow:0 12px 40px #0008}
-h1{font-size:clamp(28px,3.1vw,56px);line-height:1.25;margin:10px 0;overflow-wrap:anywhere}
-.copy{min-width:0;max-width:790px}.copy p{line-height:1.8;color:#eceef2}
-.copy .rate button,.primary,.chips button{padding:8px 15px;background:#ffffff1a;border-radius:24px}
-.primary{background:#006e9e!important;color:white;font-weight:600;margin-right:8px}
-.primary:hover{background:#028ac5;color:white}
-.chips{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}
-.chips button{font-size:14px}
-.chips button[aria-pressed=true]{background:#16425c}
-.cast button{flex:0 0 116px;overflow-wrap:anywhere}
-.cast i{margin:0 auto 10px;width:80px;height:80px;border-radius:50%;display:grid;place-items:center;background:#262c37;color:#c5d9ec;font-size:24px;font-style:normal}
 .bar{justify-content:space-between;flex-wrap:wrap;margin:18px 0}
 video{width:100%;max-height:74vh;background:black}
 dialog{max-width:min(90vw,450px);background:#202329;color:white;border:0;border-radius:12px}
@@ -81,10 +64,106 @@ footer{margin:38px 0;display:flex;gap:18px}
 [hidden]{display:none!important}
 @media(max-width:1200px){:root{--n:6}}
 @media(max-width:960px){:root{--n:5}}
-@media(max-width:760px){:root{--n:4}.tabs{position:static;transform:none;gap:16px}.brand{font-size:0;gap:0}.libraries{grid-template-columns:repeat(2,1fr)}.detail{grid-template-columns:120px 1fr}.copy{grid-column:1/-1}.cover{width:120px}.detail{display:block;padding-top:22px}.cover{margin:auto}.heading .round{display:none}.tile{padding:12px}}
+@media(max-width:760px){:root{--n:4}.tabs{position:static;transform:none;gap:16px}.brand{font-size:0;gap:0}.libraries{grid-template-columns:repeat(2,1fr)}.cover{margin:auto}.heading .round{display:none}.tile{padding:12px}}
 @media(max-width:610px){:root{--n:3}.tabs{gap:12px;font-size:14px}.tabs button{height:43px}header{height:56px;gap:4px}.flex{gap:0}.rate svg{width:19px}.shelf .card{flex-basis:39%}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.copy .rate button{padding:8px 10px}.tile b{font-size:17px}}
-@media(hover:none),(max-width:610px){.card .rate{position:static;opacity:1;padding:0;background:none}.card .rate button{pointer-events:auto!important}}
 @media(prefers-reduced-motion:no-preference){.shelf,.cast{scroll-behavior:smooth}.art{transition:box-shadow .16s}}
+/* Poster rows and library tiles */
+.heading{margin:1.35em 0 .65em;gap:8px}
+.heading h2{font-weight:500;letter-spacing:.015em}
+.heading .flex{margin-left:auto;gap:4px}
+.heading .round{min-width:34px;min-height:34px;color:#ccc}
+.heading button:disabled{opacity:.23;cursor:default}
+.heading button:not(.round){font-size:.92rem;margin-right:.65rem}
+.libraries{grid-template-columns:repeat(4,minmax(0,1fr))}
+.tile{height:auto;aspect-ratio:16/9;padding:0;justify-content:center;align-items:center;box-shadow:0 2px 7px #0004;border-radius:5px}
+.tile:after{background:linear-gradient(0deg,#0007,#0005 60%,#0002)}
+.tile b{font-size:clamp(19px,1.8vw,32px);text-shadow:0 2px 6px #000b;font-weight:550}
+.tile small{position:absolute;right:10px;bottom:7px;text-shadow:0 1px 4px #000}
+.art,.cover{border-radius:5px;box-shadow:0 2px 6px #0006}
+
+.card{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;text-align:left}
+.open{grid-area:1/1/4/2;display:grid;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);text-align:left;min-width:0;border-radius:5px}
+.art,.card .rate{grid-area:1 / 1}
+.art{aspect-ratio:2/3}
+.wide .art{aspect-ratio:16/9}
+.shelf.wide .card{flex-basis:calc((100% - 3 * var(--gap))/4)}
+.open b,.open small,.why{padding:0 2px;text-align:left}
+.open b{margin:.33em 0 .05em;font-size:1em;font-weight:400}
+.open small,.why{font-size:.86em}
+.open small{color:#aaa}
+.card:hover .art,.open:focus-visible .art{box-shadow:0 0 0 2px #00a4dc}
+.card .rate{position:relative;align-self:end;justify-content:flex-end;opacity:0;background:linear-gradient(transparent,#000b);padding:24px 4px 4px;border-radius:0 0 5px 5px;pointer-events:none;z-index:2;gap:0}
+.card .rate button{width:38px;min-width:0;min-height:38px;max-width:33%;pointer-events:auto}
+.rate button:hover{background:#ffffff24}
+.card .rate svg{width:20px;height:20px;filter:drop-shadow(0 1px 2px #0009)}
+.card:is(:hover,:focus-within) .rate{opacity:1}
+.card:not(:hover):not(:focus-within) .rate button{pointer-events:none}
+.art:after{content:"";position:absolute;inset:0;background:#0005;opacity:0}
+.card:is(:hover,:focus-within) .art:after{opacity:1}
+.badge{position:absolute;right:7px;top:7px;display:flex;gap:4px;z-index:1}
+.badge svg{border-radius:50%;padding:5px;width:27px;height:27px;fill:currentColor;background:#111c}
+.quickPlay{grid-area:1/1;align-self:center;justify-self:center;z-index:2;opacity:0;background:#0009;color:white;border:2px solid white;border-radius:50%;height:50px;width:50px}
+.quickPlay:hover{background:#00a4dc;color:white}
+.card:is(:hover,:focus-within) .quickPlay{opacity:1}
+progress{z-index:3;height:4px;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+ .card .rate,.art:after,.quickPlay{transition:opacity .16s}
+ .tile img{transition:transform .24s}
+ .tile:hover img{transform:scale(1.035)}
+}
+/* Backdrop, overlapping poster and information ribbon */
+#watch{position:relative}
+#close{position:absolute;top:12px;left:0;background:#0009;z-index:3;padding:0 14px}
+#watch:has(video:not([hidden])) #close{position:static}
+.detail{--banner:clamp(245px,40vh,510px);--poster:clamp(185px,21vw,340px);position:relative;isolation:isolate;margin:0 calc(-1 * var(--edge));display:grid;grid-template-columns:var(--poster) minmax(0,1fr);column-gap:3.2vw;padding:var(--banner) var(--edge) 22px;align-items:start}
+.detail .backdrop{height:var(--banner);object-position:50% 34%;z-index:-2}
+.detail:before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:var(--banner);background:linear-gradient(180deg,#0005,transparent 38%,#10101033 63%,#101010ec)}
+.detail:after{content:"";position:absolute;z-index:-1;inset:calc(var(--banner) - 7.2em) 0 auto;background:#101010af;height:7.2em;backdrop-filter:blur(4px)}
+.cover{margin-top:calc(-1 * min(23vh,14vw));box-shadow:0 8px 24px #0009}
+.copy{min-width:0;margin-top:-7.2em}
+.ribbon{display:flex;gap:1rem;align-items:center;min-height:7.2em;justify-content:space-between;padding:1em 0}
+.ribbon>div:first-child{min-width:0}
+.ribbon .rate{flex:none;gap:5px}
+h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-weight:500;margin:0 0 .28em;overflow-wrap:anywhere}
+.ribbon .muted{font-size:.95em;color:#ddd}
+.copy p{max-width:70ch;line-height:1.8;color:#ddd;margin:1em 0;overflow-wrap:anywhere}
+.copy .rate button{padding:0 10px;min-width:44px;height:44px}
+.copy .rate svg{width:24px;height:24px}
+.copy .rate button:hover{background:#ffffff25}
+.primary{background:#007fab;color:white;padding:0 18px!important}
+.primary:hover{background:#008fc1!important;color:white}
+.tags{display:flex;gap:6px 14px;flex-wrap:wrap;color:#c2c2c2;margin-top:16px}
+.tags button:hover{text-decoration:underline}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;align-items:center}
+.chips button{padding:7px 13px;border-radius:18px;background:#262626;font-size:14px}
+.chips button[aria-pressed=true]{background:#005d7d;color:white}
+.cast button{flex:0 0 116px;overflow-wrap:anywhere}
+.cast i{margin:0 auto 10px;width:84px;height:84px;border-radius:50%;display:grid;place-items:center;background:#262c37;color:#c5d9ec;font:24px system-ui}
+@media(max-width:1150px){.ribbon .rate button:not(.primary){font-size:0;gap:0}}
+@media(max-width:900px){.ribbon{align-items:flex-start;flex-direction:column;gap:8px}.ribbon .rate button:not(.primary){font-size:14px;gap:6px}.shelf.wide .card{flex-basis:38%}}
+@media(max-width:760px){
+ .libraries{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .detail{--banner:30vh;--poster:clamp(96px,26vw,150px);padding-top:var(--banner)}
+ .detail:after{display:none}
+ .detail .cover{position:absolute;left:var(--edge);top:calc(var(--banner) - 13vw);width:var(--poster);margin:0}
+ .copy{grid-column:1/-1;margin:0}
+ .ribbon{padding:0;display:block}
+ .ribbon>div:first-child{padding:10px 0 10px calc(var(--poster) + 14px);min-height:calc(var(--poster) * 1.5 - 13vw + 14px)}
+ .ribbon .rate{gap:4px}
+ .ribbon .rate button{font-size:14px}
+ .ribbon h1{font-size:22px}
+ .tile b{font-size:18px}
+ .tile small{font-size:12px}
+ .open b{font-size:14px}
+ .shelf.wide .card{flex-basis:68%}
+}
+@media(hover:none),(max-width:610px){
+ .card .rate{position:static;grid-area:4/1;opacity:1;padding:0;background:none;justify-content:space-between}
+ .card .rate button{pointer-events:auto!important;width:44px;min-height:44px}
+ .quickPlay,.badge{display:none}
+ .card .rate svg{width:19px;height:19px}
+ .art:after{display:none}
+}
 </style>
 <header>
 <button class="brand" onclick="go('home')" aria-label="Luma 首页">Luma</button>
@@ -102,7 +181,7 @@ footer{margin:38px 0;display:flex;gap:18px}
 <div id="grid"></div>
 </div>
 <section id="watch" hidden>
-<button class="round" id="close">‹　返回</button>
+<button class="round" id="close" aria-label="返回">‹　返回</button>
 <video hidden controls playsinline></video>
 <div id="details"></div>
 </section>
@@ -241,14 +320,24 @@ function art(x,cls){
  if(x.poster)box.append(image(x.poster))
  return box
 }
-function card(x,why){
+function card(x,why,wide=false){
  const c=el('div','card'),b=btn('',()=>detail(x,b),'open')
  c.dataset.id=x.id
  b.title=title(x)
- const a=art(x,'art')
+ const a=art(wide&&x.backdrop?{...x,poster:x.backdrop}:x,'art')
+ const badge=el('span','badge')
+ for(const k of ['favorite','like','dislike'])if(active(x,k)){
+  const mark=el('span');mark.style.color={favorite:'#ff6686',like:'#54c9ff',dislike:'#ffad73'}[k]
+  mark.innerHTML=icon(k);badge.append(mark)
+ }
+ a.append(badge)
  if(x.p.t){const bar=el('progress');bar.value=x.p.t/x.p.d;a.append(bar)}
  b.append(a,el('b','',title(x)),el('small','',[x.year,x.p.t?seconds(x.p.t):'',!x.year?source(x):''].filter(Boolean).join(' · ')))
  c.append(b,controls(x))
+ if(x.stream){
+  const quick=btn('▶',()=>{detail(x,b);play(x)},'quickPlay')
+  quick.setAttribute('aria-label','播放 '+title(x));c.append(quick)
+ }
  if(why&&x.why.length){const t=el('span','why',x.why[0]);t.title=x.why.join(' / ');c.append(t)}
  return c
 }
@@ -256,6 +345,9 @@ function select(k){
  const list=items.filter(x=>k==='favorites'?x.p.favorite:k==='resume'?x.p.t:k==='rated'?x.p.rating:k==='like'||k==='dislike'?x.p.rating===k:k==='suggest'?x.score>0&&!x.p.rating&&!x.p.favorite:true)
  return list.sort((a,b)=>(k==='suggest'?b.score-a.score:k==='resume'?b.p.at-a.p.at:k==='year'?Number(b.year||0)-Number(a.year||0):0)||title(a).localeCompare(title(b),'zh',{numeric:true}))
 }
+const rowObserver=new ResizeObserver(entries=>{
+ for(const entry of entries)entry.target.onscroll?.()
+})
 function shelf(root,label,list,key){
  if(!list.length)return
  const h=el('div','heading'),line=el('div','shelf'),buttons=el('div','flex')
@@ -266,13 +358,25 @@ function shelf(root,label,list,key){
   const b=btn('',()=>line.scrollBy({left:d*line.clientWidth*.85}),'round')
   b.innerHTML=icon(name);b.setAttribute('aria-label',d<0?'向左':'向右');buttons.append(b)
  }
- for(const x of list.slice(0,key==='suggest'?12:20))line.append(card(x,key==='suggest'))
+ if(key==='resume')line.classList.add('wide')
+ for(const x of list.slice(0,key==='suggest'?12:20))line.append(card(x,key==='suggest',key==='resume'))
+ const [prev,next]=buttons.querySelectorAll('.round')
+ function bounds(){
+  prev.disabled=line.scrollLeft<2
+  next.disabled=line.scrollWidth-line.clientWidth-line.scrollLeft<2
+ }
+ line.onscroll=bounds;rowObserver.observe(line)
+ line.addEventListener('wheel',e=>{
+  if(!e.shiftKey||!e.deltaY)return
+  e.preventDefault();line.scrollLeft+=e.deltaY
+ },{passive:false})
+ requestAnimationFrame(bounds)
  root.append(h,line)
 }
 let byID
 function render(){
  byID=new Map(items.map(x=>[x.id,x]))
- const grid=$('grid');grid.replaceChildren();msg('')
+ const grid=$('grid');grid.querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line));grid.replaceChildren();msg('')
  recommend(items)
  for(const k of ['home','all','favorites'])$(k).setAttribute('aria-pressed',String(k===page))
  $('tools').hidden=page==='home'
@@ -316,7 +420,7 @@ function render(){
 }
 function leave(){
  save();ready=false;current=null;video.removeAttribute('src');video.load();video.hidden=true
- $('details').replaceChildren();$('watch').hidden=true;$('browse').hidden=false
+ $('details').querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line));$('details').replaceChildren();$('watch').hidden=true;$('browse').hidden=false
 }
 function go(key,query=''){
  if(current){leave();history.replaceState(null,'',location.pathname)}
@@ -331,15 +435,20 @@ function detail(x,focus){
  const root=$('details'),panel=el('div','detail'),copy=el('div','copy')
  panel.append(art(x,'cover'),copy)
  if(x.backdrop||x.poster){const bg=image(x.backdrop||x.poster);bg.className='backdrop';panel.prepend(bg)}
- copy.append(el('h1','',title(x)),el('div','muted',[x.year,source(x),...(x.genres||[])].filter(Boolean).join('　')))
- const actions=controls(x,true);actions.style.marginTop='18px'
+ const ribbon=el('div','ribbon'),name=el('div')
+ name.append(el('h1','',title(x)),el('div','muted',[x.year,source(x),x.p.d?Math.ceil(x.p.d/60)+' 分钟':''].filter(Boolean).join('   ·   ')))
+ const actions=controls(x,true)
  if(x.stream){const b=btn(x.p.t?'▶ 续播 '+seconds(x.p.t):'▶ 播放',()=>play(x),'primary');b.id='play';actions.prepend(b)}
- copy.append(actions)
+ ribbon.append(name,actions)
+ const tags=el('div','tags')
+ for(const g of x.genres||[])tags.append(btn(g,()=>go('search',g)))
+ copy.append(ribbon,tags,el('p','',x.plot||'暂无简介'))
  const reasonsBox=el('div','chips');reasonsBox.dataset.item=x.id
  for(const [k,label] of Object.entries(reasons)){
   const b=btn(label,()=>change(x,null,k));b.dataset.r=k;reasonsBox.append(b)
  }
- copy.append(el('p','muted','评价原因（可选）'),reasonsBox,el('p','',x.plot||'暂无简介'))
+ reasonsBox.prepend(el('small','','评价原因'))
+ copy.append(reasonsBox)
  root.append(panel)
  if(x.actors?.length){
   const h=el('div','heading');h.append(el('h2','','演员'));root.append(h)

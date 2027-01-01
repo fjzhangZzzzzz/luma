@@ -85,3 +85,13 @@ Refresh the TV library to pick up Web edits. Pause or return from playback to sa
 Run go run ./cmd/luma -nfo DIRECTORY with a flat folder of NFO files. Preview skips malformed entries, omits streams, disables device pairing and defaults to an in-memory database. Images are off by default. Use -art DIRECTORY to opt into local JPEG artwork named STEM-poster.jpg or STEM-backdrop.jpg for each matching STEM.nfo. Specify a separate -db file to keep preview feedback. This mode has its own item identities and does not merge with the video library.
 
 The Web recommendation tab ranks unrated items using shared cast and genres. Favorites add two votes and likes or dislikes add or subtract one. Actor overlap has twice the base weight of genre overlap. Frequent features are discounted by the square root of the number of other matching titles. The shortlist shows up to 12 items after filtering. A reason limits the vote to that feature. Technical or storyline reasons do not affect cast and genre weights. This is a local heuristic with no external inference. Empty recommendations are expected before giving feedback.
+
+## Web interface reference
+
+Use Jellyfin Web v12.4 as the interaction and layout reference for future browsing changes. Keep Luma branding and one-step feedback. Review upstream behavior before changing these components.
+
+- [Home library tiles](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/components/homesections/sections/libraryTiles.ts) and [resume rows](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/components/homesections/sections/resume.ts) use landscape art. Keep 16:9 tiles and 2:3 posters for the main catalog.
+- [Card styles](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/components/cardbuilder/card.scss) guide spacing, secondary text and hover actions. Show quick feedback on focus and keep controls visible on touch devices.
+- [Item details](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/apps/legacy/controllers/itemDetails/index.html) and [library styles](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/styles/librarybrowser.scss) guide the backdrop, overlapping poster, information ribbon and action placement.
+
+For visual review, check long titles, missing artwork, hover and keyboard actions, touch targets and shelf position after returning from details. Test narrow phones, tablets and desktop layouts. Use synthetic media for public screenshots and bug reports.
