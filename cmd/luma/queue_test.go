@@ -57,7 +57,7 @@ func TestQueue(t *testing.T) {
 			t.Fatal("accepted untrusted write")
 		}
 	}
-	for _, body := range []string{add + "{}", `{"action":"add","code":"../movie"}`, `{"action":"add","code":"AA","height":-1}`, `{"action":"add","code":"AA","url":"example"}`, `{"action":"download","id":1}`, strings.Repeat(" ", 2048) + add} {
+	for _, body := range []string{add + "{}", `{"action":"add","code":"../movie"}`, `{"action":"add","code":"AA","height":-1}`, `{"action":"add","code":"AA","url":"example"}`, `{"action":"download","id":1}`, strings.Repeat(" ", 32<<10) + add} {
 		post(body, 400)
 	}
 	post(add, 204)

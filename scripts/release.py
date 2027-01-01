@@ -54,19 +54,42 @@ def build(out, targets):
     (out / "SHA256SUMS").write_bytes("".join(manifest).encode("ascii"))
 
 
-def index(binary, media, db):
-    subprocess.run([str(binary), "-index-only", "-local", str(media), "-db", str(db)],
-                   cwd=media.parent, check=True, timeout=15,
+def run_native(binary, base, *args, answers=b""):
+    subprocess.run([str(binary), *args], cwd=base, check=True, timeout=15,
+                   input=answers, stdout=subprocess.PIPE,
                    env={k: v for k, v in os.environ.items()
                         if k.upper() in ("SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR")})
-    with closing(sqlite3.connect(db)) as conn:
+
+
+def indexed_id(db):
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
         rows = conn.execute("SELECT id,name FROM media").fetchall()
         if len(rows) != 1 or rows[0][1] != "fixture.mp4":
             raise RuntimeError("Synthetic library was not indexed")
         return rows[0][0]
 
 
-# Delete guest data explicitly, including orphan rows left without a device.
+def setup_index(binary, media, db):
+    base = media.parent
+    config = base / "local.json"
+    answers = f"{media}\ny\n{db}\n18196\n".encode()
+    run_native(binary, base, "setup", config, "-index-only", answers=answers)
+    expected = {"local": str(media), "recursive": True, "db": str(db), "webPort": 18196}
+    if json.loads(config.read_bytes()) != expected:
+        raise RuntimeError("Setup did not preserve local settings")
+    if os.name != "nt" and config.stat().st_mode & 0o077:
+        raise RuntimeError("Setup configuration is not private")
+    stable_id = indexed_id(db)
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("UPDATE media SET name='stale'")
+        conn.commit()
+    run_native(binary, base, "-config", config, "-index-only")
+    if indexed_id(db) != stable_id:
+        raise RuntimeError("Reloaded configuration changed media identity")
+    return stable_id
+
+
+# Inspect without modifying the result of the native restore command.
 # A legacy snapshot may contain only a subset of these tables.
 PAIRING_TABLES = ("guest_state", "device_scopes", "linked_devices", "paired_device")
 
@@ -79,15 +102,6 @@ def pairing_tables(conn):
 def pairing_counts(conn):
     return {table: conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
             for table in pairing_tables(conn)}
-
-
-def clear_pairings(conn):
-    # Only the restored copy. Keep AUTOINCREMENT state intact.
-    with conn:
-        for table in pairing_tables(conn):
-            conn.execute(f"DELETE FROM {table}")
-        if any(pairing_counts(conn).values()):
-            raise RuntimeError("Device or guest data survived cleanup")
 
 
 def unpack_native(out, target, directory):
@@ -120,7 +134,7 @@ def drill(out, previous=None):
     if target not in TARGETS:
         raise RuntimeError("Unsupported native target")
     with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
+        base = Path(tmp).resolve()
         binary = unpack_native(out, target, base / "current")
         initial = binary
         if previous is not None:
@@ -132,11 +146,26 @@ def drill(out, previous=None):
         media.mkdir()
         (media / "fixture.mp4").write_bytes(b"synthetic indexing fixture")
         original = base / "original.sqlite"
-        stable_id = index(initial, media, original)
-        snapshot = base / "backup.sqlite"
-        restored = base / "restored.sqlite"
-        with closing(sqlite3.connect(original)) as src, closing(sqlite3.connect(snapshot)) as backup:
+        (media / "fixture.nfo").write_text(
+            "<movie><title>Example</title><year>2024</year>"
+            "<plot>A synthetic story about an orbital rescue.</plot></movie>", encoding="utf8")
+        if previous is not None:
+            # Only this step uses the old executable. It need not support setup or recovery.
+            run_native(initial, base, "-index-only", "-local", media, "-db", original)
+            stable_id = indexed_id(original)
+        else:
+            stable_id = setup_index(binary, media, original)
+        snapshot = base / "snapshot" / "library.sqlite"
+        restored = base / "restored" / "library.sqlite"
+        with closing(sqlite3.connect(original)) as src:
             src.execute("UPDATE media SET favorite=1,rating='like',reason='story',position=12,duration=90")
+            has_work = src.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_favorites'"
+            ).fetchone() is not None
+            if has_work:
+                # A missing shared favorite must not pass through fallback to the file flag.
+                src.execute("UPDATE media SET favorite=0")
+                src.execute("UPDATE work_favorites SET favorite=1")
             src.execute("CREATE TABLE IF NOT EXISTS linked_devices("
                         "id INTEGER PRIMARY KEY AUTOINCREMENT,"
                         "digest BLOB UNIQUE NOT NULL CHECK(length(digest)=32),expires INTEGER NOT NULL)")
@@ -158,20 +187,31 @@ def drill(out, previous=None):
                 src.execute("INSERT INTO guest_state(device,id,rating,position,duration) "
                             "VALUES(?,?,'dislike',45,90)", (device, stable_id))
             src.commit()
-            src.backup(backup)
+        source_before = digest(original)
+        run_native(binary, base, "backup", "-db", original, "-out", snapshot.parent)
         before = digest(snapshot)
-        with closing(sqlite3.connect(snapshot)) as backup, closing(sqlite3.connect(restored)) as dst:
-            if pairing_counts(backup) != {"guest_state": 2, "device_scopes": 2,
-                                          "linked_devices": 2, "paired_device": 1}:
+        manifest = snapshot.parent / "SHA256SUMS"
+        expected_sum = f"{before}  library.sqlite\n".encode()
+        if manifest.read_bytes() != expected_sum:
+            raise RuntimeError("Incorrect native backup checksum")
+        with closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro", uri=True)) as backup:
+            counts = pairing_counts(backup)
+            if counts != {"guest_state": 2, "device_scopes": 2, "linked_devices": 2, "paired_device": 1}:
                 raise RuntimeError("Incomplete synthetic pairing fixture")
-            backup.backup(dst)
-            clear_pairings(dst)
+        run_native(binary, base, "restore", "-from", snapshot.parent, "-out", restored.parent)
+        with closing(sqlite3.connect(restored)) as dst:
+            if pairing_counts(dst) != dict.fromkeys(counts, 0):
+                raise RuntimeError("Native restore did not revoke guest and device access")
             if dst.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                 raise RuntimeError("SQLite integrity check failed")
-            # Force the recovery check to observe a new indexing pass.
             dst.execute("UPDATE media SET name='stale'")
             dst.commit()
-        if index(binary, media, restored) != stable_id:
+        if previous is not None:
+            recovered_id = setup_index(binary, media, restored)
+        else:
+            run_native(binary, base, "-index-only", "-local", media, "-db", restored)
+            recovered_id = indexed_id(restored)
+        if recovered_id != stable_id:
             raise RuntimeError("Media identity changed")
         with closing(sqlite3.connect(restored)) as conn:
             if conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
@@ -179,12 +219,14 @@ def drill(out, previous=None):
             if any(pairing_counts(conn).values()):
                 raise RuntimeError("Restored device or guest data survived reindexing")
             rows = conn.execute("SELECT favorite,rating,reason,position,duration FROM media").fetchall()
-            if rows != [(1, "like", "story", 12, 90)]:
+            if rows != [(int(not has_work), "like", "story", 12, 90)]:
                 raise RuntimeError("Feedback or playback position lost")
-        if digest(snapshot) != before:
-            raise RuntimeError("Pre-upgrade snapshot changed")
+            if conn.execute("SELECT favorite FROM work_favorites").fetchall() != [(1,)]:
+                raise RuntimeError("Shared work favorite lost")
+        if digest(original) != source_before or digest(snapshot) != before or manifest.read_bytes() != expected_sum:
+            raise RuntimeError("Source database or pre-upgrade snapshot changed")
     print("PASS", target, "upgrade" if previous is not None else "recovery",
-          "SQLite restore, pairing and guest cleanup, reindex and owner feedback retention")
+          "native setup, config, backup, restore, pairing and guest cleanup, owner feedback retention")
 
 
 if __name__ == "__main__":

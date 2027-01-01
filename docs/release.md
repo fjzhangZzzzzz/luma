@@ -26,20 +26,23 @@ Checksums detect corruption and do not authenticate publishers. Never run a
 drill using untrusted binaries. No upload, signing, APK or container build is
 performed.
 
-The drill needs only Python and a trusted output directory containing the
-native archive and manifest. It checks the native checksum and archive layout,
-then runs the extracted server with -index-only using a temporary media stub
-and a new database. It seeds a favorite, rating, reason and playback position,
-uses SQLite backup to snapshot and restore to separate files, checks database
-integrity and clears two linked devices, one legacy pairing, guest access
-lists and guest playback data on the restored copy. The fixture includes
-orphan guest rows so cleanup cannot rely solely on a device deletion trigger.
-The drill checks for zero remaining rows before committing and after reindexing.
-It verifies owner feedback, playback progress, identity and the original
-snapshot checksum.
-It opens no HTTP listener and accepts no real media or database paths.
-Run it on each target OS to qualify that binary. Cross-compiling alone does
-not verify runtime behavior.
+The drill needs Python and a trusted output directory containing the native
+archive and manifest. The candidate must support the native setup, backup and
+restore commands. Both setup and configuration replay accept a final
+-index-only option to build the index and exit without opening a listener.
+
+    luma setup /private/local.json -index-only
+    luma -config /private/local.json -index-only
+
+The option applies only to this invocation. The drill answers the setup
+prompts for a temporary synthetic media directory and checks the generated
+configuration, private permissions on Unix and reindexing from saved settings.
+It exercises the extracted executable's backup and restore commands. It
+independently checks the SHA256SUMS entry, SQLite integrity, stable file IDs,
+shared favorites, ratings and resume positions. Device access, guest scopes
+and guest playback records must be absent immediately after restore and after
+reindexing. The original database and snapshot must remain byte-identical.
+Run on each target OS to qualify that native executable.
 
 ## Upgrade from a previous release
 
@@ -54,14 +57,15 @@ identical executables and prints both executable hashes in upgrade order.
 Choose the intended versions using your trusted release records. The script
 does not infer chronology from directory names.
 
-The previous executable indexes the synthetic library. The drill seeds SQLite
-directly, snapshots it, restores to a second database and clears simulated
-pairings on the restored copy. The candidate then reindexes the same media
-root. The drill checks database integrity, stable identity, favorite, rating,
-reason, progress, duration, empty pairing state and an unchanged snapshot.
-This verifies the offline recovery path. The drill itself revokes pairings.
-It does not test live device authentication, automatic revocation on a normal
-upgrade or changes that run only when HTTP listeners start.
+The previous executable only needs the original -index-only interface. It
+creates the synthetic library. Python seeds owner feedback, device records
+and orphan guest rows directly in that test database. The candidate backs
+up the previous schema, restores to a fresh directory, then runs setup and
+-config with -index-only against the restored copy. The drill checks that a
+legacy file favorite initializes the work favorite or that an existing shared
+favorite survives independently of the file flag. Pairing cleanup comes from
+the candidate's restore command. The drill does not test live authentication,
+automatic revocation on in-place upgrades or listener-only migrations.
 
 ## Native Linux smoke test
 
@@ -73,8 +77,7 @@ run the second command alone. It verifies that ZIP before extracting it.
     (cd cache/server-001 && sha256sum -c SHA256SUMS)
     python3 scripts/release.py drill cache/server-001
 
-The native process runs twice with -index-only -local <temporary-media>
--db <temporary-database>. Both invocations exit before starting HTTP or TV
+All invocations use synthetic files and exit before starting HTTP or TV
 listeners. A successful drill prints PASS linux-amd64 or PASS linux-arm64.
 Use an executable temporary filesystem. A noexec mount prevents startup.
 

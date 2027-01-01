@@ -22,11 +22,6 @@ import java.util.concurrent.Executors
 private const val PAGE_SIZE = 24
 private val MEDIA_ID = Regex("[a-f0-9]{64}")
 
-private val reasons = linkedMapOf(
-    "" to "清除原因", "cast" to "演员", "story" to "剧情", "theme" to "题材",
-    "quality" to "画质", "subtitles" to "字幕", "duplicate" to "重复"
-)
-
 private fun JSONObject.tags(key: String): List<String> {
     val values = optJSONArray(key) ?: return emptyList()
     return List(values.length()) { values.optString(it) }
@@ -399,6 +394,11 @@ class Library : Activity() {
                     imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
                 }
                 val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                // Keep the last title's reason editable after a vote removes it from this filter.
+                val followUp = Button(this).apply {
+                    visibility = View.GONE
+                    isAllCaps = false
+                }
                 var visiblePage = 0
                 fun page(number: Int, focusId: String = "") {
                     imagePage++
@@ -536,7 +536,9 @@ class Library : Activity() {
                         val like = Button(this)
                         val dislike = Button(this)
                         fun render() {
-                            reasonButton.text = if (reason.isEmpty()) "评价原因" else "原因 · ${reasons[reason]}"
+                            val reasonLabel = FeedbackReason.describe(reason)
+                            reasonButton.text = if (reason.isEmpty()) reasonLabel else "原因 · $reasonLabel"
+                            reasonButton.contentDescription = "$title · ${reasonButton.text}"
                             favorite.text = if (fav) "★ 已收藏" else "☆ 收藏"
                             like.text = if (rating == "like") "✓ 喜欢" else "喜欢"
                             dislike.text = if (rating == "dislike") "✓ 不喜欢" else "不喜欢"
@@ -544,10 +546,10 @@ class Library : Activity() {
                         fun update(action: String, choice: String = "") {
                             if (saving) return
                             val next = if (choice == rating) "" else choice
-                            val body = JSONObject().put("id", id).put("action", action)
-                            if (action == "favorite") body.put("favorite", !fav)
-                            else if (action == "reason-only") body.put("reason", choice)
-                            else body.put("rating", next)
+                            val body = if (action == "reason-only") FeedbackReason.request(id, choice)
+                                else JSONObject().put("id", id).put("action", action).apply {
+                                    if (action == "favorite") put("favorite", !fav) else put("rating", next)
+                                }
                             saving = true
                             note.text = "正在保存 · $title"
                             work(onFailure = {
@@ -582,24 +584,41 @@ class Library : Activity() {
                                         else -> s.put("rating", rating)
                                     }
                                     ranked = updated
-                                    if ((action == "favorite" && grouped.containsKey(id)) || filter == LibraryFilter.SUGGEST ||
-                                        (row.isAttachedToWindow && !filter.matches(pos, s.optDouble("d", 0.0), fav, rating)))
-                                        page(current)
+                                    val removed = row.isAttachedToWindow &&
+                                        !filter.matches(pos, s.optDouble("d", 0.0), fav, rating)
+                                    val prompt = removed && action == "rating-only" && rating.isNotEmpty()
+                                    val editingPrompt = action == "reason-only" && followUp.tag == id
+                                    if (prompt || editingPrompt) {
+                                        val label = if (reason.isEmpty()) "补充评价原因" else "修改原因 · ${FeedbackReason.describe(reason)}"
+                                        followUp.text = "$label · $title"
+                                        followUp.tag = id
+                                        followUp.visibility = View.VISIBLE
+                                        followUp.setOnClickListener { reasonButton.performClick() }
+                                    }
+                                    if ((action == "favorite" && grouped.containsKey(id)) || filter == LibraryFilter.SUGGEST || removed)
+                                        page(current, if (action == "reason-only") id else "")
                                     else render()
-                                    note.text = hint
+                                    if (television && (prompt || editingPrompt)) followUp.requestFocus()
+                                    note.text = if (action != "reason-only") hint
+                                        else if (reason.isEmpty()) "已清除评价原因 · $title"
+                                        else "已保存原因 · ${FeedbackReason.describe(reason)} · $title"
                                 }
                             }
                         }
                         reasonButton.setOnClickListener {
-                            if (saving) return@setOnClickListener
-                            reasonDialog = android.app.AlertDialog.Builder(this)
-                                .setTitle("评价原因")
-                                .setSingleChoiceItems(reasons.values.toTypedArray(), reasons.keys.indexOf(reason)) { dialog, i ->
-                                    if (ticket == epoch) update("reason-only", reasons.keys.elementAt(i))
+                            if (saving || ticket != epoch) return@setOnClickListener
+                            val options = FeedbackReason.entries
+                            val builder = android.app.AlertDialog.Builder(this)
+                                .setTitle("评价原因 · $title")
+                                .setSingleChoiceItems(options.map { it.label }.toTypedArray(), options.indexOfFirst { it.key == reason }) { dialog, i ->
+                                    if (ticket == epoch) update("reason-only", options[i].toggle(reason))
                                     dialog.dismiss()
                                 }
                                 .setNegativeButton("取消", null)
-                                .show()
+                            if (reason.isNotEmpty()) builder.setNeutralButton("清除原因") { _, _ ->
+                                if (ticket == epoch) update("reason-only", "")
+                            }
+                            reasonDialog = builder.show()
                         }
                         favorite.setOnClickListener { update("favorite") }
                         like.setOnClickListener { update("rating-only", "like") }
@@ -610,6 +629,7 @@ class Library : Activity() {
                             if (television) actions.addView(control)
                             else actions.addView(control, LinearLayout.LayoutParams(0, -2, 1f))
                         }
+                        if (television) row.addView(reasonButton)
                         results.addView(row)
                         if (id == focusId) start.requestFocus()
                     }
@@ -649,6 +669,9 @@ class Library : Activity() {
                     }
                 }
                 fun find() {
+                    followUp.visibility = View.GONE
+                    followUp.tag = null
+                    followUp.setOnClickListener(null)
                     progressRequests.cancel()
                     query = search.text.toString().trim()
                     page(0)
@@ -685,7 +708,8 @@ class Library : Activity() {
                     addView(button("搜索") { find() })
                     addView(button("清空") { search.setText(""); find() })
                 }, 1)
-                list.addView(results, 2)
+                list.addView(followUp, 2)
+                list.addView(results, 3)
                 page(0, restore)
                 if (television && restore.isEmpty()) tabs.getChildAt(filter.ordinal).requestFocus()
             }

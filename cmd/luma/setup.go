@@ -190,8 +190,9 @@ func promptLocalSetup(name string, in io.Reader, out io.Writer) (localSetup, err
 }
 
 func setupArgs(args []string, in io.Reader, out io.Writer) ([]string, error) {
-	if len(args) != 2 || (args[0] != "setup" && args[0] != "-config") || strings.HasPrefix(args[1], "-") {
-		return nil, errors.New("usage: luma setup PATH or luma -config PATH")
+	offline := len(args) == 3 && args[2] == "-index-only"
+	if (len(args) != 2 && !offline) || (args[0] != "setup" && args[0] != "-config") || strings.HasPrefix(args[1], "-") {
+		return nil, errors.New("usage: luma setup PATH [-index-only] or luma -config PATH [-index-only]")
 	}
 	name, e := setupPath(args[1])
 	if e != nil {
@@ -228,5 +229,9 @@ func setupArgs(args []string, in io.Reader, out io.Writer) ([]string, error) {
 			return nil, errors.New("could not finish writing configuration")
 		}
 	}
-	return []string{"-local", s.Local, "-recursive=" + strconv.FormatBool(s.Recursive), "-db", s.DB, "-web-port", strconv.Itoa(s.WebPort)}, nil
+	flags := []string{"-local", s.Local, "-recursive=" + strconv.FormatBool(s.Recursive), "-db", s.DB, "-web-port", strconv.Itoa(s.WebPort)}
+	if offline {
+		flags = append(flags, "-index-only")
+	}
+	return flags, nil
 }

@@ -11,6 +11,7 @@ import (
 	"path"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -47,6 +48,38 @@ func importFeeds(db *sql.DB, root string) error {
 	return nil
 }
 
+// Optional evidence stays local. The advisor only reads the original queue
+// fields; imported metadata cannot approve an item or change an existing vote.
+type candidateFeatures struct {
+	Actors []string `json:"actors,omitempty"`
+	Genres []string `json:"genres,omitempty"`
+	Plot   string   `json:"plot,omitempty"`
+}
+type feedCandidate struct {
+	queueInput
+	candidateFeatures
+}
+
+func (v candidateFeatures) valid() bool {
+	text := func(s string, max int) bool {
+		return len(s) <= max && strings.IndexFunc(s, unicode.IsControl) < 0 && !strings.Contains(s, "://") && !strings.Contains(strings.ToLower(s), "magnet:")
+	}
+	if !text(v.Plot, 4096) {
+		return false
+	}
+	for _, names := range [][]string{v.Actors, v.Genres} {
+		if len(names) > 32 {
+			return false
+		}
+		for _, name := range names {
+			if strings.TrimSpace(name) == "" || !text(name, 128) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func importFeed(db *sql.DB, data []byte) error {
 	if !utf8.Valid(data) {
 		return errFeed
@@ -57,10 +90,10 @@ func importFeed(db *sql.DB, data []byte) error {
 	if e != nil || token != json.Delim('[') {
 		return errFeed
 	}
-	var inputs []queueInput
+	var inputs []feedCandidate
 	for dec.More() {
-		var in queueInput
-		if len(inputs) >= 10000 || dec.Decode(&in) != nil {
+		var in feedCandidate
+		if len(inputs) >= 10000 || dec.Decode(&in) != nil || !in.candidateFeatures.valid() {
 			return errFeed
 		}
 		inputs = append(inputs, in)
@@ -74,22 +107,34 @@ func importFeed(db *sql.DB, data []byte) error {
 		return e
 	}
 	defer tx.Rollback()
-	seen := make(map[queueInput]bool)
 	for _, in := range inputs {
-		if seen[in] {
-			continue
-		}
-		seen[in] = true
-		id, e := insertCandidate(tx, in)
-		if e == sql.ErrNoRows {
-			continue
-		}
-		if e != nil {
+		id, e := insertCandidate(tx, in.queueInput)
+		if e != nil && e != sql.ErrNoRows {
 			return e
 		}
-		if _, e = tx.Exec("INSERT INTO candidate_events(candidate,action,status,at) VALUES(?,'import','pending',?)", id, time.Now().UnixMilli()); e != nil {
+		if e == nil {
+			if _, e = tx.Exec("INSERT INTO candidate_events(candidate,action,status,at) VALUES(?,'import','pending',?)", id, time.Now().UnixMilli()); e != nil {
+				return e
+			}
+		}
+		if e = saveCandidateFeatures(tx, in.Code, in.candidateFeatures); e != nil {
 			return e
 		}
 	}
 	return tx.Commit()
+}
+
+// Older pending entries can be enriched once. A repeated import cannot
+// replace existing evidence or modify a reviewed candidate.
+func saveCandidateFeatures(tx *sql.Tx, code string, v candidateFeatures) error {
+	if len(v.Actors)+len(v.Genres)+len(v.Plot) == 0 {
+		return nil
+	}
+	raw, e := json.Marshal(v)
+	if e != nil {
+		return e
+	}
+	code = queueSeparator.ReplaceAllString(strings.ToUpper(strings.TrimSpace(code)), "-")
+	_, e = tx.Exec("INSERT INTO candidate_features(candidate,features) SELECT id,? FROM candidates WHERE code=? AND status='pending' ON CONFLICT(candidate) DO NOTHING", string(raw), code)
+	return e
 }

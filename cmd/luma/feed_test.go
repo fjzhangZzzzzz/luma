@@ -71,3 +71,39 @@ func TestFeed(t *testing.T) {
 	}
 	count(2)
 }
+
+func TestFeedFeaturesAtomic(t *testing.T) {
+	db, e := openStore(":memory:", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	if e = initQueue(db); e != nil {
+		t.Fatal(e)
+	}
+	for _, bad := range []string{
+		`"actors":[""]`,
+		`"actors":["` + strings.Repeat("x", 129) + `"]`,
+		`"genres":[` + strings.Repeat(`"x",`, 32) + `"y"]`,
+		`"plot":"` + strings.Repeat("x", 4097) + `"`,
+		`"plot":"https://example.invalid/secret"`,
+		`"plot":"MAGNET:secret"`,
+		`"genres":["private\nvalue"]`,
+		`"unknown":"x"`,
+	} {
+		body := `[{"code":"ONE","actors":["A"]},{"code":"TWO",` + bad + `}]`
+		if e = importFeed(db, []byte(body)); e == nil {
+			t.Fatal("accepted invalid evidence")
+		}
+	}
+	if _, e = db.Exec("CREATE TRIGGER fail_evidence BEFORE INSERT ON candidate_features BEGIN SELECT RAISE(ABORT,'test'); END"); e != nil {
+		t.Fatal(e)
+	}
+	if e = importFeed(db, []byte(`[{"code":"ONE","actors":["A"]}]`)); e == nil {
+		t.Fatal("feature storage failure ignored")
+	}
+	var n int
+	if e = db.QueryRow("SELECT (SELECT count(*) FROM candidates)+(SELECT count(*) FROM candidate_features)+(SELECT count(*) FROM candidate_events)").Scan(&n); e != nil || n != 0 {
+		t.Fatal("partial import")
+	}
+}
