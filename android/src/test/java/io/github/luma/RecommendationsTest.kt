@@ -43,4 +43,27 @@ class RecommendationsTest {
         assertEquals("rare", rows.first().id)
         assertEquals(1.0 / kotlin.math.sqrt(2.0), rows.last().score, 1e-12)
     }
+
+    @Test fun storyFallbackNormalizesAndScoresDistinctTermsOnly() {
+        val vote = seed.copy(reason = "story", rating = "like", plot = "一个 星际 星际 ＭＯＯＮ")
+        val match = PreferenceItem("match", "Match", plot = "星际 moon")
+        val unrelated = cast.copy(plot = "一个 the")
+        val items = listOf(vote, match, unrelated).associateBy { it.id }
+        val row = recommendations(items) { error("offline") }.single()
+        assertEquals(match.id, row.id)
+        assertEquals(1.0, row.score, 1e-9)
+        assertEquals(listOf("剧情相似 · 星际"), row.reasons)
+        assertTrue(recommendations(items) { "[]" }.isEmpty())
+    }
+
+    @Test fun storyDislikeReducesCastScoreButTechnicalComplaintsDoNot() {
+        val castVote = seed.copy(reason = "cast", rating = "like")
+        val target = cast.copy(plot = "探险")
+        val negative = PreferenceItem("n", "N", plot = "探险", reason = "story", rating = "dislike")
+        fun score(vote: PreferenceItem) = suggestions(listOf(castVote, target, vote)).single().score
+        assertEquals(1.0, score(negative), 1e-9)
+        assertEquals(2.0, score(negative.copy(recommendationExcluded = true)), 1e-9)
+        for (reason in listOf("quality", "subtitles", "duplicate"))
+            assertEquals(2.0, score(negative.copy(reason = reason)), 1e-9)
+    }
 }

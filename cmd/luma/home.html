@@ -331,18 +331,11 @@ const source=x=>x.source==='Local'?'本地':x.source==='NFO'?'仅资料':x.sourc
 const title=x=>x.series?[x.series,'S'+String(x.season||0).padStart(2,'0')+'E'+String(x.episode||0).padStart(2,'0'),x.title].filter(Boolean).join(' · '):x.title||x.name.replace(/\.[^.]+$/,'')
 const seconds=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
 const msg=t=>$('status').textContent=t
-let central=null,rankEpoch=0
-async function refreshRanking(){
- const ticket=++rankEpoch
- try{
-  const response=await fetch('/api/v1/recommendations')
-  if(!response.ok)throw Error()
-  const list=await response.json()
-  if(ticket!==rankEpoch||!Array.isArray(list))return
-  central=new Map(list.map((x,order)=>[x.id,{...x,order}]))
-  if(!current&&['home','suggest'].includes(page))rebuild(document.activeElement)
- }catch{if(ticket===rankEpoch)central=null}
-}
+let central=null
+const refreshRanking=rankingLoader(next=>{
+ central=next
+ if(!current&&['home','suggest'].includes(page))rebuild(document.activeElement)
+})
 let queue=Promise.resolve(), lastWrite=0
 function write(action,x,fields={}){
  const body=JSON.stringify({action,id:x?.id,...fields})
@@ -1023,7 +1016,6 @@ async function queueUpdate(change){
     const hidden=new Set((await snapshot.json()).filter(v=>v.recommendationExcluded).map(v=>v.id))
     for(const x of items)x.recommendationExcluded=hidden.has(x.id)
     await refreshRanking()
-    if(!central&&!current)rebuild(document.activeElement)
    }
   }
   const response=await fetch('/api/v1/queue')

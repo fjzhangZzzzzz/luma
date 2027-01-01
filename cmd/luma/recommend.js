@@ -78,3 +78,27 @@ function storyProfile(items,vote){
   if(score>0)x.why.push('剧情相似 · '+keyword)
  }
 }
+
+// A failed refresh must invalidate stale scores after a feedback correction.
+// An older response (including failure) cannot replace the newest result.
+function rankingLoader(apply){
+ let epoch=0
+ return async function(){
+  const ticket=++epoch
+  let next=null
+  try{
+   const response=await fetch('/api/v1/recommendations')
+   if(!response.ok)throw Error()
+   const list=await response.json()
+   if(!Array.isArray(list))throw Error()
+   const rows=new Map()
+   for(const row of list){
+    if(typeof row?.id!=='string'||!row.id||rows.has(row.id)||!Number.isFinite(row.score)||
+       !Array.isArray(row.why)||!row.why.every(v=>typeof v==='string'))throw Error()
+    rows.set(row.id,{...row,order:rows.size})
+   }
+   next=rows
+  }catch{ /* null selects local ranking */ }
+  if(ticket===epoch)apply(next)
+ }
+}
