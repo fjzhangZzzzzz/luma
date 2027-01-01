@@ -101,6 +101,9 @@ func TestRankingAPI(t *testing.T) {
 	}
 	defer db.Close()
 	mux := http.NewServeMux()
+	if err := initQueue(db); err != nil {
+		t.Fatal(err)
+	}
 	registerRanking(mux, items, db)
 	p, e := loadPairing(db)
 	if e != nil {

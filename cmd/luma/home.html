@@ -372,7 +372,7 @@ function card(x,why,wide=false){
  return c
 }
 function select(k){
- const list=items.filter(x=>k==='favorites'?x.p.favorite:k==='resume'?x.p.t:k==='rated'?x.p.rating:k==='like'||k==='dislike'?x.p.rating===k:k==='suggest'?x.score>0&&!x.p.rating&&!x.p.favorite:true)
+ const list=items.filter(x=>k==='favorites'?x.p.favorite:k==='resume'?x.p.t:k==='rated'?x.p.rating:k==='like'||k==='dislike'?x.p.rating===k:k==='suggest'?!x.recommendationExcluded&&x.score>0&&!x.p.rating&&!x.p.favorite:true)
  return list.sort((a,b)=>(k==='suggest'?(central?central.get(a.id).order-central.get(b.id).order:b.score-a.score):k==='resume'?b.p.at-a.p.at:k==='year'?Number(b.year||0)-Number(a.year||0):0)||title(a).localeCompare(title(b),'zh',{numeric:true}))
 }
 const rowObserver=new ResizeObserver(entries=>{
@@ -409,7 +409,7 @@ function render(){
  const grid=$('grid');grid.querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line));grid.replaceChildren();msg('')
  if(central){
   for(const x of items){const rank=central.get(x.id);x.score=rank?.score||0;x.why=rank?.why||[]}
- }else recommend(items)
+ }else recommend(items.filter(x=>!x.recommendationExcluded))
  for(const k of ['home','all','favorites'])$(k).setAttribute('aria-pressed',String(k===page))
  $('tools').hidden=page==='home'
  $('search').hidden=page!=='search'
@@ -583,6 +583,14 @@ async function queueUpdate(change){
    const r=await fetch('/api/v1/queue',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(change)})
    if(!r.ok){note.textContent=r.status===409?'编号重复或状态已更新，请重新打开。':'请检查编号和画质信息。';return}
    if(change.action==='add')$('candidate').reset()
+   if(change.action==='archive'||change.action==='undo'){
+    const snapshot=await fetch('/api/v1/library')
+    if(!snapshot.ok)throw Error()
+    const hidden=new Set((await snapshot.json()).filter(v=>v.recommendationExcluded).map(v=>v.id))
+    for(const x of items)x.recommendationExcluded=hidden.has(x.id)
+    await refreshRanking()
+    if(!central&&!current)rebuild(document.activeElement)
+   }
   }
   const response=await fetch('/api/v1/queue')
   if(!response.ok)throw Error()

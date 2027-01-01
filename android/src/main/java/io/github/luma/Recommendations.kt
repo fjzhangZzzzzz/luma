@@ -12,7 +12,8 @@ internal data class PreferenceItem(
     val genres: List<String> = emptyList(),
     val favorite: Boolean = false,
     val rating: String = "",
-    val reason: String = ""
+    val reason: String = "",
+    val recommendationExcluded: Boolean = false
 )
 
 internal data class Suggestion(val id: String, val title: String, val score: Double, val reasons: List<String>)
@@ -23,7 +24,8 @@ private class Signal(var frequency: Int = 0, var weight: Int = 0)
 // Match the cast and theme signals in cmd/luma/recommend.js. A tag counts once per title.
 internal fun suggestions(items: List<PreferenceItem>): List<Suggestion> {
     val profile = mutableMapOf<Feature, Signal>()
-    val fields = items.map { item ->
+    val eligible = items.filterNot { it.recommendationExcluded }
+    val fields = eligible.map { item ->
         val vote = when (item.rating) {
             "like" -> 1
             "dislike" -> -1
@@ -45,7 +47,7 @@ internal fun suggestions(items: List<PreferenceItem>): List<Suggestion> {
         features
     }
     val collator = Collator.getInstance(Locale.CHINA)
-    return items.mapIndexedNotNull { index, item ->
+    return eligible.mapIndexedNotNull { index, item ->
         if (item.favorite || item.rating.isNotEmpty()) return@mapIndexedNotNull null
         var score = 0.0
         val why = mutableListOf<String>()
@@ -75,7 +77,7 @@ internal fun recommendations(profile: Map<String, PreferenceItem>, fetch: () -> 
                 val row = rows.getJSONObject(index)
                 val id = row.getString("id")
                 val item = profile[id] ?: continue
-                if (item.favorite || item.rating.isNotEmpty() || !seen.add(id)) continue
+                if (item.recommendationExcluded || item.favorite || item.rating.isNotEmpty() || !seen.add(id)) continue
                 val score = row.getDouble("score")
                 require(score.isFinite())
                 val why = row.getJSONArray("why")
