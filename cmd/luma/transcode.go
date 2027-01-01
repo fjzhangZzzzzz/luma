@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"time"
 )
 
 // Never pass the media URL, client headers, proxy environment, or a source
 // filename to the child. Only container demuxers may read the loopback stream.
-func compatibleCommand(ctx context.Context, binary, source string) *exec.Cmd {
+func compatibleCommand(ctx context.Context, binary, source string, startMS int64) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, binary,
 		"-nostdin", "-hide_banner", "-loglevel", "error",
 		"-protocol_whitelist", "http,tcp",
@@ -25,6 +27,14 @@ func compatibleCommand(ctx context.Context, binary, source string) *exec.Cmd {
 		"-force_key_frames", "expr:gte(t,n_forced*1)",
 		"-c:a", "aac", "-ac", "2", "-b:a", "160k",
 		"-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "250000", "-flush_packets", "1", "-f", "mp4", "pipe:1")
+	if startMS > 0 {
+		for i, arg := range cmd.Args {
+			if arg == "-i" {
+				cmd.Args = slices.Insert(cmd.Args, i, "-ss", strconv.FormatInt(startMS, 10)+"ms")
+				break
+			}
+		}
+	}
 	cmd.Env = []string{}
 	return cmd
 }
@@ -94,10 +104,12 @@ func registerTranscode(mux *http.ServeMux, items []item, ffmpeg string) {
 	if !filepath.IsAbs(ffmpeg) || filepath.VolumeName(ffmpeg) != "" && len(filepath.VolumeName(ffmpeg)) > 2 {
 		return
 	}
-	registerCompatible(mux, items, func(ctx context.Context, source string) *exec.Cmd { return compatibleCommand(ctx, ffmpeg, source) })
+	registerCompatible(mux, items, func(ctx context.Context, source string, ms int64) *exec.Cmd {
+		return compatibleCommand(ctx, ffmpeg, source, ms)
+	})
 }
 
-func registerCompatible(mux *http.ServeMux, items []item, command func(context.Context, string) *exec.Cmd) {
+func registerCompatible(mux *http.ServeMux, items []item, command func(context.Context, string, int64) *exec.Cmd) {
 	sources := map[string]http.HandlerFunc{}
 	for _, v := range items {
 		if v.open != nil {
@@ -106,6 +118,19 @@ func registerCompatible(mux *http.ServeMux, items []item, command func(context.C
 	}
 	slot := make(chan struct{}, 1)
 	mux.HandleFunc("GET /api/v1/compatible/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var startMS int64
+		if values, ok := r.URL.Query()["startMs"]; ok {
+			if len(values) != 1 {
+				w.WriteHeader(400)
+				return
+			}
+			ms, e := strconv.ParseInt(values[0], 10, 64)
+			if e != nil || ms < 0 || ms > 604800000 || strconv.FormatInt(ms, 10) != values[0] {
+				w.WriteHeader(400)
+				return
+			}
+			startMS = ms
+		}
 		open := sources[r.PathValue("id")]
 		if open == nil {
 			http.NotFound(w, r)
@@ -132,7 +157,7 @@ func registerCompatible(mux *http.ServeMux, items []item, command func(context.C
 			return
 		}
 		defer closeSource()
-		cmd := command(ctx, source)
+		cmd := command(ctx, source, startMS)
 		out, e := cmd.StdoutPipe()
 		if e != nil || cmd.Start() != nil {
 			w.WriteHeader(502)

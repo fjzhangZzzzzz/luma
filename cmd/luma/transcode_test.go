@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -51,7 +52,7 @@ func TestTranscode(t *testing.T) {
 			<-r.Context().Done()
 			close(canceled)
 		}},
-	}, func(ctx context.Context, source string) *exec.Cmd {
+	}, func(ctx context.Context, source string, ms int64) *exec.Cmd {
 		return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTranscodeChild$", "--", source)
 	})
 	do := func(ctx context.Context, id string) *httptest.ResponseRecorder {
@@ -118,9 +119,9 @@ func TestTranscodeSource(t *testing.T) {
 			t.Fatal("unsafe response")
 		}
 	}
-	cmd := compatibleCommand(context.Background(), "ffmpeg", source)
+	cmd := compatibleCommand(context.Background(), "ffmpeg", source, 12345)
 	args := strings.Join(cmd.Args, " ")
-	if cmd.Env == nil || len(cmd.Env) != 0 || !strings.Contains(args, "-protocol_whitelist http,tcp -format_whitelist ") || strings.Contains(args, "hls") || strings.Contains(args, "concat") {
+	if !strings.Contains(args, "-ss 12345ms -i "+source) || cmd.Env == nil || len(cmd.Env) != 0 || !strings.Contains(args, "-protocol_whitelist http,tcp -format_whitelist ") || strings.Contains(args, "hls") || strings.Contains(args, "concat") {
 		t.Fatal("unsafe child")
 	}
 }
@@ -229,5 +230,22 @@ func TestTranscodeNoPlaylist(t *testing.T) {
 	mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/api/v1/compatible/playlist", nil))
 	if w.Code != 502 || w.Body.Len() != 0 || ctx.Err() != nil {
 		t.Fatal("playlist not rejected safely")
+	}
+}
+
+func TestCompatibilityPosition(t *testing.T) {
+	mux := http.NewServeMux()
+	registerTranscode(mux, []item{{ID: "x", open: func(http.ResponseWriter, *http.Request) { t.Error("HEAD opened stream") }}}, filepath.Join(t.TempDir(), "ffmpeg"))
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{"startMs=5000", 200}, {"startMs=0", 200}, {"startMs=604800001", 400}, {"startMs=-1", 400}, {"startMs=2&startMs=4", 400}, {"startMs=1.0", 400}, {"startMs=", 400},
+	} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("HEAD", "/api/v1/compatible/x?"+tc.query, nil))
+		if w.Code != tc.want {
+			t.Fatalf("%s: %d", tc.query, w.Code)
+		}
 	}
 }
