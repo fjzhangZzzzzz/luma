@@ -10,12 +10,14 @@ import (
 )
 
 type metadata struct {
-	Title  string   `xml:"title" json:"title,omitempty"`
-	Plot   string   `xml:"plot" json:"plot,omitempty"`
-	Year   string   `xml:"year" json:"year,omitempty"`
-	Actors []string `xml:"actor>name" json:"actors,omitempty"`
-	Genres []string `xml:"genre" json:"genres,omitempty"`
-	Poster string   `xml:"-" json:"poster,omitempty"`
+	Backdrop   string `xml:"-" json:"backdrop,omitempty"`
+	background http.HandlerFunc
+	Title      string   `xml:"title" json:"title,omitempty"`
+	Plot       string   `xml:"plot" json:"plot,omitempty"`
+	Year       string   `xml:"year" json:"year,omitempty"`
+	Actors     []string `xml:"actor>name" json:"actors,omitempty"`
+	Genres     []string `xml:"genre" json:"genres,omitempty"`
+	Poster     string   `xml:"-" json:"poster,omitempty"`
 }
 
 func sidecar(root *os.Root, name string, max int64) []byte {
@@ -85,4 +87,36 @@ func preview(root *os.Root) ([]item, error) {
 		items = append(items, item{Name: name, Source: "NFO", ID: identify("NFO", root.Name(), name), details: m})
 	}
 	return items, nil
+}
+
+func attachArtwork(root *os.Root, items []item) {
+	for i := range items {
+		x := &items[i]
+		stem := strings.TrimSuffix(x.Name, path.Ext(x.Name))
+		for _, kind := range []string{"poster", "backdrop"} {
+			name := stem + "-" + kind + ".jpg"
+			info, e := root.Lstat(name)
+			if e != nil || !info.Mode().IsRegular() || info.Size() > 8<<20 {
+				continue
+			}
+			route := "/api/v1/" + kind + "/" + x.ID
+			serve := func(w http.ResponseWriter, r *http.Request) {
+				b := sidecar(root, name, 8<<20)
+				if http.DetectContentType(b) != "image/jpeg" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "image/jpeg")
+				w.Header().Set("Cache-Control", "private, max-age=300")
+				w.Write(b)
+			}
+			if kind == "poster" {
+				x.details.Poster = route
+				x.poster = serve
+			} else {
+				x.details.Backdrop = route
+				x.details.background = serve
+			}
+		}
+	}
 }

@@ -179,3 +179,27 @@ func TestMetadataOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestOptInArtwork(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, name := range []string{"a-poster.jpg", "a-backdrop.jpg", "other-poster.jpg"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("\xff\xd8\xff\xe0"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items := []item{{Source: "NFO", ID: "record", Name: "a.nfo"}}
+	attachArtwork(root, items)
+	h := server(items, nil)
+	for path, want := range map[string]int{"/api/v1/poster/record": 200, "/api/v1/backdrop/record": 200, "/api/v1/poster/other": 404, "/media/0": 404} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:18096"+path, nil))
+		if w.Code != want {
+			t.Fatal(path, w.Code)
+		}
+	}
+}

@@ -103,6 +103,9 @@ func server(items []item, db *sql.DB) http.Handler {
 			route = ""
 		}
 		catalog = append(catalog, entry{v.details, v.ID, v.Name, v.Source, route})
+		if v.details.background != nil {
+			mux.HandleFunc("GET "+v.details.Backdrop, v.details.background)
+		}
 		if v.poster != nil {
 			mux.HandleFunc("GET "+v.details.Poster, v.poster)
 		}
@@ -232,7 +235,11 @@ func main() {
 	dbPath := flag.String("db", "", "SQLite file (defaults to user config directory)")
 	tv := flag.Bool("tv", false, "enable paired device API on loopback port 18097")
 	nfo := flag.String("nfo", "", "standalone directory of metadata-only NFO files")
+	art := flag.String("art", "", "optional artwork folder for NFO preview")
 	flag.Parse()
+	if *art != "" && *nfo == "" {
+		log.Fatal("-art requires -nfo")
+	}
 	var items []item
 	if *nfo != "" {
 		if *tv || *folder != "" || *base != "" {
@@ -250,6 +257,14 @@ func main() {
 		items, e = preview(root)
 		if e != nil {
 			log.Fatal("Cannot index NFO directory")
+		}
+		if *art != "" {
+			images, e := os.OpenRoot(*art)
+			if e != nil {
+				log.Fatal("Cannot open artwork directory")
+			}
+			defer images.Close()
+			attachArtwork(images, items)
 		}
 		if *dbPath == "" {
 			*dbPath = ":memory:"
