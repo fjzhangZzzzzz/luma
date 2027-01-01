@@ -45,3 +45,11 @@ ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=24 -t 12 -an -c:v libx264 -crf 27
 Start Luma with a dedicated folder containing only the test video. Verify the first indexed item before connecting a trusted device. Run `adb -s DEVICE reverse --no-rebind tcp:18096 tcp:18096` and select the cloud button. The debug app requests /media/0 over loopback. The label describes the intended test, but the actual source depends on the running server. The debug log tag LumaProbe reports first-frame time or a playback error code.
 
 Other apps on the same device may access the forwarded port during this test. Remove the mapping with `adb -s DEVICE reverse --remove tcp:18096` and stop the server when finished.
+
+### Android TV decoder matrix
+
+Run `pwsh -File android/fixtures.ps1` with FFmpeg on PATH (libx264, libx265 and AAC required), then rebuild the debug APK. This regenerates four local test clips and an SRT file in the debug assets folder. Keep the volume low. The first button runs the clips in sequence and seeks from roughly two seconds to five seconds.
+
+The LumaProbe log reports first-frame and post-seek frame latency in milliseconds (-1 means unobserved), subtitle cue delivery, rendered audio buffers, video frames and dropped frames. Verify sound and visible captions separately. These short SDR fixtures do not test HDR output, sustained throughput or multichannel passthrough.
+
+The matrix uses the experimental Media3 legacy text decoder for sidecar SRT. Default extraction lost the second cue when seeking into an active subtitle on a test TV. Recheck both paths when upgrading Media3. The fixture test records cue delivery, not pixel-level display.
