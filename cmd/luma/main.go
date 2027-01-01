@@ -520,7 +520,7 @@ func main() {
 	if *versionsURL != "" && (*versions != "" || !validDiscoveryURL(*versionsURL)) {
 		log.Fatal("Use one valid version inventory source")
 	}
-	if *every != 0 && ((*feedURL == "" && *versionsURL == "") || *every < 15*time.Minute || *indexOnly) {
+	if *every != 0 && ((*feedURL == "" && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
 		log.Fatal("Invalid subscription interval")
 	}
 	if *candidateLimit < 0 || *candidateLimit > 60 || (*candidateLimit > 0 && (*endpoint == "" || *containerHTTP)) {
@@ -667,14 +667,25 @@ func main() {
 	if *feeds != "" && importFeeds(db, *feeds, rules...) != nil {
 		log.Fatal("Invalid candidate feed")
 	}
+	if downloads != nil && len(downloads.versions) > 0 {
+		if *versions != "" || *versionsURL != "" || receiverVersions(db, downloads) != nil {
+			log.Fatal("Use a single valid version inventory")
+		}
+	}
 	if *versions != "" && importVersions(db, *versions) != nil {
 		log.Fatal("Invalid version inventory")
 	}
 	if translateCatalog(context.Background(), db, items, *endpoint, *model, os.Getenv("LUMA_TRANSLATE_KEY"), *limit) != nil {
 		log.Print("Translation incomplete; keeping original plot where needed")
 	}
-	if *feedURL != "" || *versionsURL != "" {
-		poll := func() {
+	if *feedURL != "" || *versionsURL != "" || *every > 0 {
+		poll := func(reloadLocal bool) {
+			if reloadLocal && *versions != "" && refreshLocalVersions(db, *versions) != nil {
+				log.Print("Local inventory unavailable; dispatch suspended")
+			}
+			if reloadLocal && *feeds != "" && importFeeds(db, *feeds, rules...) != nil {
+				log.Print("Local candidate refresh incomplete; check feed files")
+			}
 			if *versionsURL != "" && refreshVersions(context.Background(), db, *versionsURL) != nil {
 				log.Print("Version inventory unavailable; check provider before dispatch")
 			}
@@ -682,13 +693,13 @@ func main() {
 				log.Print("Candidate discovery failed; existing decisions preserved")
 			}
 		}
-		poll()
+		poll(false)
 		if *every > 0 {
 			go func() {
 				ticker := time.NewTicker(*every)
 				defer ticker.Stop()
 				for range ticker.C {
-					poll()
+					poll(true)
 				}
 			}()
 		}

@@ -59,7 +59,7 @@ dialog{max-width:min(90vw,450px);background:#202329;color:white;border:0;border-
 #candidates{width:min(94vw,700px);max-width:94vw;max-height:92dvh;padding:18px 24px}
 #candidates h2,#candidates p{margin:6px 0 12px}
 #candidate{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-#candidate textarea{width:100%;resize:vertical;min-height:62px;background:#25272c;color:inherit;font:inherit;border:0;border-radius:6px;padding:10px 14px}
+#candidate textarea,#actorNames{width:100%;resize:vertical;min-height:62px;background:#25272c;color:inherit;font:inherit;border:0;border-radius:6px;padding:10px 14px}
 #candidate textarea,#candidate small,#candidate p{grid-column:1/-1}
 #candidate small{color:#bcc5d3}
 #candidateRatings{grid-column:1/-1;border:0;padding:0;margin:0;min-width:0}
@@ -73,7 +73,7 @@ dialog{max-width:min(90vw,450px);background:#202329;color:white;border:0;border-
 .candidateDetails dd{margin:0;white-space:pre-wrap}
 .candidateDetails .scores{display:flex;flex-wrap:wrap;gap:7px}
 .scores span{padding:5px 9px;border-radius:5px;background:#262d39;font-size:.92em}
-#candidate input[type=checkbox]{width:17px;height:17px;vertical-align:middle;cursor:pointer;accent-color:var(--blue)}
+#matchedOnly,#candidate input[type=checkbox]{width:17px;height:17px;vertical-align:middle;cursor:pointer;accent-color:var(--blue)}
 #candidate p{display:flex;gap:5px 12px;flex-wrap:wrap}
 #candidate button{margin:0;background:#006b91}
 #advise,#decisions section{border-top:1px solid #ffffff24;padding:14px 0;overflow-wrap:anywhere}
@@ -303,7 +303,16 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <form id="advise" hidden><label>本次偏好 <input maxlength="160" name="preference" placeholder="可选，例如偏好剧情片"></label>
 <p class="muted">确认后会向已配置的模型发送最近最多 12 条待审片名、分辨率和本次偏好。本次排序不发送演员、题材、评分或简介。</p>
 <button id="modelRank" type="button">确认发送并排序</button><button type="button" id="localRank" hidden>恢复本地排序</button></form>
+<details id="actorPrefs" hidden>
+<summary>喜欢的演员（私密）</summary>
+<p class="muted">每行一位，最多 100 位。名单仅用于本地候选排序，不发送给模型，也不会自动通过审核。</p>
+<textarea id="actorNames" rows="5" aria-label="喜欢的演员" autocomplete="off" spellcheck="false" disabled></textarea>
+<button type="button" id="saveActors" disabled>保存并重新排序</button>
+<button type="button" id="reloadActors" hidden>放弃修改并重新加载</button>
+<span role="status" id="actorStatus"></span>
+</details>
 <div id="reviewFilters">
+<label><input type="checkbox" id="matchedOnly">待审核仅显示有匹配版本的影片</label>
 <select id="reviewStage" aria-label="按审核状态筛选">
 <option value="">全部状态</option><option value="pending">待审核</option><option value="approved">已选入库</option>
 <option value="unknown">待核对回执</option><option value="waiting">等待文件或核对版本</option>
@@ -911,6 +920,67 @@ async function shortlist(){
   return new Map(rows.map((x,index)=>[x.id,{...x,index}]))
  }catch{return null}
 }
+const actorPrefs=$('actorPrefs'),actorNames=$('actorNames'),actorStatus=$('actorStatus')
+const actorURL='/api/v1/review/actors'
+let actorEpoch=0,actorVersion
+actorPrefs.hidden=!['localhost','[::1]'].includes(location.hostname)&&!/^127\.\d+\.\d+\.\d+$/.test(location.hostname)
+function resetActors(){
+ actorEpoch++
+ actorNames.value=actorStatus.textContent=''
+ actorNames.disabled=$('saveActors').disabled=$('reloadActors').hidden=true
+}
+async function loadActors(){
+ const ticket=++actorEpoch
+ actorNames.disabled=$('saveActors').disabled=$('reloadActors').hidden=true
+ actorStatus.textContent='正在加载…'
+ try{
+  const response=await fetch(actorURL,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)})
+  if(!response.ok)throw Error()
+  const {actors,version}=await response.json()
+  if(ticket!==actorEpoch)return
+  if(!Array.isArray(actors)||!actors.every(x=>typeof x==='string')||!Number.isSafeInteger(version))throw Error()
+  actorVersion=version
+  actorNames.value=actors.join('\n')
+  actorNames.disabled=$('saveActors').disabled=false
+  actorStatus.textContent=''
+ }catch{
+  if(ticket!==actorEpoch)return
+  resetActors()
+  actorPrefs.hidden=true
+ }
+}
+actorPrefs.ontoggle=()=>actorPrefs.open?loadActors():resetActors()
+$('reloadActors').onclick=loadActors
+$('saveActors').onclick=async()=>{
+ const actors=actorNames.value.split('\n').map(x=>x.trim()).filter(Boolean)
+ if(actors.length>100){actorStatus.textContent='最多保存 100 位演员。';return}
+ const ticket=++actorEpoch
+ actorNames.disabled=$('saveActors').disabled=true
+ actorStatus.textContent='正在保存…'
+ try{
+  const response=await fetch(actorURL,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({actors,version:actorVersion})})
+  if(response.status===204){
+   if($('candidates').open){clearAdvice();queueUpdate()}
+   if(ticket===actorEpoch)actorPrefs.open=false
+   return
+  }
+  if(ticket!==actorEpoch)return
+  if(response.status===409){
+   actorNames.disabled=false
+   actorStatus.textContent='名单已更新，请复制需要保留的修改后重新加载。'
+   $('reloadActors').hidden=false
+   return
+  }
+  actorStatus.textContent='未能保存，请检查名单后重试。'
+ }catch{
+  if(ticket!==actorEpoch)return
+  actorNames.disabled=false
+  actorStatus.textContent='保存结果未知，请重新加载核对。'
+  $('reloadActors').hidden=false
+  return
+ }
+ actorNames.disabled=$('saveActors').disabled=false
+}
 function clearAdvice(){
  adviceEpoch++;advice.clear();$('localRank').hidden=true;$('modelRank').disabled=false
 }
@@ -1107,15 +1177,16 @@ function decisionPanel(record,staged=false){
 function filterReviews(){
  const stage=$('reviewStage').value
  const query=$('reviewSearch').value.trim().toLowerCase()
+ const matchedOnly=$('matchedOnly').checked
  let n=0
  for(const row of $('decisions').children){
-  row.hidden=!!((stage&&row.dataset.stage!==stage)||(query&&!row.dataset.search.includes(query)))
+  row.hidden=!!((matchedOnly&&row.dataset.match==='no')||(stage&&row.dataset.stage!==stage)||(query&&!row.dataset.search.includes(query)))
   if(row.hidden)row.querySelector('video')?.pause()
   else n++
  }
  $('reviewCount').textContent=n+' 部'
 }
-$('reviewStage').onchange=filterReviews
+$('matchedOnly').onchange=$('reviewStage').onchange=filterReviews
 $('reviewSearch').oninput=filterReviews
 const downloading=new Set()
 async function receiverCurrent(mode){
@@ -1217,15 +1288,23 @@ async function queueUpdate(change,focusId){
   if(ticket!==reviewEpoch)return
   $('reviewStage').querySelector('[value="unknown"]').textContent='处理中或待核对'
   root.replaceChildren()
-  const pending=rows.filter(x=>x.status==='pending').length
+  const pending=rows.filter(x=>x.status==='pending')
+  const matched=pending.filter(x=>local?.get(x.id)?.version?.blocked===false).length
+  const available=pending.some(x=>local?.get(x.id)?.version)
+  $('matchedOnly').disabled=!available
+  if(!available)$('matchedOnly').checked=false
   const order=advice.size?'模型优先 · 其余按本地顺序':local?'本地排序':'本地排序不可用 · 仍可手动审核'
-  note.textContent=pending+' 部待审核 · 共 '+rows.length+' 部 · '+order+(stagingOffline?' · 暂存目录不可用，请稍后刷新':'')
+  note.textContent=pending.length+' 部待审核'+(available?'（其中 '+matched+' 部有匹配版本）':'')+' · 共 '+rows.length+' 部 · '+order+(stagingOffline?' · 暂存目录不可用，请稍后刷新':'')
   const rank=x=>x.status!=='pending'?Infinity:advice.get(x.id)?.index??(advice.size+(local?.get(x.id)?.index??rows.length))
   rows.sort((a,b)=>rank(a)-rank(b))
   for(const x of rows){
    const row=el('section',''),state={approved:'已选入库',archived:'已选归档',pending:'待审核'}[x.status]
-   row.append(el('strong','',[x.code,x.title,state].filter(Boolean).join(' · ')),el('p','muted',x.reason))
+   const version=x.status==='pending'?local?.get(x.id)?.version:null
+   const reason=version?[version.blocked?'仅供审核，暂无可派发版本':
+    '匹配版本 '+version.height+'p · '+(version.subtitles?'中文字幕':'未标注中文字幕'),version.reason].filter(Boolean).join(' · '):x.reason
+   row.append(el('strong','',[x.code,x.title,state].filter(Boolean).join(' · ')),el('p','muted',reason))
    if(x.status==='pending'){
+    row.dataset.match=version?.blocked===false?'yes':'no'
     const rec=local?.get(x.id),hint=advice.get(x.id)
     if(hint)row.append(el('p','modelRank','模型建议 '+hint.score+' · '+hint.why))
     if(rec){
@@ -1234,7 +1313,7 @@ async function queueUpdate(change,focusId){
     }
    }
    row.append(candidateDetails(x.id))
-   const plan=plans.get(x.code)
+   const plan=x.status==='approved'?plans.get(x.code):null
    if(plan)row.append(el('p','',(plan.blocked?'待补充来源':plan.target+' · '+plan.height+'p · '+(plan.subtitles?'中文字幕':'未标注中文字幕'))+' · '+plan.reason))
    if(sent.has(x.id)){
     const record=sent.get(x.id)
@@ -1300,11 +1379,13 @@ async function queueUpdate(change,focusId){
  }catch{note.textContent='未能确认结果，请重新打开核对。'}
 }
 $('candidates').onclose=()=>{
+ actorPrefs.open=false;resetActors()
  clearAdvice();reviewEpoch++
  for(const player of $('decisions').querySelectorAll('video'))player.pause()
  for(const input of $('decisions').querySelectorAll('[name=receipt]'))input.value=''
 }
 function openReview(focusId){
+ $('matchedOnly').checked=false
  if(focusId==null){$('reviewStage').value='';$('reviewSearch').value=''}
  $('reviewCount').textContent=''
  clearAdvice();$('decisions').replaceChildren();$('candidates').showModal()

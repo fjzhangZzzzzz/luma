@@ -27,6 +27,7 @@ type delivery struct {
 }
 
 type receiver struct {
+	versions   []planVersion
 	files      map[string]delivery
 	stage      *os.Root
 	busy       atomic.Bool
@@ -62,7 +63,9 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 	names := map[string]bool{}
 	for d.More() {
 		var v delivery
-		fields := map[string]any{"sourceId": &v.SourceID, "target": &v.Target}
+		var height int
+		var subtitles bool
+		fields := map[string]any{"sourceId": &v.SourceID, "target": &v.Target, "height": &height, "subtitles": &subtitles}
 		if x.cloud != nil {
 			fields["infoHash"] = &v.url
 			fields["deliveredName"] = &v.filename
@@ -74,6 +77,13 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 		if !advisorObject(d, fields) {
 			return nil, os.ErrInvalid
 		}
+		_, noHeight := fields["height"]
+		_, noSubs := fields["subtitles"]
+		if noHeight != noSubs {
+			return nil, os.ErrInvalid
+		}
+		delete(fields, "height")
+		delete(fields, "subtitles")
 		delete(fields, "deliveredName")
 		if len(fields) != 0 {
 			return nil, os.ErrInvalid
@@ -101,8 +111,18 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 			}
 			budget -= v.Bytes
 		}
+		if !noHeight {
+			p := planVersion{code, v.SourceID, strings.TrimPrefix(filepath.Ext(v.Target), "."), height, subtitles}
+			if !p.valid() || strings.ToLower(p.Ext) != p.Ext {
+				return nil, os.ErrInvalid
+			}
+			x.versions = append(x.versions, p)
+		}
 		x.files[v.SourceID] = v
 		urls[v.url] = true
+	}
+	if len(x.versions) > 0 && len(x.versions) != len(x.files) {
+		return nil, os.ErrInvalid
 	}
 	if t, e := d.Token(); e != nil || t != json.Delim(']') || d.Decode(new(any)) != io.EOF || len(x.files) == 0 {
 		return nil, os.ErrInvalid

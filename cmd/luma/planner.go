@@ -80,6 +80,39 @@ func refreshVersions(ctx context.Context, db *sql.DB, endpoint string) error {
 	})
 }
 
+// An operator can declare resolution and subtitles once, alongside each
+// trusted source. Never pass private URLs or hashes into the planning tables.
+func receiverVersions(db *sql.DB, x *receiver) error {
+	data, err := json.Marshal(x.versions)
+	if err != nil {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(versionsDDL + "; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot"); err != nil {
+		return err
+	}
+	if err = readVersions(tx, data); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("INSERT INTO temp.plan_snapshot VALUES(?)", rand.Text()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Withdraw the live inventory before reading a replacement. A malformed
+// update must not leave earlier plans available for dispatch.
+func refreshLocalVersions(db *sql.DB, root string) error {
+	if _, err := db.Exec(versionsDDL + "; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot; INSERT INTO temp.plan_snapshot VALUES('')"); err != nil {
+		return err
+	}
+	return importVersions(db, root)
+}
+
 func importVersions(db *sql.DB, root string) error {
 	info, e := os.Lstat(root)
 	if e != nil || !info.IsDir() {
@@ -115,6 +148,9 @@ func importVersions(db *sql.DB, root string) error {
 		if e = readVersions(tx, sidecar(dir, f.Name(), 4<<20)); e != nil {
 			return e
 		}
+	}
+	if _, e = tx.Exec("INSERT INTO temp.plan_snapshot VALUES(?)", rand.Text()); e != nil {
+		return e
 	}
 	return tx.Commit()
 }
@@ -175,12 +211,21 @@ func readPlan(db *sql.DB) ([]planEntry, error) {
 }
 
 func readPlanTx(tx *sql.Tx) ([]planEntry, error) {
+	return plansForStatus(tx, "approved")
+}
+
+// Keep pending previews on the same chooser as the final dispatch decision.
+// Only readPlanTx returns actionable plans to the dispatch path.
+func plansForStatus(tx *sql.Tx, status string) ([]planEntry, error) {
 	var e error
 	versions := map[string][]planVersion{}
 	counts := map[string]int{}
 	var present bool
 	if e = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='plan_versions')").Scan(&present); e != nil {
 		return nil, e
+	}
+	if status == "pending" && !present {
+		return nil, nil
 	}
 	var revision sql.NullString
 	if present {
@@ -220,7 +265,7 @@ func readPlanTx(tx *sql.Tx) ([]planEntry, error) {
 	if e = rows.Err(); e != nil {
 		return nil, e
 	}
-	rows, e = tx.Query("SELECT id,code,classic,qualified,story FROM candidates WHERE status='approved' ORDER BY id")
+	rows, e = tx.Query("SELECT id,code,classic,qualified,story FROM candidates WHERE status=? ORDER BY id", status)
 	if e != nil {
 		return nil, e
 	}
