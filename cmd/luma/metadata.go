@@ -9,7 +9,15 @@ import (
 	"strings"
 )
 
+type nfoIdentifier struct {
+	Provider string `xml:"type,attr"`
+	Value    string `xml:",chardata"`
+}
+
 type metadata struct {
+	XMLName     xml.Name        `json:"-"`
+	Identifiers []nfoIdentifier `xml:"uniqueid" json:"-"`
+
 	matchesImport func(int64, int64) bool
 	Series        string `xml:"-" json:"series,omitempty"`
 	Season        int    `xml:"-" json:"season,omitempty"`
