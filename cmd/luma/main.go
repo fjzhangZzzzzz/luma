@@ -429,6 +429,8 @@ func main() {
 	allowedDevices := flag.String("device-allow", "", "comma-separated permitted device IPs")
 	mobileCert := flag.String("device-cert", "", "device TLS server certificate")
 	mobileKey := flag.String("device-key", "", "device TLS server private key")
+	receiverFile := flag.String("receiver-manifest", "", "private allowlist of verified downloads for loopback review")
+	receiverBudget := flag.Int64("receiver-max-bytes", 0, "total allowed bytes across the receiver manifest")
 	dispatchURL := flag.String("dispatch-url", "", "optional approved-plan webhook with explicit second confirmation")
 	advisorURL := flag.String("advisor-url", "", "optional candidate advisor chat completions endpoint")
 	advisorModel := flag.String("advisor-model", "", "candidate advisor model")
@@ -462,6 +464,17 @@ func main() {
 		}
 		defer stage.Close()
 		previews = &previewSource{root: stage}
+	}
+	var downloads *receiver
+	if *receiverFile != "" || *receiverBudget != 0 {
+		if stage == nil || *dispatchURL != "" {
+			log.Fatal("Verified receiver requires local staging without a webhook")
+		}
+		var err error
+		downloads, err = newReceiver(*receiverFile, stage, *receiverBudget)
+		if err != nil {
+			log.Fatal("Invalid verified download manifest or budget")
+		}
 	}
 	relinking := *relinkList || *relinkFrom != "" || *relinkTo != "" || *relinkApply
 	if relinking {
@@ -774,6 +787,15 @@ func main() {
 			registerDispatchHistory(local, db, *dispatchURL != "", previews)
 			local.Handle("/", handler)
 			handler = local
+			if downloads != nil {
+				if !persistentDispatchDB(db) {
+					log.Fatal("Verified receiver requires a persistent database")
+				}
+				if err := downloads.recoverPublished(db); err != nil {
+					log.Fatal("Cannot reconcile verified deliveries")
+				}
+				handler = downloads.wrap(handler, db)
+			}
 		}
 		if *localRescan {
 			handler = localRefresh(handler, refresh)

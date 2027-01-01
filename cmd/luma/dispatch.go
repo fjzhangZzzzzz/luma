@@ -34,6 +34,11 @@ func localJSONPost(r *http.Request) bool {
 	return r.Method == "POST" && localAdminRequest(r) && len(r.Header.Values("Origin")) == 1 && r.Header.Get("Origin") == "http://127.0.0.1:18096" && len(r.Header.Values("Content-Type")) == 1 && r.Header.Get("Content-Type") == "application/json" && r.URL.RawQuery == "" && !r.URL.ForceQuery
 }
 
+func persistentDispatchDB(db *sql.DB) bool {
+	var file string
+	return db != nil && db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&file) == nil && file != ""
+}
+
 func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) error {
 	enabled := endpoint != "" || key != ""
 	if enabled {
@@ -42,8 +47,7 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 		}
 		// SQLite reports an empty main filename for both temporary databases and
 		// memory databases, including URI forms. Neither can retain replay guards.
-		var file string
-		if db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&file) != nil || file == "" {
+		if !persistentDispatchDB(db) {
 			return errors.New("dispatch requires a persistent database")
 		}
 	}

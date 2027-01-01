@@ -744,7 +744,7 @@ document.addEventListener('keydown',e=>{
   else if(page==='search')go('home')
  }
 })
-let compatible=false,dispatchEnabled=false,stagingImportEnabled=false
+let compatible=false,dispatchEnabled=false,verifiedReceiver=false,stagingImportEnabled=false
 let playbackEpoch=0,shelfEpoch=0,frameEpoch=-1
 async function fetchCheckpoints(){
  const response=await fetch('/api/v1/state',{cache:'no-store',signal:AbortSignal.timeout(5000)})
@@ -1117,6 +1117,35 @@ function filterReviews(){
 }
 $('reviewStage').onchange=filterReviews
 $('reviewSearch').oninput=filterReviews
+const downloading=new Set()
+function downloadButton(id,plan,file){
+ const size=file.bytes.toLocaleString('zh-CN')+' 字节'
+ const send=btn('下载到本地暂存目录 · '+size,async()=>{
+  if(downloading.has(id)||!confirm('确认下载 '+plan.target+'（'+size+'）？仅保存到本地暂存目录，校验通过后仍需手动入库。'))return
+  downloading.add(id)
+  send.disabled=true
+  send.textContent='正在下载并校验…'
+  let status
+  try{
+   const response=await fetch('/api/v1/dispatch',{
+    method:'POST',headers:{'Content-Type':'application/json','X-Luma-Expected-SHA256':file.sha256},
+    body:JSON.stringify({id,sourceId:plan.sourceId,target:plan.target,revision:plan.revision,confirm:true})
+   })
+   status=response.status
+  }catch{}finally{downloading.delete(id)}
+  const message=status===204?'已下载并校验，文件已暂存。':
+   status===409?'计划、来源或目标状态有冲突，请刷新核对。':
+   status===502?'下载或校验失败，请手动核对暂存文件和记录，勿重复下载。':
+   '下载结果未确认，请刷新核对，勿重复下载。'
+  if(status===204&&send.isConnected&&$('candidates').open){
+   await queueUpdate(null,id)
+   return
+  }
+  if(send.isConnected)send.replaceWith(el('p','',message),btn('刷新核对',()=>queueUpdate(null,id)))
+  $('queueNote').textContent=plan.target+' · '+message
+ })
+ return send
+}
 async function queueUpdate(change,focusId){
  const ticket=++reviewEpoch
  const note=$('queueNote'),root=$('decisions')
@@ -1135,15 +1164,26 @@ async function queueUpdate(change,focusId){
   const [planResponse,local]=await Promise.all([fetch('/api/v1/plan'),shortlist()])
   if(!planResponse.ok)throw Error()
   const sent=new Map()
-  let stagingOffline=false
+  let stagingOffline=false,verified=false,files=null
   {
    const result=await fetch('/api/v1/dispatch')
    if(!result.ok)throw Error()
+   verified=result.headers.get('X-Luma-Receiver')==='verified'
+   if(verified&&verifiedReceiver&&dispatchEnabled){
+    try{
+     const list=await fetch('/api/v1/receiver')
+     if(list.ok){
+      const data=await list.json()
+      if(Array.isArray(data))files=data
+     }
+    }catch{} // 清单不可用时保留审核和已有记录，关闭新下载。
+   }
    stagingOffline=result.headers.get("X-Luma-Staging-Unavailable")==="1"
    for(const record of await result.json())sent.set(record.id,record)
   }
   const plans=new Map((await planResponse.json()||[]).map(p=>[p.code,p]))
   if(ticket!==reviewEpoch)return
+  $('reviewStage').querySelector('[value="unknown"]').textContent=verified?'下载中或待核对':'待核对回执'
   root.replaceChildren()
   const pending=rows.filter(x=>x.status==='pending').length
   const order=advice.size?'模型优先 · 其余按本地顺序':local?'本地排序':'本地排序不可用 · 仍可手动审核'
@@ -1167,10 +1207,11 @@ async function queueUpdate(change,focusId){
    if(sent.has(x.id)){
     const record=sent.get(x.id)
     if(record.status!=='accepted'){
-     row.append(el('p','','派发结果未知，请在接收端核实，禁止重复发送'))
-     if(record.status==='unknown'&&record.canReconcile===true)row.append(receiptPanel(record))
+     if(verified)row.append(el('p','','正在下载或结果未确认，请刷新核对，勿重复下载。'),btn('刷新核对',()=>queueUpdate(null,x.id)))
+     else row.append(el('p','','派发结果未知，请在接收端核实，禁止重复发送'))
+     if(!verified&&record.status==='unknown'&&record.canReconcile===true)row.append(receiptPanel(record))
     }else{
-     row.append(el('p','',record.reconciled===true?'接收端已受理 · 人工回执核对':'接收端已受理 · 直接确认'))
+     row.append(el('p','',verified?'本地下载已确认':record.reconciled===true?'接收端已受理 · 人工回执核对':'接收端已受理 · 直接确认'))
      if(record.imported)row.append(el('p','muted','已完成复制，暂存原件保留。'))
      if(record.staged?.canDecide===true)row.append(stagedPreview(record))
      if(record.ambiguous)row.append(el('p','','发现多个同名文件，请先核对版本'))
@@ -1182,6 +1223,12 @@ async function queueUpdate(change,focusId){
       if(record.staged?.canDecide!==true&&record.canDecide===true)row.append(decisionPanel(record))
      }else if(!record.staged)row.append(el('p','','片库中尚未找到目标文件'))
     }
+   }else if(dispatchEnabled&&plan&&!plan.blocked&&(verified||verifiedReceiver)){
+    const file=files?.find(f=>f?.sourceId===plan.sourceId&&f.target===plan.target)
+    if(downloading.has(x.id))row.append(el('p','','正在下载并校验…'),btn('刷新核对',()=>queueUpdate(null,x.id)))
+    else if(!files)row.append(el('p','muted','下载清单不可用，请刷新页面核对。'))
+    else if(file&&Number.isSafeInteger(file.bytes)&&file.bytes>0&&/^[a-f0-9]{64}$/i.test(file.sha256))row.append(downloadButton(x.id,plan,file))
+    else row.append(el('p','muted','未找到与计划匹配的可信文件。'))
    }else if(dispatchEnabled&&plan&&!plan.blocked){
     const send=btn('确认派发',async()=>{
      if(!confirm('向已配置的下载服务提交 '+plan.target+'（'+plan.height+'p，'+(plan.subtitles?'中文字幕':'未标注中文字幕')+'）？接收端可能立即执行。'))return
@@ -1518,7 +1565,10 @@ async function load(){
   if(url==='/api/v1/library')insightAvailable=r.headers.get('X-Luma-Insights')==='1'
   if(url==='/api/v1/library')guestEnabled=r.headers.get('X-Luma-Guest')==='1'
   if(url==='/api/v1/library')$('advise').hidden=r.headers.get('X-Luma-Advisor')!=='1'
-  if(url==='/api/v1/library')dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
+  if(url==='/api/v1/library'){
+   dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
+   verifiedReceiver=r.headers.get('X-Luma-Receiver')==='verified'
+  }
   if(url==='/api/v1/library')stagingImportEnabled=r.headers.get('X-Luma-Staging-Import')==='1'
   if(url==='/api/v1/library')compatible=r.headers.get('X-Luma-Compatible')==='1'
   return r.json()
