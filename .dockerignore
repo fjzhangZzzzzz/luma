@@ -9,3 +9,4 @@ cmd/luma/**
 cmd/luma/*_test.go
 !cmd/luma/home.html
 !cmd/luma/recommend.js
+!cmd/luma/subtitles.js

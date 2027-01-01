@@ -34,6 +34,9 @@ type item struct {
 //go:embed home.html
 var home []byte
 
+//go:embed subtitles.js
+var subtitlesJS []byte
+
 //go:embed recommend.js
 var ranking []byte
 
@@ -134,6 +137,10 @@ func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey stri
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(home)
+	})
+	mux.HandleFunc("GET /subtitles.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Write(subtitlesJS)
 	})
 	mux.HandleFunc("GET /recommend.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")

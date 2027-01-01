@@ -158,6 +158,13 @@ progress{z-index:3;height:4px;pointer-events:none}
 }
 /* Backdrop, overlapping poster and information ribbon */
 #watch{position:relative}
+#playerTools{padding:12px 0;max-width:100%}
+#jumpForm,#captionControls[open]{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#jumpForm output{font-variant-numeric:tabular-nums;min-width:6ch}
+#jumpTime{width:12em}#captionDelay{width:6em}
+#captionControls{margin-top:12px}#captionControls summary{cursor:pointer;padding:8px 0}
+#captionFile{max-width:min(75vw,24em)}
+#jumpState,#captionState{display:block;color:#cbd5e1;font-size:.9rem}
 #close{position:absolute;top:12px;left:0;background:#0009;z-index:3;padding:0 14px}
 #watch:has(video:not([hidden])) #close{position:static}
 .detail{--banner:clamp(245px,40vh,510px);--poster:clamp(185px,21vw,340px);position:relative;isolation:isolate;margin:0 calc(-1 * var(--edge));display:grid;grid-template-columns:var(--poster) minmax(0,1fr);column-gap:3.2vw;padding:var(--banner) var(--edge) 22px;align-items:start}
@@ -228,6 +235,23 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <section id="watch" hidden>
 <button class="round" id="close" aria-label="返回">‹　返回</button>
 <video hidden controls playsinline></video>
+<div id="playerTools" hidden>
+<form id="jumpForm">
+<output id="absoluteTime" aria-live="off">0:00</output>
+<button type="button" id="back30">退 30 秒</button>
+<button type="button" id="ahead90">进 90 秒</button>
+<input id="jumpTime" aria-label="跳转至影片时间" placeholder="分:秒 或 时:分:秒" maxlength="10" required>
+<button>跳转</button>
+</form>
+<details id="captionControls">
+<summary>外挂字幕</summary>
+<label>本机字幕 <input id="captionFile" type="file" accept=".srt,.vtt"></label>
+<label>延迟（秒） <input id="captionDelay" type="number" min="-120" max="120" step="0.1" value="0"></label>
+<button id="clearCaption" type="button">移除字幕</button>
+<p id="captionState" role="status">支持 UTF-8 的 SRT 和 WebVTT，仅在本机读取。</p>
+</details>
+<span id="jumpState" role="status"></span>
+</div>
 <div id="details"></div>
 </section>
 <p id="status" role="status">正在加载媒体库…</p>
@@ -297,6 +321,7 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <div id="linkedDevices"></div><button id="unlink" type="button">断开全部设备</button>
 </dialog>
 </main>
+<script src="/subtitles.js"></script>
 <script src="/recommend.js"></script>
 <script>
 const $=id=>document.getElementById(id), video=document.querySelector('video')
@@ -331,7 +356,7 @@ function write(action,x,fields={}){
 function save(force=true){
  if(!ready||!current||video.seeking||video.error||!Number.isFinite(video.currentTime))return
  if(compatOffset===null&&!Number.isFinite(video.duration))return
- if(compatOffset!==null&&video.currentTime<0.25&&!video.ended)return
+ if(compatOffset!==null&&video.currentTime<0.25&&frameEpoch!==playbackEpoch&&!video.ended)return
  const now=Date.now()
  if(!force&&now-lastWrite<4000)return
  lastWrite=now
@@ -549,7 +574,80 @@ function render(){
  for(const g of grid.querySelectorAll('[data-item]'))paint(g)
  watchRecommendations()
 }
+let captions=[],captionTrack=null,captionRevision=0
+function renderCaptions(){
+ if(captionTrack){
+  captionTrack.mode='hidden'
+  for(const cue of Array.from(captionTrack.cues||[]))captionTrack.removeCue(cue)
+  captionTrack.mode='disabled'
+ }
+ if(!captions.length||!ready)return
+ if(!captionTrack)captionTrack=video.addTextTrack('subtitles','外挂字幕')
+ captionTrack.mode='showing'
+ const shift=Number($('captionDelay').value)-(compatOffset??0)
+ for(const c of captions){
+  if(c.end+shift<=0)continue
+  captionTrack.addCue(new VTTCue(Math.max(0,c.start+shift),c.end+shift,c.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')))
+ }
+}
+function clearCaptions(){
+ captionRevision++;captions=[];renderCaptions()
+ $('captionDelay').value='0';$('captionFile').value=''
+ $('captionState').textContent='支持 UTF-8 的 SRT 和 WebVTT，仅在本机读取。'
+}
+$('clearCaption').onclick=clearCaptions
+$('captionDelay').onchange=()=>{
+ if(!$('captionDelay').checkValidity()||!$('captionDelay').value)$('captionDelay').value='0'
+ renderCaptions()
+}
+$('captionFile').onchange=async e=>{
+ const file=e.target.files[0],revision=++captionRevision
+ if(!file)return
+ try{
+  if(!window.VTTCue||file.size>2*1024*1024||!/\.(srt|vtt)$/i.test(file.name))throw Error()
+  const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer())
+  if(revision!==captionRevision)return
+  const parsed=parseSubtitles(text)
+  if(!parsed.length)throw Error()
+  captions=parsed;renderCaptions()
+  $('captionState').textContent='已加载 '+captions.length+' 条字幕，仅当前影片有效。'
+ }catch{
+  if(revision===captionRevision)$('captionState').textContent='无法读取字幕，请选择 2 MiB 以内的 UTF-8 SRT 或 WebVTT。'
+ }
+}
+const absoluteTime=()=>(compatOffset??0)+video.currentTime
+function jumpTo(t){
+ const note=$('jumpState')
+ note.textContent=''
+ if(!current||!ready){note.textContent='请等待影片加载完成。';return}
+ const duration=compatOffset===null?video.duration:current.p.d
+ if(!Number.isFinite(t)||t<0||t>604800||(duration>0&&t>=duration)){
+  note.textContent='目标时间超出范围。';return
+ }
+ if(compatOffset!==null){
+  const relative=t-compatOffset
+  let buffered=false
+  for(let i=0;i<video.buffered.length;i++){
+   if(relative>=video.buffered.start(i)&&relative<video.buffered.end(i))buffered=true
+  }
+  if(!buffered){play(current,true,t);return}
+ }
+ video.currentTime=t-(compatOffset??0)
+}
+$('back30').onclick=()=>jumpTo(Math.max(0,absoluteTime()-30))
+$('ahead90').onclick=()=>jumpTo(absoluteTime()+90)
+$('jumpForm').onsubmit=e=>{
+ e.preventDefault()
+ const raw=$('jumpTime').value.trim()
+ if(!/^(?:\d{1,3}:[0-5]\d|\d{1,5}):[0-5]\d$/.test(raw)){
+  $('jumpState').textContent='请输入分:秒或时:分:秒。';return
+ }
+ jumpTo(raw.split(':').reduce((v,n)=>v*60+Number(n),0))
+}
+
 function leave(){
+ clearCaptions();$('playerTools').hidden=true;$('captionControls').open=false
+ $('jumpTime').value='';$('jumpState').textContent=''
  stopStream()
  playbackEpoch++;video.onloadedmetadata=null;save();ready=false;current=null;video.removeAttribute('src');video.load();video.hidden=true
  $('details').querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line));$('details').replaceChildren();$('watch').hidden=true;$('browse').hidden=false
@@ -636,7 +734,7 @@ document.addEventListener('keydown',e=>{
  }
 })
 let compatible=false,dispatchEnabled=false
-let playbackEpoch=0,shelfEpoch=0
+let playbackEpoch=0,shelfEpoch=0,frameEpoch=-1
 async function fetchCheckpoints(){
  const response=await fetch('/api/v1/state',{cache:'no-store',signal:AbortSignal.timeout(5000)})
  if(!response.ok)throw Error()
@@ -761,19 +859,25 @@ async function play(x,convert=false,start){
  const ms=Math.max(0,Math.floor((start||0)*1000))
  compatOffset=convert?ms/1000:null
  stopStream();video.hidden=false
+ $('playerTools').hidden=false;$('absoluteTime').textContent=seconds(ms/1000);$('jumpState').textContent=""
  if(convert)compatibleSource('/api/v1/compatible/'+x.id+(ms?'?startMs='+ms:''))
  else video.src=x.stream
  lastWrite=Date.now()
  video.onloadedmetadata=()=>{
   if(epoch!==playbackEpoch||current!==x)return
   if(!convert&&start>0&&start<video.duration)video.currentTime=start
-  ready=true
+  ready=true;renderCaptions()
+  if(convert&&video.requestVideoFrameCallback){
+   video.requestVideoFrameCallback(()=>{
+    if(epoch===playbackEpoch&&current===x)frameEpoch=epoch
+   })
+  }
  }
  video.play().catch(e=>{if(e.name!=='AbortError'&&current===x)msg('播放失败，请检查来源和格式')})
  video.focus();scrollTo(0,0)
 }
 video.onpause=video.onended=()=>save()
-video.ontimeupdate=()=>save(false)
+video.ontimeupdate=()=>{if(ready)$('absoluteTime').textContent=seconds(absoluteTime());save(false)}
 window.addEventListener('pagehide',()=>save())
 $('clear').onclick=()=>{
  if(current){msg('请先返回媒体库再清除进度');return}

@@ -68,7 +68,7 @@ def server_sources():
         rel = Path(entry.decode("utf8"))
         if rel.parts[0] in ("cmd", "internal") and (
                 rel.name.endswith("_test.go") or (rel.suffix != ".go" and
-                rel.as_posix() not in ("cmd/luma/home.html", "cmd/luma/recommend.js"))):
+                rel.as_posix() not in ("cmd/luma/home.html", "cmd/luma/recommend.js", "cmd/luma/subtitles.js"))):
             continue
         path = ROOT / rel
         if path.resolve() != path or not path.is_file():
