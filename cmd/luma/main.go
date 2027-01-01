@@ -92,9 +92,15 @@ func server(items []item, db *sql.DB) http.Handler {
 	catalog := make([]entry, 0, len(items))
 	for i, v := range items {
 		route := "/api/v1/media/" + v.ID
+		if v.Source == "NFO" {
+			route = ""
+		}
 		catalog = append(catalog, entry{v.details, v.ID, v.Name, v.Source, route})
 		if v.poster != nil {
 			mux.HandleFunc("GET "+v.details.Poster, v.poster)
+		}
+		if route == "" {
+			continue
 		}
 		mux.HandleFunc("GET "+route, v.open)
 		mux.HandleFunc(fmt.Sprintf("GET /media/%d", i), v.open)
@@ -218,8 +224,30 @@ func main() {
 	dir := flag.String("dir", "", "OpenList folder")
 	dbPath := flag.String("db", "", "SQLite file (defaults to user config directory)")
 	tv := flag.Bool("tv", false, "enable paired device API on loopback port 18097")
+	nfo := flag.String("nfo", "", "standalone directory of metadata-only NFO files")
 	flag.Parse()
 	var items []item
+	if *nfo != "" {
+		if *tv || *folder != "" || *base != "" {
+			log.Fatal("Use -nfo alone without playback sources or device access")
+		}
+		abs, e := filepath.Abs(*nfo)
+		if e != nil {
+			log.Fatal("Invalid NFO directory")
+		}
+		root, e := os.OpenRoot(abs)
+		if e != nil {
+			log.Fatal("Cannot open NFO directory")
+		}
+		defer root.Close()
+		items, e = preview(root)
+		if e != nil {
+			log.Fatal("Cannot index NFO directory")
+		}
+		if *dbPath == "" {
+			*dbPath = ":memory:"
+		}
+	}
 	if *folder != "" {
 		abs, e := filepath.Abs(*folder)
 		if e != nil {
@@ -242,7 +270,7 @@ func main() {
 		}
 		items = append(items, more...)
 	}
-	if *folder == "" && *base == "" {
+	if *nfo == "" && *folder == "" && *base == "" {
 		flag.Usage()
 		return
 	}

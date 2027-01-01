@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -150,5 +151,31 @@ func TestLocalMetadata(t *testing.T) {
 	items, e = local(root)
 	if e != nil || len(items) != 1 || items[0].details.Title != "" {
 		t.Fatal("bad NFO fallback")
+	}
+}
+
+func TestMetadataOnly(t *testing.T) {
+	dir := t.TempDir()
+	for name, data := range map[string]string{"a.nfo": "<movie><title>Demo</title></movie>", "b.nfo": "broken", "a.mp4": "video", "a.jpg": "picture"} {
+		if e := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	root, e := os.OpenRoot(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	items, e := preview(root)
+	if e != nil || len(items) != 1 || items[0].details.Title != "Demo" {
+		t.Fatal("preview")
+	}
+	api := server(items, nil)
+	for _, route := range []string{"/media/0", "/api/v1/media/" + items[0].ID, "/api/v1/poster/" + items[0].ID} {
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:18096"+route, nil))
+		if w.Code != 404 {
+			t.Fatal("preview exposed media")
+		}
 	}
 }

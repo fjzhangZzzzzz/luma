@@ -79,3 +79,9 @@ Start the server with -tv in addition to the media options. Use a trusted test c
 This is a development-only ADB transport. No LAN access or public deployment is supported. Web access is unauthenticated on the host. Device credentials stay in process memory for up to 12 hours. Re-pair after restarting the activity or server. Disconnect in the Web UI to deny future requests. An already buffered stream may continue. Remove the mapping with adb -s DEVICE reverse --remove tcp:18097.
 
 Refresh the TV library to pick up Web edits. Pause or return from playback to save progress. If Media3 cannot seek, playback starts from the beginning and an earlier exit preserves a later resume point. Indexed MP4 is preferable to unindexed fragmented MP4 for seeking.
+
+### Metadata-only preview and recommendations
+
+Run go run ./cmd/luma -nfo DIRECTORY with a flat folder of NFO files. Preview skips malformed entries, omits streams and images, disables device pairing and defaults to an in-memory database. Specify a separate -db file to keep preview feedback. This mode has its own item identities and does not merge with the video library.
+
+The Web recommendation tab ranks unrated items using shared cast and genres. Favorites add two votes and likes or dislikes add or subtract one. Actor overlap counts twice as much as genre overlap. A reason limits the vote to that feature. Technical or storyline reasons do not affect cast and genre weights. This is a local heuristic with no external inference. Empty recommendations are expected before giving feedback.

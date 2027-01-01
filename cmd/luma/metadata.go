@@ -61,3 +61,28 @@ func describe(root *os.Root, x *item) {
 		break
 	}
 }
+
+func preview(root *os.Root) ([]item, error) {
+	dir, e := root.Open(".")
+	if e != nil {
+		return nil, e
+	}
+	defer dir.Close()
+	files, e := dir.ReadDir(-1)
+	if e != nil {
+		return nil, e
+	}
+	var items []item
+	for _, f := range files {
+		name := f.Name()
+		if !strings.EqualFold(path.Ext(name), ".nfo") || !f.Type().IsRegular() {
+			continue
+		}
+		var m metadata
+		if xml.Unmarshal(sidecar(root, name, 1<<20), &m) != nil {
+			continue
+		}
+		items = append(items, item{Name: name, Source: "NFO", ID: identify("NFO", root.Name(), name), details: m})
+	}
+	return items, nil
+}
