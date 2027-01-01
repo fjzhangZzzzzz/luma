@@ -227,7 +227,7 @@ async function refreshRanking(){
   if(!response.ok)throw Error()
   const list=await response.json()
   if(ticket!==rankEpoch||!Array.isArray(list))return
-  central=new Map(list.map(x=>[x.id,x]))
+  central=new Map(list.map((x,order)=>[x.id,{...x,order}]))
   if(!current&&['home','suggest'].includes(page))rebuild(document.activeElement)
  }catch{if(ticket===rankEpoch)central=null}
 }
@@ -310,8 +310,8 @@ function change(x,a,r){
  const p=x.p
  const favorite=a==='favorite'
  const old=favorite?{favorite:p.favorite}:{rating:p.rating,reason:p.reason}
- const fields=favorite?{favorite:!p.favorite}:r?{rating:p.rating,reason:p.reason===r?'':r}:{rating:p.rating===a?'':a,reason:''}
- const action=favorite?'favorite':r?'reason-only':'rating'
+ const fields=favorite?{favorite:!p.favorite}:r?{rating:p.rating,reason:p.reason===r?'':r}:{rating:p.rating===a?'':a}
+ const action=favorite?'favorite':r?'reason-only':'rating-only'
  function apply(v){
   Object.assign(p,v);update(x);write(action,x,v)
   if(!current)rebuild(document.activeElement)
@@ -372,7 +372,7 @@ function card(x,why,wide=false){
 }
 function select(k){
  const list=items.filter(x=>k==='favorites'?x.p.favorite:k==='resume'?x.p.t:k==='rated'?x.p.rating:k==='like'||k==='dislike'?x.p.rating===k:k==='suggest'?x.score>0&&!x.p.rating&&!x.p.favorite:true)
- return list.sort((a,b)=>(k==='suggest'?b.score-a.score:k==='resume'?b.p.at-a.p.at:k==='year'?Number(b.year||0)-Number(a.year||0):0)||title(a).localeCompare(title(b),'zh',{numeric:true}))
+ return list.sort((a,b)=>(k==='suggest'?(central?central.get(a.id).order-central.get(b.id).order:b.score-a.score):k==='resume'?b.p.at-a.p.at:k==='year'?Number(b.year||0)-Number(a.year||0):0)||title(a).localeCompare(title(b),'zh',{numeric:true}))
 }
 const rowObserver=new ResizeObserver(entries=>{
  for(const entry of entries)entry.target.onscroll?.()
@@ -557,6 +557,7 @@ let advice=new Map()
 $('advise').onsubmit=async e=>{
  e.preventDefault()
  const submit=e.target.querySelector('button');submit.disabled=true
+ advice.clear();$('decisions').replaceChildren();await queueUpdate()
  try{
   const response=await fetch('/api/v1/advisor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true,preference:new FormData(e.target).get('preference')})})
   if(!response.ok){$('queueNote').textContent=response.status===429?'已达到模型请求上限，请稍后再试':'无法取得模型建议，仍可手动审核。';return}
