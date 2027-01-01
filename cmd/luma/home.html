@@ -1135,9 +1135,11 @@ async function queueUpdate(change,focusId){
   const [planResponse,local]=await Promise.all([fetch('/api/v1/plan'),shortlist()])
   if(!planResponse.ok)throw Error()
   const sent=new Map()
+  let stagingOffline=false
   {
    const result=await fetch('/api/v1/dispatch')
    if(!result.ok)throw Error()
+   stagingOffline=result.headers.get("X-Luma-Staging-Unavailable")==="1"
    for(const record of await result.json())sent.set(record.id,record)
   }
   const plans=new Map((await planResponse.json()||[]).map(p=>[p.code,p]))
@@ -1145,7 +1147,7 @@ async function queueUpdate(change,focusId){
   root.replaceChildren()
   const pending=rows.filter(x=>x.status==='pending').length
   const order=advice.size?'模型优先 · 其余按本地顺序':local?'本地排序':'本地排序不可用 · 仍可手动审核'
-  note.textContent=pending+' 部待审核 · 共 '+rows.length+' 部 · '+order
+  note.textContent=pending+' 部待审核 · 共 '+rows.length+' 部 · '+order+(stagingOffline?' · 暂存目录不可用，请稍后刷新':'')
   const rank=x=>x.status!=='pending'?Infinity:advice.get(x.id)?.index??(advice.size+(local?.get(x.id)?.index??rows.length))
   rows.sort((a,b)=>rank(a)-rank(b))
   for(const x of rows){

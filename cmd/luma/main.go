@@ -228,11 +228,15 @@ func remote(base, dir, token string) ([]item, error) {
 }
 
 func remotePage(base, dir, token string, onDir func(string) error) ([]item, error) {
+	return remoteListing(context.Background(), base, dir, token, onDir, false)
+}
+
+func remoteListing(parent context.Context, base, dir, token string, onDir func(string) error, staging bool) ([]item, error) {
 	u, e := url.Parse(base)
 	if e != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "127.0.0.1")) || !strings.HasPrefix(dir, "/") || path.Clean(dir) != dir {
 		return nil, unavailable
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	var out []item
 	seen := map[string]bool{}
@@ -255,6 +259,8 @@ func remotePage(base, dir, token string, onDir func(string) error) ([]item, erro
 				Total   int
 				Content []struct {
 					Name, Sign string
+					Size       int64
+					Modified   string
 					Dir        bool `json:"is_dir"`
 				}
 			}
@@ -278,11 +284,19 @@ func remotePage(base, dir, token string, onDir func(string) error) ([]item, erro
 			if f.Dir || !video(f.Name) {
 				continue
 			}
+			id := identify("OpenList", base+dir, f.Name)
+			if staging {
+				modified, err := time.Parse(time.RFC3339Nano, f.Modified)
+				if err != nil || modified.IsZero() || f.Size <= 0 || !validSTRMPath(f.Name) || !validRemoteSegment(f.Name) {
+					continue
+				}
+				id = identify("OpenListStaging", fmt.Sprintf("%s%s/%d/%s", base, dir, f.Size, modified.UTC().Format(time.RFC3339Nano)), f.Name)
+			}
 			stream := url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/p" + path.Join(dir, f.Name)}
 			if f.Sign != "" {
 				stream.RawQuery = url.Values{"sign": {f.Sign}}.Encode()
 			}
-			out = append(out, item{metadata{}, nil, f.Name, "OpenList", identify("OpenList", base+dir, f.Name), func(w http.ResponseWriter, r *http.Request) {
+			out = append(out, item{metadata{}, nil, f.Name, "OpenList", id, func(w http.ResponseWriter, r *http.Request) {
 				q, e := http.NewRequestWithContext(r.Context(), r.Method, stream.String(), nil)
 				if e != nil {
 					http.Error(w, "Invalid media", 502)
@@ -376,6 +390,8 @@ func main() {
 	}
 	localRescan := flag.Bool("local-rescan", false, "enable loopback-only manual refresh of a dedicated local library")
 	importLimit := flag.Int64("staging-import-max-bytes", 0, "opt into confirmed local copies up to this many bytes per file")
+	stageBase := flag.String("staging-openlist", "", "read-only OpenList origin for loopback staging")
+	stageDir := flag.String("staging-dir", "", "isolated OpenList delivery directory")
 	stagePath := flag.String("staging", "", "dedicated read-only folder for loopback review of accepted deliveries")
 	folder := flag.String("local", "", "local media folder")
 	base := flag.String("openlist", "", "OpenList origin without trailing slash")
@@ -427,6 +443,13 @@ func main() {
 	if *importLimit < 0 || (*importLimit > 0 && (!*localRescan || *stagePath == "")) {
 		log.Fatal("Staged import requires staging and local rescan")
 	}
+	var previews *previewSource
+	if *stageBase != "" || *stageDir != "" {
+		previews = &previewSource{base: *stageBase, dir: *stageDir, token: os.Getenv("LUMA_STAGING_TOKEN")}
+		if *stagePath != "" || *indexOnly || *containerHTTP || !previews.valid(*base, *dir) {
+			log.Fatal("Invalid OpenList staging settings")
+		}
+	}
 	var stage *os.Root
 	if *stagePath != "" {
 		if *containerHTTP || *indexOnly {
@@ -438,6 +461,7 @@ func main() {
 			log.Fatal("Staging requires a separate directory outside library roots")
 		}
 		defer stage.Close()
+		previews = &previewSource{root: stage}
 	}
 	relinking := *relinkList || *relinkFrom != "" || *relinkTo != "" || *relinkApply
 	if relinking {
@@ -745,9 +769,9 @@ func main() {
 	if !*containerHTTP {
 		handler = candidateDetails(db, handler, *endpoint, *model, os.Getenv("LUMA_TRANSLATE_KEY"), *candidateLimit)
 		handler = localInsights(handler)
-		if stage != nil {
+		if previews != nil {
 			local := http.NewServeMux()
-			registerDispatchHistory(local, db, *dispatchURL != "", stage)
+			registerDispatchHistory(local, db, *dispatchURL != "", previews)
 			local.Handle("/", handler)
 			handler = local
 		}

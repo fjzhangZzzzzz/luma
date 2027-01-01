@@ -1,14 +1,59 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
+
+type previewSource struct {
+	root             *os.Root
+	base, dir, token string
+}
+
+func (s *previewSource) valid(base, dir string) bool {
+	u, err := url.Parse(s.base)
+	if err != nil || !validSTRMOrigin(s.base) || (u.Scheme != "https" && u.Hostname() != "127.0.0.1") || strings.TrimSpace(s.token) == "" || !strings.HasPrefix(s.dir, "/") || s.dir == "/" || !validSTRMPath(s.dir) {
+		return false
+	}
+	if strings.EqualFold(s.base, base) {
+		a, b := strings.ToLower(s.dir)+"/", strings.TrimSuffix(strings.ToLower(dir), "/")+"/"
+		if strings.HasPrefix(a, b) || strings.HasPrefix(b, a) {
+			return false
+		}
+	}
+	return true
+}
+
+// Snapshots are request-scoped. Signed playback links never enter SQLite or JSON.
+func (s *previewSource) snapshot(ctx context.Context) (map[string]item, error) {
+	if s == nil || s.root != nil {
+		return nil, nil
+	}
+	files, err := remoteListing(ctx, s.base, s.dir, s.token, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]item, len(files))
+	for _, f := range files {
+		result[f.Name] = f
+	}
+	return result, nil
+}
+
+func (s *previewSource) identity(files map[string]item, name string) (string, bool) {
+	if s.root != nil {
+		return stagingID(s.root, name)
+	}
+	f, ok := files[name]
+	return f.ID, ok
+}
 
 type stagedMedia struct {
 	MediaID string `json:"mediaId"`
@@ -60,8 +105,8 @@ func stagingID(root *os.Root, name string) (string, bool) {
 }
 
 // Only installed on the loopback Web listener, after device and TLS handlers split.
-func registerStaging(mux *http.ServeMux, db *sql.DB, root *os.Root) {
-	mux.HandleFunc("POST /api/v1/staging/decision", decidePreview(db, root))
+func registerStaging(mux *http.ServeMux, db *sql.DB, source *previewSource) {
+	mux.HandleFunc("POST /api/v1/staging/decision", decidePreview(db, source))
 	mux.HandleFunc("GET /api/v1/staging/{candidate}/{media}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
@@ -81,6 +126,21 @@ func registerStaging(mux *http.ServeMux, db *sql.DB, root *os.Root) {
  WHERE d.candidate=? AND c.status='approved' AND d.status='accepted' AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=d.candidate AND e.action='staged-import')`, id).Scan(&name)
 		if err != nil {
 			w.WriteHeader(404)
+			return
+		}
+		root := source.root
+		if root == nil {
+			files, e := source.snapshot(r.Context())
+			if e != nil {
+				w.WriteHeader(502)
+				return
+			}
+			f, ok := files[name]
+			if !ok || f.ID != r.PathValue("media") {
+				w.WriteHeader(404)
+				return
+			}
+			f.open(w, r)
 			return
 		}
 		info, key := stagedInfo(root, name)

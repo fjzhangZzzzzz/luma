@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
 	"time"
 )
 
@@ -41,7 +40,7 @@ func readDecisions(db *sql.DB) (map[previewKey]previewDecision, error) {
 func registerPreviewDecisions(mux *http.ServeMux, db *sql.DB) {
 	mux.HandleFunc("POST /api/v1/dispatch/decision", decidePreview(db, nil))
 }
-func decidePreview(db *sql.DB, root *os.Root) http.HandlerFunc {
+func decidePreview(db *sql.DB, source *previewSource) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !localJSONPost(r) {
@@ -57,6 +56,11 @@ func decidePreview(db *sql.DB, root *os.Root) http.HandlerFunc {
 			w.WriteHeader(400)
 			return
 		}
+		files, err := source.snapshot(r.Context())
+		if err != nil {
+			w.WriteHeader(502)
+			return
+		}
 		tx, err := db.BeginTx(r.Context(), nil)
 		if err != nil {
 			w.WriteHeader(500)
@@ -65,14 +69,14 @@ func decidePreview(db *sql.DB, root *os.Root) http.HandlerFunc {
 		defer tx.Rollback()
 		var media, old string
 		var version int64
-		if root != nil {
+		if source != nil {
 			var name string
 			err = tx.QueryRow(`SELECT d.target,coalesce(p.decision,''),coalesce(p.version,0)
  FROM dispatch_outbox d JOIN candidates c ON c.id=d.candidate
  LEFT JOIN preview_decisions p ON p.candidate=d.candidate AND p.media_id=?
  WHERE d.candidate=? AND c.status='approved' AND d.status='accepted' AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=d.candidate AND e.action='staged-import')`, k.media, k.candidate).Scan(&name, &old, &version)
 			if err == nil {
-				media, _ = stagingID(root, name)
+				media, _ = source.identity(files, name)
 			}
 		} else {
 			err = tx.QueryRow(`SELECT m.id,coalesce(p.decision,''),coalesce(p.version,0)
