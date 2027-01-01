@@ -412,7 +412,21 @@ func main() {
 	advisorURL := flag.String("advisor-url", "", "optional candidate advisor chat completions endpoint")
 	advisorModel := flag.String("advisor-model", "", "candidate advisor model")
 	remoteAdvisor := flag.Bool("allow-remote-advisor", false, "allow sending pending candidate metadata to an HTTPS advisor")
+	relinkList := flag.Bool("relink-list", false, "print active and missing media IDs with names after offline indexing")
+	relinkFrom := flag.String("relink-from", "", "missing media ID to inspect for owner state transfer")
+	relinkTo := flag.String("relink-to", "", "active replacement media ID")
+	relinkApply := flag.Bool("relink-apply", false, "commit the inspected owner state transfer")
 	flag.Parse()
+	relinking := *relinkList || *relinkFrom != "" || *relinkTo != "" || *relinkApply
+	if relinking {
+		info, err := os.Lstat(*dbPath)
+		if !*indexOnly || err != nil || !info.Mode().IsRegular() || info.Size() == 0 || *feeds != "" || *versions != "" || (*folder == "" && *strmRoot == "") || flag.NArg() != 0 {
+			log.Fatal("Relinking requires -index-only, an existing -db and a complete local or STRM scan without candidate imports")
+		}
+		if *relinkList && (*relinkFrom != "" || *relinkTo != "" || *relinkApply) || !*relinkList && (*relinkFrom == "" || *relinkTo == "") {
+			log.Fatal("Use -relink-list or both media IDs")
+		}
+	}
 	if *indexOnly && (*base != "" || *feedURL != "" || *endpoint != "" || *dispatchURL != "" || *advisorURL != "") {
 		log.Fatal("Offline indexing excludes network providers. Use local media, NFO or mounted STRM only.")
 	}
@@ -549,6 +563,26 @@ func main() {
 		log.Fatal("Cannot initialize library database")
 	}
 	defer db.Close()
+	if relinking {
+		if *relinkList {
+			if listRelinkIDs(db, os.Stdout) != nil {
+				log.Fatal("Cannot list media identities")
+			}
+		} else {
+			if err := relinkOwner(db, *relinkFrom, *relinkTo, *relinkApply); err != nil {
+				if errors.Is(err, errRelinkGuest) {
+					log.Fatal("Revoke affected guest sessions before relinking")
+				}
+				log.Fatal("Cannot transfer state. Verify source, work identity and destination history")
+			}
+			if *relinkApply {
+				fmt.Println("Owner transfer committed")
+			} else {
+				fmt.Println("Eligible for transfer. No owner state moved. Review both IDs before adding -relink-apply")
+			}
+		}
+		return
+	}
 	if *feeds != "" && importFeeds(db, *feeds) != nil {
 		log.Fatal("Invalid candidate feed")
 	}
