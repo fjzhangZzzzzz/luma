@@ -3,6 +3,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY cmd/luma/ ./cmd/luma/
+COPY scripts/exporter.go scripts/jellyfin_catalog.py ./scripts/
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/luma ./cmd/luma && mkdir -p /empty/library
 
 FROM scratch
