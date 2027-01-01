@@ -71,3 +71,11 @@ GET /api/v1/state returns active IDs mapped to favorite, rating, reason, t (seco
 ### Local artwork and metadata
 
 Place movie.nfo beside movie.mp4, using the same basename. Luma reads title, plot, year, actor names and genres at startup. It looks for movie-poster.jpg, movie-poster.png, movie.jpg and movie.png in that order. The NFO limit is 1 MiB and the artwork limit is 8 MiB. Remote artwork references are ignored. OpenList entries currently use their filenames. Refresh metadata by restarting the server.
+
+### Paired Android library preview
+
+Start the server with -tv in addition to the media options. Use a trusted test computer and synthetic content. The Web UI stays on 127.0.0.1:18096. The optional device API binds only to 127.0.0.1:18097. Use adb -s DEVICE reverse --no-rebind tcp:18097 tcp:18097 on a trusted debug device. Open Luma (the library activity) and enter its six digits in the Web pairing dialog within two minutes. Five failed attempts invalidate the code. A new approval replaces the previous client.
+
+This is a development-only ADB transport. No LAN access or public deployment is supported. Web access is unauthenticated on the host. Device credentials stay in process memory for up to 12 hours. Re-pair after restarting the activity or server. Disconnect in the Web UI to deny future requests. An already buffered stream may continue. Remove the mapping with adb -s DEVICE reverse --remove tcp:18097.
+
+Refresh the TV library to pick up Web edits. Pause or return from playback to save progress. If Media3 cannot seek, playback starts from the beginning and an earlier exit preserves a later resume point. Indexed MP4 is preferable to unindexed fragmented MP4 for seeking.

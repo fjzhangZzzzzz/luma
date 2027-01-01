@@ -217,6 +217,7 @@ func main() {
 	base := flag.String("openlist", "", "OpenList origin without trailing slash")
 	dir := flag.String("dir", "", "OpenList folder")
 	dbPath := flag.String("db", "", "SQLite file (defaults to user config directory)")
+	tv := flag.Bool("tv", false, "enable paired device API on loopback port 18097")
 	flag.Parse()
 	var items []item
 	if *folder != "" {
@@ -261,7 +262,14 @@ func main() {
 		log.Fatal("Cannot initialize library database")
 	}
 	defer db.Close()
+	handler := server(items, db)
+	if *tv {
+		pair := new(pairing)
+		devices := http.Server{Addr: "127.0.0.1:18097", Handler: pair.device(handler), ReadHeaderTimeout: 5 * time.Second}
+		go func() { log.Fatal(devices.ListenAndServe()) }()
+		handler = pair.web(handler)
+	}
 	log.Print("http://127.0.0.1:18096")
-	s := http.Server{Addr: "127.0.0.1:18096", Handler: server(items, db), ReadHeaderTimeout: 5 * time.Second}
+	s := http.Server{Addr: "127.0.0.1:18096", Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(s.ListenAndServe())
 }
