@@ -351,6 +351,21 @@ func scanMounted(root, origin, prefix, catalog string) ([]item, error) {
 }
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "backup", "restore":
+			if err := runBackupCommand(os.Args[1:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "setup", "-config":
+			args, err := setupArgs(os.Args[1:], os.Stdin, os.Stdout)
+			if err != nil {
+				log.Fatal(err)
+			}
+			os.Args = append([]string{os.Args[0]}, args...)
+		}
+	}
 	folder := flag.String("local", "", "local media folder")
 	base := flag.String("openlist", "", "OpenList origin without trailing slash")
 	dir := flag.String("dir", "", "OpenList folder")
@@ -361,7 +376,7 @@ func main() {
 	recursive := flag.Bool("recursive", false, "include non-hidden subdirectories under -local")
 	remoteRecursive := flag.Bool("openlist-recursive", false, "include nested OpenList folders")
 	containerHTTP := flag.Bool("container-http", false, "listen on all container interfaces; publish only on host loopback")
-	indexOnly := flag.Bool("index-only", false, "index and close without listening")
+	indexOnly := flag.Bool("index-only", false, "index local inputs offline and exit")
 	webPort := flag.Int("web-port", 18096, "loopback web port")
 	strmOrigin := flag.String("strm-origin", "", "trusted OpenList origin for signed STRM pointers")
 	strmRoot := flag.String("strm-root", "", "root containing only Movies and TV mounts")
@@ -390,6 +405,9 @@ func main() {
 	advisorModel := flag.String("advisor-model", "", "candidate advisor model")
 	remoteAdvisor := flag.Bool("allow-remote-advisor", false, "allow sending pending candidate metadata to an HTTPS advisor")
 	flag.Parse()
+	if *indexOnly && (*base != "" || *feedURL != "" || *endpoint != "" || *dispatchURL != "" || *advisorURL != "") {
+		log.Fatal("Offline indexing excludes network providers. Use local media, NFO or mounted STRM only.")
+	}
 	dispatchKey := ""
 	if *dispatchURL != "" {
 		dispatchKey = os.Getenv("LUMA_DISPATCH_KEY")

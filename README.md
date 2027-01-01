@@ -4,6 +4,18 @@
 
 Luma is a pilot release for a self-hosted personal cinema. The goal is a single experience across Web, Android and Android TV, from discovering a film to playing it and shaping future recommendations.
 
+## Start with a local library
+
+Run `luma setup PATH` with a new configuration filename in a private directory.
+Select a media directory, database and loopback port when prompted. Restart with
+`luma -config PATH`. Keep the directory private, especially on Windows where
+files inherit access permissions. See [backup and recovery](docs/release.md)
+before upgrading. Database backups are unencrypted and exclude media files.
+
+Web compatibility playback uses MediaSource when supported and otherwise
+uses the browser's native player. It retains a rolling buffer during long
+transcodes. Resume from saved progress to restart outside that window.
+
 ## Try the storage prototype
 
 With Go 1.24 or later, run `go test ./...` and `go vet ./...`. Use Node 22 or newer to run `node --test cmd/luma/recommend.test.cjs`. Tests use synthetic responses and require no cloud account. The prototypes below are for development only.

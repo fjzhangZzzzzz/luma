@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 )
@@ -44,25 +45,58 @@ func strmTarget(raw, origin, prefix string) (*url.URL, error) {
 	return u, nil
 }
 
-func strmProxy(target *url.URL) http.HandlerFunc {
+func readSTRMPointer(dir *os.Root, rel, origin, prefix string) (*url.URL, error) {
+	raw := strings.TrimSpace(strings.TrimPrefix(string(sidecar(dir, rel, 8192)), "\ufeff"))
+	return strmTarget(raw, origin, prefix)
+}
+
+func strmRequest(r *http.Request, target *url.URL) (*http.Response, error) {
+	req, e := http.NewRequestWithContext(r.Context(), r.Method, target.String(), nil)
+	if e != nil {
+		return nil, unavailable
+	}
+	req.Header.Set("Accept-Encoding", "identity")
+	if rg := r.Header.Get("Range"); rg != "" {
+		req.Header.Set("Range", rg)
+	}
+	return client.Do(req)
+}
+
+func strmProxy(initial *url.URL, refresh func() (*url.URL, error)) http.HandlerFunc {
+	// URLs are immutable. Concurrent seeks may validate different generations;
+	// a late result must not overwrite a newer verified signature.
+	var current atomic.Pointer[url.URL]
+	current.Store(initial)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" && r.Method != "HEAD" {
 			w.WriteHeader(405)
 			return
 		}
-		req, e := http.NewRequestWithContext(r.Context(), r.Method, target.String(), nil)
+		target := current.Load()
+		res, e := strmRequest(r, target)
 		if e != nil {
 			w.WriteHeader(502)
 			return
 		}
-		req.Header.Set("Accept-Encoding", "identity")
-		if rg := r.Header.Get("Range"); rg != "" {
-			req.Header.Set("Range", rg)
-		}
-		res, e := client.Do(req)
-		if e != nil {
-			w.WriteHeader(502)
-			return
+		if target.RawQuery != "" && (res.StatusCode == 401 || res.StatusCode == 403 || res.StatusCode == 410) {
+			res.Body.Close()
+			if r.Context().Err() != nil {
+				w.WriteHeader(502)
+				return
+			}
+			fresh, err := refresh()
+			if err != nil || fresh.Scheme != target.Scheme || fresh.Host != target.Host || fresh.Path != target.Path || fresh.RawQuery == "" || fresh.RawQuery == target.RawQuery {
+				w.WriteHeader(502)
+				return
+			}
+			res, e = strmRequest(r, fresh)
+			if e != nil {
+				w.WriteHeader(502)
+				return
+			}
+			if res.StatusCode == 200 || res.StatusCode == 206 {
+				current.CompareAndSwap(target, fresh)
+			}
 		}
 		defer res.Body.Close()
 		if res.StatusCode != 200 && res.StatusCode != 206 && res.StatusCode != 416 {
@@ -116,12 +150,23 @@ func scanSTRM(root, origin, allowedPrefix string) ([]item, error) {
 		if !f.Type().IsRegular() || !strings.EqualFold(path.Ext(rel), ".strm") || strings.HasPrefix(f.Name(), ".") {
 			return nil
 		}
-		raw := strings.TrimSpace(strings.TrimPrefix(string(sidecar(dir, rel, 8192)), "\ufeff"))
-		target, err := strmTarget(raw, origin, allowedPrefix)
+		target, err := readSTRMPointer(dir, rel, origin, allowedPrefix)
 		if err != nil {
 			return unavailable
 		}
-		x := item{Source: "STRM", Name: f.Name(), ID: identify("STRM", root, rel), open: strmProxy(target)}
+		refresh := func() (*url.URL, error) {
+			d, e := os.OpenRoot(root)
+			if e != nil {
+				return nil, unavailable
+			}
+			defer d.Close()
+			current, e := d.Stat(".")
+			if e != nil || !os.SameFile(info, current) {
+				return nil, unavailable
+			}
+			return readSTRMPointer(d, rel, origin, allowedPrefix)
+		}
+		x := item{Source: "STRM", Name: f.Name(), ID: identify("STRM", root, rel), open: strmProxy(target, refresh)}
 		describe(dir, &x, rel)
 		if x.poster != nil {
 			// The scan handle closes on return. Resolve the poster in a confined root again on demand.

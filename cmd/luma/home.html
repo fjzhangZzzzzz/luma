@@ -508,6 +508,7 @@ function render(){
  watchRecommendations()
 }
 function leave(){
+ stopStream()
  playbackEpoch++;video.onloadedmetadata=null;save();ready=false;current=null;video.removeAttribute('src');video.load();video.hidden=true
  $('details').querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line));$('details').replaceChildren();$('watch').hidden=true;$('browse').hidden=false
 }
@@ -621,6 +622,87 @@ async function syncShelf(){
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncShelf()})
 window.addEventListener('focus',syncShelf)
+let stopStream=()=>{}
+function compatibleSource(url){
+ const mime='video/mp4; codecs="avc1.42C01F,mp4a.40.2"'
+ if(!window.MediaSource?.isTypeSupported?.(mime)||!window.ReadableStream){video.src=url;return}
+ const media=new MediaSource(),blob=URL.createObjectURL(media)
+ const controller=new AbortController(),signal=controller.signal
+ stopStream=()=>{
+  controller.abort()
+  URL.revokeObjectURL(blob)
+  stopStream=()=>{}
+ }
+ media.addEventListener('sourceopen',async()=>{
+  try{
+
+   const response=await fetch(url,{signal})
+   if(!response.ok||!response.body)throw Error()
+   const reader=response.body.getReader()
+   // Inspect the FFmpeg initialization segment before declaring optional AAC.
+   const init=new Uint8Array(262144),header=new DataView(init.buffer)
+   let size=0,offset=0,tail
+   for(;;){
+    const {done,value}=await reader.read()
+    if(signal.aborted)return
+    if(done)throw Error()
+    const n=Math.min(value.length,init.length-size)
+    init.set(value.subarray(0,n),size);size+=n
+    let found=false
+    while(offset+8<=size){
+     const length=header.getUint32(offset)
+     if(length<8)throw Error()
+     if(offset+length>size)break
+     offset+=length
+     if(header.getUint32(offset-length+4)===0x6d6f6f76){found=true;break}
+    }
+    if(found){tail=value.subarray(n);break}
+    if(size===init.length)throw Error()
+   }
+   const audio=new TextDecoder('latin1').decode(init.subarray(0,offset)).includes('mp4a')
+   const buffer=media.addSourceBuffer(audio?mime:mime.replace(',mp4a.40.2',''))
+   await update(()=>buffer.appendBuffer(init.subarray(0,size)))
+   if(tail.length)await update(()=>buffer.appendBuffer(tail))
+   function update(action){
+    return new Promise((resolve,reject)=>{
+     function finish(event){
+      for(const type of ['updateend','error','abort'])buffer.removeEventListener(type,finish)
+      signal.removeEventListener('abort',finish)
+      if(event?.type==='updateend')resolve()
+      else reject(Error())
+     }
+     for(const type of ['updateend','error','abort'])buffer.addEventListener(type,finish)
+     signal.addEventListener('abort',finish)
+     try{action()}catch{finish()}
+    })
+   }
+   while(!signal.aborted){
+    const ranges=buffer.buffered,t=video.currentTime
+    if(ranges.length&&ranges.start(0)<t-75){
+     await update(()=>buffer.remove(0,t-60));continue
+    }
+    if(ranges.length&&ranges.end(ranges.length-1)>t+30){
+     await new Promise(resolve=>setTimeout(resolve,300));continue
+    }
+    const {done,value}=await reader.read()
+    if(signal.aborted)return
+    if(done){media.endOfStream();return}
+    await update(()=>buffer.appendBuffer(value))
+   }
+  }catch{
+   if(signal.aborted)return
+   const started=video.currentTime>0
+   stopStream()
+   if(started){video.pause();msg('播放中断，请从当前进度重试');return}
+   ready=false
+   await new Promise(resolve=>setTimeout(resolve,400))
+   if(video.src!==blob)return
+   video.src=url
+   video.play().catch(e=>{if(e.name!=='AbortError')msg('兼容播放失败')})
+  }
+ },{once:true,signal})
+ video.src=blob
+}
 async function play(x,convert=false,start){
  const epoch=++playbackEpoch
  if(ready)save()
@@ -636,7 +718,10 @@ async function play(x,convert=false,start){
  msg('');ready=false
  const ms=Math.max(0,Math.floor((start||0)*1000))
  compatOffset=convert?ms/1000:null
- video.hidden=false;video.src=convert?'/api/v1/compatible/'+x.id+(ms?'?startMs='+ms:''):x.stream;lastWrite=Date.now()
+ stopStream();video.hidden=false
+ if(convert)compatibleSource('/api/v1/compatible/'+x.id+(ms?'?startMs='+ms:''))
+ else video.src=x.stream
+ lastWrite=Date.now()
  video.onloadedmetadata=()=>{
   if(epoch!==playbackEpoch||current!==x)return
   if(!convert&&start>0&&start<video.duration)video.currentTime=start

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -40,7 +42,18 @@ func compatibleCommand(ctx context.Context, binary, source string, startMS int64
 }
 
 // Do not let upstream redirects or cookies reach FFmpeg.
+type startupTiming struct {
+	started   time.Time
+	firstByte atomic.Int64
+	requests  atomic.Int64
+}
+
+func (s *startupTiming) header() string {
+	return fmt.Sprintf("source;dur=%d, mux;dur=%d, reads;desc=\"%d\"", s.firstByte.Load()/int64(time.Millisecond), time.Since(s.started).Milliseconds(), s.requests.Load())
+}
+
 type sourceWriter struct {
+	timing *startupTiming
 	http.ResponseWriter
 	header http.Header
 	status int
@@ -71,10 +84,13 @@ func (w *sourceWriter) Write(b []byte) (int, error) {
 	if w.status != 200 && w.status != 206 {
 		return len(b), nil
 	}
+	if w.timing != nil && len(b) > 0 {
+		w.timing.firstByte.CompareAndSwap(0, time.Since(w.timing.started).Nanoseconds())
+	}
 	return w.ResponseWriter.Write(b)
 }
 
-func loopbackMedia(ctx context.Context, open http.HandlerFunc) (string, func(), error) {
+func loopbackMedia(ctx context.Context, open http.HandlerFunc, timing *startupTiming) (string, func(), error) {
 	l, e := net.Listen("tcp4", "127.0.0.1:0")
 	if e != nil {
 		return "", nil, e
@@ -93,7 +109,10 @@ func loopbackMedia(ctx context.Context, open http.HandlerFunc) (string, func(), 
 			if rg := r.Header.Get("Range"); rg != "" {
 				clean.Header.Set("Range", rg)
 			}
-			open(&sourceWriter{ResponseWriter: w, header: make(http.Header)}, clean)
+			if timing != nil {
+				timing.requests.Add(1)
+			}
+			open(&sourceWriter{ResponseWriter: w, header: make(http.Header), timing: timing}, clean)
 		}),
 	}
 	go srv.Serve(l)
@@ -151,7 +170,8 @@ func registerCompatible(mux *http.ServeMux, items []item, command func(context.C
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Hour)
 		defer cancel()
-		source, closeSource, e := loopbackMedia(ctx, open)
+		timing := &startupTiming{started: time.Now()}
+		source, closeSource, e := loopbackMedia(ctx, open, timing)
 		if e != nil {
 			w.WriteHeader(502)
 			return
@@ -172,6 +192,7 @@ func registerCompatible(mux *http.ServeMux, items []item, command func(context.C
 			return
 		}
 		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Server-Timing", timing.header())
 		// Flush small startup fragments too, even when they do not fill the HTTP buffer.
 		controller := http.NewResponseController(w)
 		for sent := 0; ; {
