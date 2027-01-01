@@ -18,17 +18,22 @@ type dispatchPayload struct {
 	Target   string `json:"target"`
 }
 type dispatchRequest struct {
+	Revision string `json:"revision,omitempty"`
 	dispatchPayload
 	ID      int64 `json:"id"`
 	Confirm bool  `json:"confirm"`
 }
 
-var receiptPattern = regexp.MustCompile(`^[A-Z2-7]{26,128}$`)
+var dispatchTokenPattern = regexp.MustCompile(`^[A-Z2-7]{26,128}$`)
 
-func localDispatch(r *http.Request) bool {
+func localAdminRequest(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	return err == nil && net.ParseIP(host).IsLoopback() && r.Host == "127.0.0.1:18096" && len(r.Header.Values("Sec-Fetch-Site")) <= 1 && r.Header.Get("Sec-Fetch-Site") != "cross-site"
 }
+func localJSONPost(r *http.Request) bool {
+	return r.Method == "POST" && localAdminRequest(r) && len(r.Header.Values("Origin")) == 1 && r.Header.Get("Origin") == "http://127.0.0.1:18096" && len(r.Header.Values("Content-Type")) == 1 && r.Header.Get("Content-Type") == "application/json" && r.URL.RawQuery == "" && !r.URL.ForceQuery
+}
+
 func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) error {
 	enabled := endpoint != "" || key != ""
 	if enabled {
@@ -72,7 +77,7 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 				w.WriteHeader(500)
 				return
 			}
-			v.CanReconcile = enabled && v.Status == "unknown" && localDispatch(r)
+			v.CanReconcile = enabled && v.Status == "unknown" && localAdminRequest(r)
 			result = append(result, v)
 		}
 		if rows.Err() != nil {
@@ -97,7 +102,7 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 	}
 	mux.HandleFunc("POST /api/v1/dispatch/reconcile", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if !localDispatch(r) || len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != "http://127.0.0.1:18096" || len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Type") != "application/json" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		if !localJSONPost(r) {
 			w.WriteHeader(403)
 			return
 		}
@@ -105,7 +110,7 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 		var receipt string
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
 		fields := map[string]any{"id": &v.ID, "sourceId": &v.SourceID, "target": &v.Target, "receipt": &receipt, "confirm": &v.Confirm}
-		if !advisorObject(d, fields) || len(fields) != 0 || d.Decode(new(any)) != io.EOF || !v.Confirm || v.ID < 1 || !sourceIDPattern.MatchString(v.SourceID) || v.Target == "" || !receiptPattern.MatchString(receipt) {
+		if !advisorObject(d, fields) || len(fields) != 0 || d.Decode(new(any)) != io.EOF || !v.Confirm || v.ID < 1 || !sourceIDPattern.MatchString(v.SourceID) || v.Target == "" || !dispatchTokenPattern.MatchString(receipt) {
 			w.WriteHeader(400)
 			return
 		}
@@ -199,7 +204,7 @@ func reserveDispatch(db *sql.DB, v dispatchRequest, requestID string) int {
 		return 500
 	}
 	for _, p := range plan {
-		if p.ID != v.ID || p.Blocked || p.SourceID != v.SourceID || p.Target != v.Target {
+		if p.ID != v.ID || p.Revision != v.Revision || p.Blocked || p.SourceID != v.SourceID || p.Target != v.Target {
 			continue
 		}
 		now := time.Now().UnixMilli()
@@ -239,6 +244,7 @@ func acceptDispatch(db *sql.DB, id int64) bool {
 // An irreversible confirmation must be unambiguous, including duplicate keys.
 func (v *dispatchRequest) decode(d *json.Decoder) bool {
 	fields := map[string]any{"id": &v.ID, "sourceId": &v.SourceID, "target": &v.Target, "confirm": &v.Confirm}
+	fields["revision"] = &v.Revision
 	tok, e := d.Token()
 	if e != nil || tok != json.Delim('{') {
 		return false
@@ -251,6 +257,10 @@ func (v *dispatchRequest) decode(d *json.Decoder) bool {
 		}
 		delete(fields, key)
 	}
+	if _, absent := fields["revision"]; !absent && !dispatchTokenPattern.MatchString(v.Revision) {
+		return false
+	}
+	delete(fields, "revision")
 	tok, e = d.Token()
 	return e == nil && tok == json.Delim('}') && len(fields) == 0 && d.Decode(new(any)) == io.EOF
 }

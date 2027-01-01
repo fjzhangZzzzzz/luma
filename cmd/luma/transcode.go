@@ -167,6 +167,10 @@ func (g *transcodeGate) acquire(ctx context.Context) bool {
 
 func (g *transcodeGate) release() { <-g.active }
 
+// Rebuilding the library replaces handlers while existing streams can
+// still be playing. Both generations must share the same FFmpeg limit.
+var compatibilityGate = newTranscodeGate()
+
 func registerCompatible(mux *http.ServeMux, items []item, command func(context.Context, string, int64) *exec.Cmd) {
 	sources := map[string]http.HandlerFunc{}
 	for _, v := range items {
@@ -174,7 +178,7 @@ func registerCompatible(mux *http.ServeMux, items []item, command func(context.C
 			sources[v.ID] = v.open
 		}
 	}
-	gate := newTranscodeGate()
+	gate := compatibilityGate
 	mux.HandleFunc("GET /api/v1/compatible/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var startMS int64
 		if values, ok := r.URL.Query()["startMs"]; ok {

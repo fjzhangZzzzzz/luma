@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -23,6 +25,7 @@ type planVersion struct {
 }
 
 type planEntry struct {
+	Revision  string `json:"revision,omitempty"`
 	ID        int64  `json:"id"`
 	Code      string `json:"code"`
 	Target    string `json:"target"`
@@ -51,7 +54,31 @@ func (v planVersion) valid() bool {
 // to openStore's single SQLite connection and disappears on restart.
 const versionsDDL = `CREATE TEMP TABLE IF NOT EXISTS plan_versions(
  code TEXT NOT NULL,source_id TEXT NOT NULL,ext TEXT NOT NULL,height INTEGER NOT NULL,subtitles INTEGER NOT NULL,
- PRIMARY KEY(code,source_id,ext,height,subtitles))`
+ PRIMARY KEY(code,source_id,ext,height,subtitles));
+ CREATE TEMP TABLE IF NOT EXISTS plan_snapshot(revision TEXT NOT NULL)`
+
+// Withdraw the previous inventory before contacting the provider. There is
+// no open transaction during network I/O. Malformed or missing data leaves
+// no dispatchable inventory, while candidate decisions remain persistent.
+func refreshVersions(ctx context.Context, db *sql.DB, endpoint string) error {
+	if _, err := db.Exec(versionsDDL + "; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot; INSERT INTO temp.plan_snapshot VALUES('')"); err != nil {
+		return err
+	}
+	return fetchSubscription(ctx, endpoint, func(data []byte) error {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err = readVersions(tx, data); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("UPDATE temp.plan_snapshot SET revision=?", rand.Text()); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+}
 
 func importVersions(db *sql.DB, root string) error {
 	info, e := os.Lstat(root)
@@ -75,7 +102,7 @@ func importVersions(db *sql.DB, root string) error {
 	if _, e = tx.Exec(versionsDDL); e != nil {
 		return e
 	}
-	if _, e = tx.Exec("DELETE FROM temp.plan_versions"); e != nil {
+	if _, e = tx.Exec("DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot"); e != nil {
 		return e
 	}
 	for _, f := range files {
@@ -155,7 +182,11 @@ func readPlanTx(tx *sql.Tx) ([]planEntry, error) {
 	if e = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='plan_versions')").Scan(&present); e != nil {
 		return nil, e
 	}
+	var revision sql.NullString
 	if present {
+		if e = tx.QueryRow("SELECT (SELECT revision FROM temp.plan_snapshot LIMIT 1)").Scan(&revision); e != nil {
+			return nil, e
+		}
 		rows, e := tx.Query("SELECT code,source_id,ext,height,subtitles FROM temp.plan_versions ORDER BY source_id")
 		if e != nil {
 			return nil, e
@@ -200,7 +231,13 @@ func readPlanTx(tx *sql.Tx) ([]planEntry, error) {
 		if e = rows.Scan(&q.ID, &q.Code, &q.Classic, &q.Qualified, &q.Story); e != nil {
 			return nil, e
 		}
-		result = append(result, choosePlan(q, versions[q.Code], counts, existing[q.Code]))
+		entry := choosePlan(q, versions[q.Code], counts, existing[q.Code])
+		if revision.Valid && revision.String == "" {
+			entry = planEntry{ID: q.ID, Code: q.Code, Blocked: true, Reason: "版本清单暂不可用，请稍后重新核对"}
+		} else if !entry.Blocked {
+			entry.Revision = revision.String
+		}
+		result = append(result, entry)
 	}
 	return result, rows.Err()
 }
