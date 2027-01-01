@@ -424,6 +424,7 @@ func main() {
 	strmPrefix := flag.String("strm-prefix", "", "trusted /d/ path ending in / before Movies and TV")
 	ffmpeg := flag.String("ffmpeg", "", "absolute path to a trusted ffmpeg for optional web compatibility playback")
 	catalogRoot := flag.String("catalog", "", "private STRM metadata and artwork directory")
+	covers := flag.String("candidate-covers", "", "private local review JPEG directory")
 	feeds := flag.String("feeds", "", "private candidate JSON directory imported at startup")
 	versionsURL := flag.String("versions-url", "", "trusted JSON version inventory subscription; alternative to -versions")
 	versions := flag.String("versions", "", "local version inventory for preview only")
@@ -458,6 +459,18 @@ func main() {
 	var rules ratingRules
 	flag.Var(&rules, "rating-rule", "allow 720p for new feed ratings meeting SOURCE:SCORE:VOTES (repeat per source)")
 	flag.Parse()
+	var coverRoot *os.Root
+	if *covers != "" {
+		if *containerHTTP || *indexOnly {
+			log.Fatal("Candidate covers require loopback administration")
+		}
+		root, err := openStaging(*covers, *folder, *strmRoot, *nfo, *art, *catalogRoot, *stagePath)
+		if err != nil {
+			log.Fatal("Candidate covers require a separate private directory")
+		}
+		defer root.Close()
+		coverRoot = root
+	}
 	if *importLimit < 0 || (*importLimit > 0 && (!*localRescan || *stagePath == "")) {
 		log.Fatal("Staged import requires staging and local rescan")
 	}
@@ -818,6 +831,9 @@ func main() {
 	}
 	if !*containerHTTP {
 		handler = candidateDetails(db, handler, *endpoint, *model, os.Getenv("LUMA_TRANSLATE_KEY"), *candidateLimit)
+		if coverRoot != nil {
+			handler = candidateCovers(db, coverRoot, handler)
+		}
 		handler = localInsights(handler)
 		if previews != nil {
 			local := http.NewServeMux()
