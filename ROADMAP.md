@@ -35,7 +35,7 @@ The first usable release should let someone find a title, play it, switch device
 
 ## 4. Discovery and acquisition
 
-**Today** · Optional local or HTTPS feeds populate a review queue with explainable local ranking before acquisition. Quality rules and declared versions produce a proposed selection and filename. Approval and undo are audited. Optional candidate advice is review-only. No provider download or file mutation runs automatically.
+**Today** · Optional local or HTTPS feeds populate a review queue with explainable local ranking before acquisition. Quality rules and declared versions produce a proposed selection and filename. Optional source-specific thresholds use both ratings and vote counts for the 720p exception. A local operator can reconcile an uncertain dispatch using a receiver receipt without replaying it. Approval and undo are audited. Optional candidate advice is review-only. No provider download or file mutation runs automatically.
 
 **Next** · Add permitted catalog providers, authorized acquisition, preview storage and explicit keep, archive or upgrade actions. Treat the agent as a planner with scoped tools. Enforce quotas, deduplication, approval boundaries and a durable operation history outside the model.
 
