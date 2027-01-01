@@ -1,0 +1,258 @@
+package main
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
+type planVersion struct {
+	Code      string `json:"code"`
+	SourceID  string `json:"sourceId"`
+	Ext       string `json:"ext"`
+	Height    int    `json:"height"`
+	Subtitles bool   `json:"subtitles"`
+}
+
+type planEntry struct {
+	ID        int64  `json:"id"`
+	Code      string `json:"code"`
+	Target    string `json:"target"`
+	SourceID  string `json:"sourceId"`
+	Height    int    `json:"height"`
+	Subtitles bool   `json:"subtitles"`
+	Blocked   bool   `json:"blocked"`
+	Reason    string `json:"reason"`
+}
+
+var sourceIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
+var reservedCode = regexp.MustCompile(`^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$`)
+
+func planCode(code string) string {
+	code = strings.ToUpper(strings.TrimSpace(code))
+	if len(code) > 64 || !queueCode.MatchString(code) || reservedCode.MatchString(code) {
+		return ""
+	}
+	return queueSeparator.ReplaceAllString(code, "-")
+}
+func (v planVersion) valid() bool {
+	return v.Code != "" && planCode(v.Code) == v.Code && sourceIDPattern.MatchString(v.SourceID) && !strings.Contains(v.Ext, ".") && video("x."+v.Ext) && v.Height >= 0 && v.Height <= 8640
+}
+
+// A supplied directory is a full snapshot. Like active, the snapshot is tied
+// to openStore's single SQLite connection and disappears on restart.
+const versionsDDL = `CREATE TEMP TABLE IF NOT EXISTS plan_versions(
+ code TEXT NOT NULL,source_id TEXT NOT NULL,ext TEXT NOT NULL,height INTEGER NOT NULL,subtitles INTEGER NOT NULL,
+ PRIMARY KEY(code,source_id,ext,height,subtitles))`
+
+func importVersions(db *sql.DB, root string) error {
+	info, e := os.Lstat(root)
+	if e != nil || !info.IsDir() {
+		return errFeed
+	}
+	dir, e := os.OpenRoot(root)
+	if e != nil {
+		return errFeed
+	}
+	defer dir.Close()
+	files, e := fs.ReadDir(dir.FS(), ".")
+	if e != nil {
+		return errFeed
+	}
+	tx, e := db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.Exec(versionsDDL); e != nil {
+		return e
+	}
+	if _, e = tx.Exec("DELETE FROM temp.plan_versions"); e != nil {
+		return e
+	}
+	for _, f := range files {
+		if strings.HasPrefix(f.Name(), ".") || !strings.EqualFold(path.Ext(f.Name()), ".json") {
+			continue
+		}
+		if !f.Type().IsRegular() {
+			return errFeed
+		}
+		if e = readVersions(tx, sidecar(dir, f.Name(), 4<<20)); e != nil {
+			return e
+		}
+	}
+	return tx.Commit()
+}
+
+func readVersions(tx *sql.Tx, data []byte) error {
+	if !utf8.Valid(data) {
+		return errFeed
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	tok, e := d.Token()
+	if e != nil || tok != json.Delim('[') {
+		return errFeed
+	}
+	for n := 0; d.More(); n++ {
+		var in struct {
+			Code, SourceID, Ext string
+			Height              *int
+			Subtitles           *bool
+		}
+		if n >= 10000 || d.Decode(&in) != nil || in.Height == nil || in.Subtitles == nil {
+			return errFeed
+		}
+		v := planVersion{planCode(in.Code), in.SourceID, strings.ToLower(strings.TrimPrefix(in.Ext, ".")), *in.Height, *in.Subtitles}
+		if !v.valid() {
+			return errFeed
+		}
+		if _, e = tx.Exec("INSERT INTO temp.plan_versions VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING", v.Code, v.SourceID, v.Ext, v.Height, v.Subtitles); e != nil {
+			return e
+		}
+	}
+	if tok, e = d.Token(); e != nil || tok != json.Delim(']') || d.Decode(new(any)) != io.EOF {
+		return errFeed
+	}
+	return nil
+}
+
+func registerPlanner(mux *http.ServeMux, db *sql.DB) {
+	mux.HandleFunc("GET /api/v1/plan", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		entries, e := readPlan(db)
+		if e != nil {
+			w.WriteHeader(500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(entries)
+	})
+}
+
+func readPlan(db *sql.DB) ([]planEntry, error) {
+	tx, e := db.Begin()
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback()
+	versions := map[string][]planVersion{}
+	counts := map[string]int{}
+	var present bool
+	if e = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='plan_versions')").Scan(&present); e != nil {
+		return nil, e
+	}
+	if present {
+		rows, e := tx.Query("SELECT code,source_id,ext,height,subtitles FROM temp.plan_versions ORDER BY source_id")
+		if e != nil {
+			return nil, e
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var v planVersion
+			if e = rows.Scan(&v.Code, &v.SourceID, &v.Ext, &v.Height, &v.Subtitles); e != nil {
+				return nil, e
+			}
+			counts[v.SourceID]++
+			versions[v.Code] = append(versions[v.Code], v)
+		}
+		if e = rows.Err(); e != nil {
+			return nil, e
+		}
+	}
+	existing := map[string]bool{}
+	rows, e := tx.Query("SELECT name FROM media JOIN active USING(id)")
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if e = rows.Scan(&name); e != nil {
+			return nil, e
+		}
+		existing[planCode(strings.TrimSuffix(name, path.Ext(name)))] = true
+	}
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	rows, e = tx.Query("SELECT id,code,classic,qualified,story FROM candidates WHERE status='approved' ORDER BY id")
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	result := []planEntry{}
+	for rows.Next() {
+		var q queueItem
+		if e = rows.Scan(&q.ID, &q.Code, &q.Classic, &q.Qualified, &q.Story); e != nil {
+			return nil, e
+		}
+		result = append(result, choosePlan(q, versions[q.Code], counts, existing[q.Code]))
+	}
+	return result, rows.Err()
+}
+
+func choosePlan(q queueItem, versions []planVersion, counts map[string]int, exists bool) planEntry {
+	p := planEntry{ID: q.ID, Code: q.Code, Blocked: true}
+	switch {
+	case q.Code == "" || q.Code != planCode(q.Code):
+		p.Code = ""
+		p.Reason = "编号不安全"
+	case exists:
+		p.Reason = "媒体库已有相同编号"
+	case len(versions) == 0:
+		p.Reason = "缺少来源引用"
+	default:
+		var best planVersion
+		for _, v := range versions {
+			if !v.valid() || v.Code != q.Code {
+				p.Reason = "来源信息不安全"
+				return p
+			}
+			if counts[v.SourceID] > 1 {
+				p.Reason = "来源引用冲突"
+				return p
+			}
+			if v.Height < 720 || (v.Height < 1080 && !q.Qualified && !q.Classic) {
+				continue
+			}
+			if best.SourceID == "" || betterVersion(v, best, q.Story) {
+				best = v
+			}
+		}
+		if best.SourceID == "" {
+			p.Reason = "没有达到画质要求的版本"
+			return p
+		}
+		p.Blocked = false
+		p.Target = q.Code + "." + best.Ext
+		p.SourceID, p.Height, p.Subtitles = best.SourceID, best.Height, best.Subtitles
+		if q.Story {
+			p.Reason = "剧情片优先中文字幕，再比较画质"
+		} else {
+			p.Reason = "优先画质，再比较中文字幕"
+		}
+	}
+	return p
+}
+
+func betterVersion(a, b planVersion, story bool) bool {
+	if story && a.Subtitles != b.Subtitles {
+		return a.Subtitles
+	}
+	if a.Height != b.Height {
+		return a.Height > b.Height
+	}
+	if a.Subtitles != b.Subtitles {
+		return a.Subtitles
+	}
+	return a.SourceID < b.SourceID
+}

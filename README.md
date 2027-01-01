@@ -68,11 +68,21 @@ GET /api/v1/state returns active IDs mapped to favorite, rating, reason, t (seco
 
 Place movie.nfo beside movie.mp4, using the same basename. Luma reads title, plot, year, actor names and genres at startup. It looks for movie-poster.jpg, movie-poster.png, movie.jpg and movie.png in that order. The NFO limit is 1 MiB and the artwork limit is 8 MiB. Remote artwork references are ignored. OpenList entries currently use their filenames. Refresh metadata by restarting the server.
 
+### Read-only pilot
+
+Use `-strm-root ROOT -strm-origin ORIGIN -strm-prefix /d/library/` to scan ROOT/Movies and ROOT/TV. Both folders must exist. Each pointer must match the origin and the corresponding Movies/ or TV/ subtree under the prefix. The proxy uses the same origin's /p/ route. It never follows redirects. Restart to rescan. Optionally supply `-catalog DIRECTORY` for a private catalog.json array keyed by library id with title, year, plot, genres and actors. Artwork filenames are ID-poster.jpg and ID-backdrop.jpg. Keep paths stable to retain feedback.
+
+Use `-web-port 18196` for an alternate local port and `-ffmpeg /usr/bin/ffmpeg` to enable one on-demand browser compatibility stream. This mode starts at the beginning, omits subtitles and leaves the existing resume position untouched. Direct playback supports seeking when the source permits it.
+
+Open the candidate review dialog from the footer or pass `-feeds DIRECTORY` to ingest local JSON arrays on startup. Example entry `{"code":"DEMO-123","title":"Example","height":1080,"classic":false,"qualified":false,"story":false,"subtitles":true}`. Reimporting a code preserves its original decision. Each file is atomic. Approval records intent only. No downloads or media changes occur. Keep candidate data and personal metadata out of the source tree.
+
+See [packaging and recovery](docs/release.md) for server archives and the offline recovery exercise.
+
 ### Paired Android library preview
 
 Start the server with -tv in addition to the media options. Use a trusted test computer and synthetic content. The Web UI stays on 127.0.0.1:18096. The optional device API binds only to 127.0.0.1:18097. Use adb -s DEVICE reverse --no-rebind tcp:18097 tcp:18097 on a trusted debug device. Open Luma (the library activity) and enter its six digits in the Web pairing dialog within two minutes. Five failed attempts invalidate the code. A new approval replaces the previous client.
 
-This is a development-only ADB transport. No LAN access or public deployment is supported. Web access is unauthenticated on the host. Device credentials stay in process memory for up to 12 hours. Re-pair after restarting the activity or server. Disconnect in the Web UI to deny future requests. An already buffered stream may continue. Remove the mapping with adb -s DEVICE reverse --remove tcp:18097.
+ADB is a debug transport. Release clients require a trusted HTTPS reverse proxy that forwards the device API only, setting Host to 127.0.0.1:18097 and preserving Authorization and Range. Keep the unauthenticated web listener private on loopback. One approved client remains linked for up to 30 days. The server stores a token digest. HTTPS clients save the credential in app-private storage excluded from backups. Debug loopback clients must pair again after closing the activity. Disconnect in the Web UI to deny future requests. An already buffered stream may continue. Remove the mapping with adb -s DEVICE reverse --remove tcp:18097.
 
 Refresh the TV library to pick up Web edits. Pause or return from playback to save progress. If Media3 cannot seek, playback starts from the beginning and an earlier exit preserves a later resume point. Indexed MP4 is preferable to unindexed fragmented MP4 for seeking.
 

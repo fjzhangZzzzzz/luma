@@ -35,6 +35,8 @@ func TestDurableState(t *testing.T) {
 	submit(app, `{"action":"rating","id":"a","rating":"like","reason":"story"}`, 204)
 	submit(app, `{"action":"rating-only","id":"a","rating":"invalid"}`, 400)
 	submit(app, `{"action":"rating-only","id":"a","rating":"dislike"}`, 204)
+	submit(app, `{"action":"reason-only","id":"a","reason":"invalid"}`, 400)
+	submit(app, `{"action":"reason-only","id":"a","reason":"cast"}`, 204)
 	submit(app, `{"action":"progress","id":"a","t":4.25,"d":10}`, 204)
 	reopen := func(rows []item) {
 		db.Close()
@@ -51,12 +53,12 @@ func TestDurableState(t *testing.T) {
 	}
 	reopen(items)
 	m, e = readStates(db)
-	if e != nil || m["a"].T != 4.25 || m["a"].Rating != "dislike" || m["a"].Reason != "story" || !m["a"].Favorite {
+	if e != nil || m["a"].T != 4.25 || m["a"].Rating != "dislike" || m["a"].Reason != "cast" || !m["a"].Favorite {
 		t.Fatal(e, m)
 	}
 	submit(app, `{"action":"clear"}`, 204)
 	m, e = readStates(db)
-	if e != nil || m["a"].T != 0 || !m["a"].Favorite || m["a"].Reason != "story" {
+	if e != nil || m["a"].T != 0 || !m["a"].Favorite || m["a"].Reason != "cast" {
 		t.Fatal(e, m)
 	}
 }

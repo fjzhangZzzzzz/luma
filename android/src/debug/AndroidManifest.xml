@@ -1,7 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.INTERNET"/>
     <application android:networkSecurityConfig="@xml/debug_network">
-        <activity android:name=".Library" android:exported="true" android:label="Luma">
+        <activity android:name=".Probe" android:exported="true" android:label="Luma Probe">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

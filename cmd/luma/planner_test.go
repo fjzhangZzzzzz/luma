@@ -1,0 +1,109 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestPlanner(t *testing.T) {
+	db, e := openStore(":memory:", []item{{ID: "dup", Name: "zz_5.mp4"}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	mux := http.NewServeMux()
+	if e = registerQueue(mux, db); e != nil {
+		t.Fatal(e)
+	}
+	registerPlanner(mux, db)
+	if e = importFeed(db, []byte(`[{"code":"ZZ-1","story":true},{"code":"ZZ-2"},{"code":"ZZ-3","qualified":true},{"code":"ZZ-4"},{"code":"ZZ-5"},{"code":"ZZ-6"},{"code":"ZZ-7"},{"code":"CON"},{"code":"ZZ-9"},{"code":"ZZ-10"}]`)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.Exec("UPDATE candidates SET status='approved' WHERE id<=8; UPDATE candidates SET status='archived' WHERE id=9"); e != nil {
+		t.Fatal(e)
+	}
+	get := func() []planEntry {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/plan", nil))
+		var p []planEntry
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &p) != nil || len(p) != 8 {
+			t.Fatalf("unexpected plan %d %s", w.Code, w.Body)
+		}
+		return p
+	}
+	for _, p := range get() {
+		if !p.Blocked || p.Target != "" || p.Reason == "" {
+			t.Fatal(p)
+		}
+	}
+	root := t.TempDir()
+	write := func(name, data string) {
+		t.Helper()
+		if e := os.WriteFile(filepath.Join(root, name), []byte(data), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	write("versions.json", `[
+ {"code":"ZZ-1","sourceId":"a","ext":"mp4","height":2160,"subtitles":false},
+ {"code":"zz_1","sourceId":"b","ext":".MKV","height":1080,"subtitles":true},
+ {"code":"ZZ-1","sourceId":"b","ext":"mkv","height":1080,"subtitles":true},
+ {"code":"ZZ-2","sourceId":"c","ext":"mp4","height":2160,"subtitles":false},
+ {"code":"ZZ-2","sourceId":"d","ext":"mkv","height":1080,"subtitles":true},
+ {"code":"ZZ-3","sourceId":"e","ext":"mp4","height":720,"subtitles":false},
+ {"code":"ZZ-4","sourceId":"f","ext":"mp4","height":720,"subtitles":true},
+ {"code":"ZZ-5","sourceId":"g","ext":"mkv","height":1080,"subtitles":true},
+ {"code":"ZZ-6","sourceId":"h","ext":"mkv","height":1080,"subtitles":true},
+ {"code":"ZZ-7","sourceId":"h","ext":"mkv","height":1080,"subtitles":true}
+ ]`)
+	if e = importVersions(db, root); e != nil {
+		t.Fatal(e)
+	}
+	p := get()
+	for i, id := range []string{"b", "c", "e"} {
+		if p[i].SourceID != id || p[i].Blocked || p[i].Target == "" {
+			t.Fatal(p[i])
+		}
+	}
+	if p[0].Target != "ZZ-1.mkv" || !p[0].Subtitles || p[1].Height != 2160 {
+		t.Fatal("selection")
+	}
+	for i, reason := range []string{"画质", "已有", "冲突", "冲突", "不安全"} {
+		q := p[i+3]
+		if !q.Blocked || !strings.Contains(q.Reason, reason) || q.Target != "" || q.SourceID != "" {
+			t.Fatal(q)
+		}
+	}
+	for _, invalid := range []string{
+		`[{"code":"ZZ-4","sourceId":"http://example.invalid/secret","ext":"mp4","height":1080,"subtitles":false}]`,
+		`[{"code":"ZZ-4","sourceId":"../file","ext":"mkv","height":1080,"subtitles":false}]`,
+		`[{"code":"ZZ-4","sourceId":"s","ext":"../x.mp4","height":1080,"subtitles":false}]`,
+		`[{"code":"ZZ-4","sourceId":"s","ext":"mp4","height":1080,"subtitles":false,"url":"secret"}]`,
+		`[{"code":"ZZ-4","sourceId":"s","ext":"mp4","height":1080}]`,
+		`[{"code":"ZZ-4","sourceId":"s","ext":"mp4","height":1080,"subtitles":true}] {}`,
+	} {
+		write("z.json", invalid)
+		if e = importVersions(db, root); e == nil || strings.Contains(e.Error(), "secret") {
+			t.Fatal("unsafe import")
+		}
+		if q := get(); q[0].Target != "ZZ-1.mkv" || !q[3].Blocked {
+			t.Fatal("partial snapshot committed")
+		}
+	}
+	if e = importVersions(db, t.TempDir()); e != nil {
+		t.Fatal(e)
+	}
+	if !get()[0].Blocked {
+		t.Fatal("stale sources")
+	}
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/plan", nil))
+	if w.Code != 405 {
+		t.Fatal("writable plan")
+	}
+}

@@ -116,20 +116,7 @@ class Probe : Activity() {
         val dual = file == "probe-dual.mkv"
         var initialAudio: String? = null
         report.text = "${index + 1}/${files.size} · $file"
-        val renderers = object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
-            override fun buildTextRenderers(
-                context: android.content.Context,
-                output: androidx.media3.exoplayer.text.TextOutput,
-                outputLooper: android.os.Looper,
-                extensionRendererMode: Int,
-                out: ArrayList<androidx.media3.exoplayer.Renderer>
-            ) {
-                super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
-                out.filterIsInstance<androidx.media3.exoplayer.text.TextRenderer>().forEach {
-                    it.experimentalSetLegacyDecodingEnabled(true)
-                }
-            }
-        }
+        val renderers = playbackRenderers()
         val sources = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this)
             .experimentalParseSubtitlesDuringExtraction(false)
         val p = ExoPlayer.Builder(this, renderers).setMediaSourceFactory(sources).build()

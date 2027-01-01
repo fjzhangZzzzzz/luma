@@ -2,20 +2,39 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"math/big"
 	"net/http"
+	"path"
 	"strings"
 	"sync"
 	"time"
 )
 
-// A single user can link one active TV at a time. All credentials die on restart.
+// One linked device per library. Only the credential digest survives restart.
+func loadPairing(db *sql.DB) (*pairing, error) {
+	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS paired_device(id INTEGER PRIMARY KEY CHECK(id=1), digest BLOB NOT NULL, expires INTEGER NOT NULL)"); err != nil {
+		return nil, err
+	}
+	p := &pairing{db: db}
+	var expires int64
+	err := db.QueryRow("SELECT digest,expires FROM paired_device WHERE id=1").Scan(&p.digest, &expires)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
+	p.until = time.Unix(expires, 0)
+	return p, nil
+}
+
 type pairing struct {
 	sync.Mutex
-	pending, code, active string
-	expires, until        time.Time
-	attempts              int
+	db             *sql.DB
+	digest         []byte
+	pending, code  string
+	expires, until time.Time
+	attempts       int
 }
 
 func (p *pairing) web(next http.Handler) http.Handler {
@@ -33,8 +52,15 @@ func (p *pairing) web(next http.Handler) http.Handler {
 		defer p.Unlock()
 		code := r.Header.Get("X-Luma-Device")
 		if code == "disconnect" {
+			if p.db != nil {
+				if _, err := p.db.Exec("DELETE FROM paired_device"); err != nil {
+					w.WriteHeader(500)
+					return
+				}
+			}
+			p.digest = nil
 			p.pending = ""
-			p.active = ""
+
 			p.code = ""
 			w.WriteHeader(204)
 			return
@@ -44,10 +70,18 @@ func (p *pairing) web(next http.Handler) http.Handler {
 			w.WriteHeader(403)
 			return
 		}
-		p.active = p.pending
+		until := time.Now().Add(30 * 24 * time.Hour)
+		digest := sha256.Sum256([]byte(p.pending))
+		if p.db != nil {
+			if _, err := p.db.Exec("INSERT OR REPLACE INTO paired_device VALUES(1,?,?)", digest[:], until.Unix()); err != nil {
+				w.WriteHeader(500)
+				return
+			}
+		}
+		p.digest = digest[:]
 		p.pending = ""
 		p.code = ""
-		p.until = time.Now().Add(12 * time.Hour)
+		p.until = until
 		w.WriteHeader(204)
 	})
 }
@@ -80,7 +114,9 @@ func (p *pairing) device(next http.Handler) http.Handler {
 			return
 		}
 		p.Lock()
-		ok := p.active != "" && time.Now().Before(p.until) && r.Header.Get("Authorization") == "Bearer "+p.active
+		token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		digest := sha256.Sum256([]byte(token))
+		ok := bearer && token != "" && time.Now().Before(p.until) && string(digest[:]) == string(p.digest)
 		p.Unlock()
 		if !ok {
 			w.WriteHeader(401)
@@ -88,6 +124,12 @@ func (p *pairing) device(next http.Handler) http.Handler {
 		}
 		if r.URL.Path == "/api/v1/linked" {
 			w.WriteHeader(204)
+			return
+		}
+		endpoint := strings.TrimPrefix(r.URL.Path, "/api/v1/")
+		group, _, _ := strings.Cut(endpoint, "/")
+		if path.Clean(r.URL.Path) != r.URL.Path || r.URL.RawPath != "" || (endpoint != "library" && endpoint != "state" && group != "media" && group != "poster" && group != "backdrop") {
+			w.WriteHeader(403)
 			return
 		}
 		r.Host = "127.0.0.1:18096"

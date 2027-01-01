@@ -48,7 +48,7 @@ func identify(source, folder, name string) string {
 }
 
 func video(name string) bool {
-	return name != "" && !strings.ContainsAny(name, "/\\:") && strings.Contains("|.mp4|.mkv|.webm|.mov|.m4v|.avi|.ts|", "|"+strings.ToLower(path.Ext(name))+"|") && !strings.Contains(name, "|")
+	return name != "" && !strings.ContainsAny(name, "/\\:") && strings.Contains("|.mp4|.mkv|.webm|.mov|.m4v|.avi|.ts|.rmvb|.rm|", "|"+strings.ToLower(path.Ext(name))+"|") && !strings.Contains(name, "|")
 }
 func local(root *os.Root, recursive bool) ([]item, error) {
 	var out []item
@@ -89,9 +89,17 @@ func local(root *os.Root, recursive bool) ([]item, error) {
 	return out, nil
 }
 func server(items []item, db *sql.DB) http.Handler {
+	return mediaServer(items, db, "")
+}
+func mediaServer(items []item, db *sql.DB, ffmpeg string) http.Handler {
 	mux := http.NewServeMux()
+	registerTranscode(mux, items, ffmpeg)
 	if db != nil {
 		stateAPI(mux, db)
+		registerPlanner(mux, db)
+		if err := registerQueue(mux, db); err != nil {
+			panic("Cannot initialize candidate queue")
+		}
 	}
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -122,6 +130,9 @@ func server(items []item, db *sql.DB) http.Handler {
 	}
 	mux.HandleFunc("GET /api/v1/library", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if ffmpeg != "" {
+			w.Header().Set("X-Luma-Compatible", "1")
+		}
 		json.NewEncoder(w).Encode(catalog)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -242,6 +253,24 @@ func remotePage(base, dir, token string, onDir func(string) error) ([]item, erro
 	}
 	return nil, unavailable
 }
+func loopbackPort(host string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != host {
+			w.WriteHeader(403)
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			if origin != "http://"+host {
+				w.WriteHeader(403)
+				return
+			}
+			r.Header.Set("Origin", "http://127.0.0.1:18096")
+		}
+		r.Host = "127.0.0.1:18096"
+		next.ServeHTTP(w, r)
+	})
+}
+
 func main() {
 	folder := flag.String("local", "", "local media folder")
 	base := flag.String("openlist", "", "OpenList origin without trailing slash")
@@ -253,7 +282,35 @@ func main() {
 	recursive := flag.Bool("recursive", false, "include non-hidden subdirectories under -local")
 	remoteRecursive := flag.Bool("openlist-recursive", false, "include nested OpenList folders")
 	containerHTTP := flag.Bool("container-http", false, "listen on all container interfaces; publish only on host loopback")
+	indexOnly := flag.Bool("index-only", false, "index and close without listening")
+	webPort := flag.Int("web-port", 18096, "loopback web port")
+	strmOrigin := flag.String("strm-origin", "", "trusted OpenList origin for signed STRM pointers")
+	strmRoot := flag.String("strm-root", "", "root containing only Movies and TV mounts")
+	strmPrefix := flag.String("strm-prefix", "", "trusted /d/ path ending in / before Movies and TV")
+	ffmpeg := flag.String("ffmpeg", "", "absolute path to a trusted ffmpeg for optional web compatibility playback")
+	catalogRoot := flag.String("catalog", "", "private STRM metadata and artwork directory")
+	feeds := flag.String("feeds", "", "private candidate JSON directory imported at startup")
+	versions := flag.String("versions", "", "local version inventory for preview only")
+	endpoint := flag.String("translate-url", "", "optional chat completions endpoint")
+	model := flag.String("translate-model", "", "translation model")
+	limit := flag.Int("translate-limit", 0, "maximum new translations on startup, default cache only")
+	external := flag.Bool("allow-remote-translation", false, "permit plot text to be sent to configured HTTPS endpoint")
 	flag.Parse()
+	if *endpoint != "" {
+		target, err := translationURL(*endpoint)
+		if err != nil || *limit < 0 || *model == "" || (*limit > 0 && strings.HasPrefix(target, "https:") && !*external) {
+			log.Fatal("Invalid translation configuration or missing HTTPS consent")
+		}
+	}
+	if *ffmpeg != "" {
+		st, err := os.Stat(*ffmpeg)
+		if !filepath.IsAbs(*ffmpeg) || err != nil || !st.Mode().IsRegular() {
+			log.Fatal("Invalid FFmpeg executable")
+		}
+	}
+	if *webPort < 1024 || *webPort > 65535 || *webPort == 18097 {
+		log.Fatal("Invalid web port")
+	}
 	if *remoteRecursive && *base == "" {
 		log.Fatal("-openlist-recursive requires -openlist")
 	}
@@ -264,6 +321,18 @@ func main() {
 		log.Fatal("-art requires -nfo")
 	}
 	var items []item
+	if *strmRoot != "" || *strmOrigin != "" || *strmPrefix != "" {
+		if *strmRoot == "" || *strmOrigin == "" || !strings.HasSuffix(*strmPrefix, "/") || *nfo != "" {
+			log.Fatal("Provide STRM root, origin and prefix without -nfo")
+		}
+		for _, group := range []string{"Movies", "TV"} {
+			more, err := scanSTRM(filepath.Join(*strmRoot, group), *strmOrigin, *strmPrefix+group+"/")
+			if err != nil {
+				log.Fatal("Invalid STRM library: ", group)
+			}
+			items = append(items, more...)
+		}
+	}
 	if *nfo != "" {
 		if *tv || *folder != "" || *base != "" {
 			log.Fatal("Use -nfo alone without playback sources or device access")
@@ -288,6 +357,9 @@ func main() {
 			}
 			defer images.Close()
 			attachArtwork(images, items)
+		}
+		if *catalogRoot != "" && (*strmRoot == "" || enrichCatalog(items, *catalogRoot) != nil) {
+			log.Fatal("Invalid private STRM catalog")
 		}
 		if *dbPath == "" {
 			*dbPath = ":memory:"
@@ -319,9 +391,12 @@ func main() {
 		}
 		items = append(items, more...)
 	}
-	if *nfo == "" && *folder == "" && *base == "" {
+	if *strmRoot == "" && *nfo == "" && *folder == "" && *base == "" {
 		flag.Usage()
 		return
+	}
+	if *catalogRoot != "" && (*strmRoot == "" || enrichCatalog(items, *catalogRoot) != nil) {
+		log.Fatal("Invalid private STRM catalog")
 	}
 	if *dbPath == "" {
 		cfg, e := os.UserConfigDir()
@@ -339,17 +414,35 @@ func main() {
 		log.Fatal("Cannot initialize library database")
 	}
 	defer db.Close()
-	handler := server(items, db)
+	if *feeds != "" && importFeeds(db, *feeds) != nil {
+		log.Fatal("Invalid candidate feed")
+	}
+	if *versions != "" && importVersions(db, *versions) != nil {
+		log.Fatal("Invalid version inventory")
+	}
+	if translateCatalog(context.Background(), db, items, *endpoint, *model, os.Getenv("LUMA_TRANSLATE_KEY"), *limit) != nil {
+		log.Print("Translation incomplete; keeping original plot where needed")
+	}
+	if *indexOnly {
+		return
+	}
+	handler := mediaServer(items, db, *ffmpeg)
 	if *tv {
-		pair := new(pairing)
+		pair, err := loadPairing(db)
+		if err != nil {
+			log.Fatal("Cannot load paired device")
+		}
 		devices := http.Server{Addr: "127.0.0.1:18097", Handler: pair.device(handler), ReadHeaderTimeout: 5 * time.Second}
 		go func() { log.Fatal(devices.ListenAndServe()) }()
 		handler = pair.web(handler)
 	}
-	log.Print("http://127.0.0.1:18096")
-	addr := "127.0.0.1:18096"
+	addr := fmt.Sprintf("127.0.0.1:%d", *webPort)
+	log.Print("http://" + addr)
+	if *webPort != 18096 {
+		handler = loopbackPort(addr, handler)
+	}
 	if *containerHTTP {
-		addr = "0.0.0.0:18096"
+		addr = fmt.Sprintf("0.0.0.0:%d", *webPort)
 	}
 	s := http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(s.ListenAndServe())

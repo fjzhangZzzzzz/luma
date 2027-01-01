@@ -30,3 +30,59 @@ test('rare shared genres outrank ubiquitous ones',()=>{
  recommend([seed,a,b,{genres:['Common'],p:{}}])
  assert.ok(b.score>a.score && a.score>0)
 })
+
+test('explicit story feedback is signed, scoped and explained',()=>{
+ const seed={plot:'The ORBIT orbit orbit',p:{rating:'like',reason:'story'}}
+ const same={plot:'orbit',p:{}}, unrelated={plot:'the sea',p:{}}
+ const items=[seed,same,unrelated,{p:{}}]
+ recommend(items)
+ assert.equal(same.score,1)
+ assert.equal(same.why[0],'剧情相似 · orbit')
+ assert.equal(unrelated.score,0)
+ seed.p.rating='dislike'
+ recommend(items)
+ assert.equal(same.score,-1)
+ assert.equal(same.why.length,0)
+ for(const reason of ['quality','subtitles','duplicate','cast','theme','']){
+  seed.p.reason=reason
+  recommend(items)
+  assert.equal(same.score,0)
+ }
+})
+
+test('overlapping Chinese bigrams share one normalized vote, even for a repeated plot',()=>{
+ const seed={plot:'太空救援，太空救援',p:{rating:'like',reason:'story'}}
+ const same={plot:'太空救援',p:{}}, short={plot:'救援',p:{}}
+ recommend([seed,same,short])
+ assert.ok(Math.abs(same.score-1)<1e-12)
+ assert.ok(short.score>0 && short.score<same.score)
+ assert.equal(short.why[0],'剧情相似 · 救援')
+ seed.p={rating:'dislike',reason:'story'}
+ const positive={plot:same.plot,p:{rating:'like',reason:'story'}}
+ recommend([seed,same,short,positive])
+ assert.equal(same.score,0)
+ assert.equal(short.score,0)
+})
+
+test('synthetic leave-one-out story retrieval',t=>{
+ const pairs=[
+  ['海底沉船搜救','寻找海底沉船'],
+  ['沙漠寻宝','古城寻宝'],
+  ['火星移民','火星探险'],
+  ['A violinist learns jazz','Jazz concert in winter'],
+  ['Detective hunts a thief','Thief escapes prison'],
+  ['Glacier melts at dawn','Crossing the glacier']
+ ]
+ let hits=0
+ for(const [i,pair] of pairs.entries()){
+  for(const direction of [0,1]){
+   const seed={plot:pair[direction],p:{rating:'like',reason:'story'}}
+   const candidates=pairs.map(row=>({plot:row[1-direction],p:{}}))
+   recommend([seed,...candidates])
+   const held=candidates[i]
+   if(held.score>0 && candidates.every(x=>x===held||x.score<held.score))hits++
+  }
+ }
+ t.diagnostic('Synthetic story Hit@1 (strict, no ties): '+hits+'/'+(pairs.length*2))
+ assert.equal(hits,pairs.length*2)
+})

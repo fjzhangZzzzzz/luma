@@ -1,0 +1,122 @@
+"""Build Luma server ZIPs or rehearse offline recovery with a trusted native ZIP."""
+import argparse
+from contextlib import closing
+import hashlib
+import os
+from pathlib import Path
+import platform
+import sqlite3
+import subprocess
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+TARGETS = ("linux-amd64", "linux-arm64", "windows-amd64", "darwin-arm64", "darwin-amd64")
+
+
+def executable(target):
+    return "luma.exe" if target.startswith("windows-") else "luma"
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def build(out, targets):
+    out.mkdir(parents=True, exist_ok=False)
+    manifest = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for target in targets:
+            system, arch = target.split("-")
+            env = dict(os.environ, GOOS=system, GOARCH=arch, CGO_ENABLED="0",
+                       GOWORK="off", GOFLAGS="", GOPROXY="off", GOTOOLCHAIN="local")
+            name = executable(target)
+            binary = Path(tmp) / name
+            subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-mod=readonly",
+                            "-o", str(binary), "./cmd/luma"], cwd=ROOT, env=env, check=True)
+            archive = out / f"luma-{target}.zip"
+            with zipfile.ZipFile(archive, "x") as z:
+                entry = zipfile.ZipInfo(name)
+                entry.create_system = 3
+                entry.external_attr = 0o100755 << 16
+                z.writestr(entry, binary.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+            manifest.append(f"{digest(archive)}  {archive.name}\n")
+            print(archive, flush=True)
+    (out / "SHA256SUMS").write_bytes("".join(manifest).encode("ascii"))
+
+
+def index(binary, media, db):
+    subprocess.run([str(binary), "-index-only", "-local", str(media), "-db", str(db)],
+                   cwd=media.parent, check=True, timeout=15)
+    with closing(sqlite3.connect(db)) as conn:
+        rows = conn.execute("SELECT id,name FROM media").fetchall()
+        if len(rows) != 1 or rows[0][1] != "fixture.mp4":
+            raise RuntimeError("Synthetic library was not indexed")
+        return rows[0][0]
+
+
+def drill(out):
+    machine = platform.machine().lower()
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
+    target = platform.system().lower() + "-" + arch
+    if target not in TARGETS:
+        raise RuntimeError("Unsupported native target")
+    archive = out / f"luma-{target}.zip"
+    lines = (out / "SHA256SUMS").read_text("ascii").splitlines()
+    if lines.count(f"{digest(archive)}  {archive.name}") != 1:
+        raise RuntimeError("Native archive checksum mismatch")
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        binary = base / executable(target)
+        with zipfile.ZipFile(archive) as z:
+            if z.namelist() != [binary.name]:
+                raise RuntimeError("Unexpected archive contents")
+            binary.write_bytes(z.read(binary.name))
+        binary.chmod(0o700)
+        media = base / "media"
+        media.mkdir()
+        (media / "fixture.mp4").write_bytes(b"synthetic indexing fixture")
+        original = base / "original.sqlite"
+        stable_id = index(binary, media, original)
+        snapshot = base / "backup.sqlite"
+        restored = base / "restored.sqlite"
+        with closing(sqlite3.connect(original)) as src, closing(sqlite3.connect(snapshot)) as backup:
+            src.execute("UPDATE media SET favorite=1,rating='like',reason='story',position=12,duration=90")
+            src.execute("CREATE TABLE IF NOT EXISTS paired_device(id INTEGER PRIMARY KEY CHECK(id=1),"
+                        "digest BLOB NOT NULL, expires INTEGER NOT NULL)")
+            src.execute("INSERT INTO paired_device VALUES(1,zeroblob(32),4102444800)")
+            src.commit()
+            src.backup(backup)
+        with closing(sqlite3.connect(snapshot)) as backup, closing(sqlite3.connect(restored)) as dst:
+            backup.backup(dst)
+            dst.execute("DELETE FROM paired_device")
+            dst.commit()
+            if dst.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise RuntimeError("SQLite integrity check failed")
+            # Force the recovery check to observe a new indexing pass.
+            dst.execute("UPDATE media SET name='stale'")
+            dst.commit()
+        if index(binary, media, restored) != stable_id:
+            raise RuntimeError("Media identity changed")
+        with closing(sqlite3.connect(restored)) as conn:
+            if conn.execute("SELECT count(*) FROM paired_device").fetchone() != (0,):
+                raise RuntimeError("Restored device pairing survived")
+            rows = conn.execute("SELECT favorite,rating,reason,position,duration FROM media").fetchall()
+            if rows != [(1, "like", "story", 12, 90)]:
+                raise RuntimeError("Feedback or playback position lost")
+    print("PASS", target, "native archive, SQLite restore, reindex and feedback retention")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    subs = parser.add_subparsers(dest="action", required=True)
+    package = subs.add_parser("build")
+    package.add_argument("out", type=Path)
+    package.add_argument("--target", action="append", choices=TARGETS)
+    restore = subs.add_parser("drill")
+    restore.add_argument("out", type=Path)
+    args = parser.parse_args()
+    if args.action == "build":
+        build(args.out, list(dict.fromkeys(args.target or TARGETS)))
+    else:
+        drill(args.out)

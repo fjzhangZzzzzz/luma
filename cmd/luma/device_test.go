@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +11,15 @@ import (
 )
 
 func TestPairing(t *testing.T) {
-	p := new(pairing)
+	db, err := openStore(":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p, err := loadPairing(db)
+	if err != nil {
+		t.Fatal(err)
+	}
 	d := p.device(http.NotFoundHandler())
 	web := p.web(http.NotFoundHandler())
 	call := func(h http.Handler, port, path, key, value, origin string) *httptest.ResponseRecorder {
@@ -35,6 +44,15 @@ func TestPairing(t *testing.T) {
 	if linked() != 401 || call(web, "18096", "device", "X-Luma-Device", v.Code, "https://example.org").Code != 403 || confirm("bad") != 403 || confirm(v.Code) != 204 || confirm(v.Code) != 403 || linked() != 204 {
 		t.Fatal("approval")
 	}
+	p, err = loadPairing(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d = p.device(http.NotFoundHandler())
+	web = p.web(http.NotFoundHandler())
+	if linked() != 204 {
+		t.Fatal("restart")
+	}
 	p.until = time.Now().Add(-time.Second)
 	if linked() != 401 {
 		t.Fatal("expired")
@@ -42,6 +60,10 @@ func TestPairing(t *testing.T) {
 	p.until = time.Now().Add(time.Hour)
 	if confirm("disconnect") != 204 || linked() != 401 {
 		t.Fatal("revoke")
+	}
+	p, err = loadPairing(db)
+	if err != nil || len(p.digest) != 0 {
+		t.Fatal("revoked session restored")
 	}
 }
 
@@ -57,13 +79,14 @@ func TestDeviceLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	pair := &pairing{active: "demo", until: time.Now().Add(time.Minute)}
+	digest := sha256.Sum256([]byte("demo"))
+	pair := &pairing{digest: digest[:], until: time.Now().Add(time.Minute)}
 	api := pair.device(server([]item{x}, db))
 	for _, test := range []struct {
 		method, path string
 		status       int
 	}{
-		{"GET", "library", 200}, {"GET", "media/demo", 200}, {"GET", "state", 200}, {"POST", "state", 204},
+		{"GET", "queue", 403}, {"GET", "library", 200}, {"GET", "media/demo", 200}, {"GET", "state", 200}, {"POST", "state", 204},
 	} {
 		for _, auth := range []bool{false, true} {
 			req := httptest.NewRequest(test.method, "http://127.0.0.1:18097/api/v1/"+test.path, strings.NewReader(`{"action":"favorite","favorite":true,"id":"demo"}`))

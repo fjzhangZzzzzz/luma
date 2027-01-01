@@ -168,7 +168,7 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <header>
 <button class="brand" onclick="go('home')" aria-label="Luma 首页">Luma</button>
 <nav class="tabs"><button id="home">首页</button><button id="all">媒体库</button><button id="favorites">收藏</button></nav>
-<div class="flex"><button class="round" id="find" aria-label="搜索"></button><button class="round" id="pair" aria-label="连接电视" title="连接电视" hidden></button></div>
+<div class="flex"><button class="round" id="find" aria-label="搜索"></button><button class="round" id="pair" aria-label="连接设备" title="连接设备" hidden></button></div>
 </header>
 <div id="search" hidden><input id="q" type="search" placeholder="搜索片名、演员、题材或简介" aria-label="搜索"><button onclick="go('home')">取消</button></div>
 <main>
@@ -186,10 +186,24 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <div id="details"></div>
 </section>
 <p id="status" role="status">正在加载媒体库…</p>
-<footer><span id="privacy">单用户 · 进度与评价保存在此服务器</span><button id="clear">清除本库进度</button></footer>
-<dialog id="device"><form method="dialog"><h2>连接电视</h2>
-<p>输入电视上的六位码。配对后该设备可访问本库，最多 12 小时。</p>
-<input id="code" inputmode="numeric" maxlength="6" placeholder="电视配对码">
+<footer><span id="privacy">单用户 · 进度与评价保存在此服务器</span><button id="inbox">候选审核</button><button id="clear">清除本库进度</button></footer>
+<dialog id="candidates">
+<form method="dialog"><button style="float:right">关闭</button><h2>候选审核</h2></form>
+<p class="muted">仅记录决定，不下载或移动文件。</p>
+<form id="candidate">
+<input required name="code" maxlength="64" placeholder="作品编号" aria-label="作品编号">
+<input name="title" placeholder="片名" aria-label="片名">
+<input name="height" type="number" min="0" max="8640" placeholder="分辨率高度，如 1080" aria-label="分辨率高度">
+<p><label><input type="checkbox" name="classic">经典</label>
+<label><input type="checkbox" name="qualified">评分达标</label>
+<label><input type="checkbox" name="story">剧情片</label>
+<label><input type="checkbox" name="subtitles">中文字幕</label></p>
+<button>添加候选</button></form>
+<p role="status" id="queueNote"></p><div id="decisions"></div>
+</dialog>
+<dialog id="device"><form method="dialog"><h2>连接设备</h2>
+<p>输入手机或电视上的六位码。新配对会替换旧设备，授权有效期 30 天，可随时断开。</p>
+<input id="code" inputmode="numeric" maxlength="6" placeholder="设备配对码">
 <button id="link" type="button">允许访问</button>
 <button id="unlink" type="button">断开设备</button>
 <button>关闭</button><p id="result" role="status"></p></form></dialog>
@@ -282,7 +296,7 @@ function change(x,a,r){
  const favorite=a==='favorite'
  const old=favorite?{favorite:p.favorite}:{rating:p.rating,reason:p.reason}
  const fields=favorite?{favorite:!p.favorite}:r?{rating:p.rating,reason:p.reason===r?'':r}:{rating:p.rating===a?'':a,reason:''}
- const action=favorite?'favorite':'rating'
+ const action=favorite?'favorite':r?'reason-only':'rating'
  function apply(v){
   Object.assign(p,v);update(x);write(action,x,v)
   if(!current)rebuild(document.activeElement)
@@ -438,11 +452,12 @@ function detail(x,focus){
  const ribbon=el('div','ribbon'),name=el('div')
  name.append(el('h1','',title(x)),el('div','muted',[x.year,source(x),x.p.d?Math.ceil(x.p.d/60)+' 分钟':''].filter(Boolean).join('   ·   ')))
  const actions=controls(x,true)
- if(x.stream){const b=btn(x.p.t?'▶ 续播 '+seconds(x.p.t):'▶ 播放',()=>play(x),'primary');b.id='play';actions.prepend(b)}
+ if(x.stream){const b=btn(x.p.t?'▶ 续播 '+seconds(x.p.t):'▶ 播放',()=>play(x),'primary');b.id='play';actions.prepend(b);if(compatible)actions.append(btn('兼容播放 · 从头开始',()=>play(x,true),''))}
  ribbon.append(name,actions)
  const tags=el('div','tags')
  for(const g of x.genres||[])tags.append(btn(g,()=>go('search',g)))
  copy.append(ribbon,tags,el('p','',x.plot||'暂无简介'))
+ if(x.originalPlot){const original=el('details','');original.append(el('summary','','查看原文'),el('p','',x.originalPlot));copy.append(original)}
  const reasonsBox=el('div','chips');reasonsBox.dataset.item=x.id
  for(const [k,label] of Object.entries(reasons)){
   const b=btn(label,()=>change(x,null,k));b.dataset.r=k;reasonsBox.append(b)
@@ -478,11 +493,13 @@ document.addEventListener('keydown',e=>{
   else if(page==='search')go('home')
  }
 })
-function play(x){
- video.hidden=false;video.src=x.stream;lastWrite=Date.now()
+let compatible=false
+function play(x,convert=false){
+ ready=false
+ video.hidden=false;video.src=convert?'/api/v1/compatible/'+x.id:x.stream;lastWrite=Date.now()
  video.onloadedmetadata=()=>{
-  if(x.p.t>0&&x.p.t<video.duration)video.currentTime=x.p.t
-  ready=true
+  if(!convert&&x.p.t>0&&x.p.t<video.duration)video.currentTime=x.p.t
+  ready=!convert
  }
  video.play().catch(e=>{if(e.name!=='AbortError'&&current===x)msg('播放失败，请检查来源和格式')})
  video.focus();scrollTo(0,0)
@@ -499,6 +516,41 @@ $('clear').onclick=()=>{
 $('q').oninput=$('source').onchange=$('sort').onchange=render
 for(const k of ['home','all','favorites'])$(k).onclick=()=>go(k)
 $('find').onclick=()=>go('search')
+async function queueUpdate(change){
+ const note=$('queueNote'),root=$('decisions')
+ note.textContent='正在处理…'
+ try{
+  if(change){
+   const r=await fetch('/api/v1/queue',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(change)})
+   if(!r.ok){note.textContent=r.status===409?'编号重复或状态已更新，请重新打开。':'请检查编号和画质信息。';return}
+   if(change.action==='add')$('candidate').reset()
+  }
+  const response=await fetch('/api/v1/queue')
+  if(!response.ok)throw Error()
+  const rows=await response.json()
+  const planResponse=await fetch('/api/v1/plan')
+  if(!planResponse.ok)throw Error()
+  const plans=new Map((await planResponse.json()||[]).map(p=>[p.code,p]))
+  root.replaceChildren()
+  note.textContent=rows.filter(x=>x.status==='pending').length+' 部待审核 · 共 '+rows.length+' 部'
+  for(const x of rows){
+   const row=el('section',''),state={approved:'已选入库',archived:'已选归档',pending:'待审核'}[x.status]
+   row.append(el('strong','',[x.code,x.title,state].filter(Boolean).join(' · ')),el('p','muted',x.reason))
+   const plan=plans.get(x.code)
+   if(plan)row.append(el('p','',(plan.blocked?'待补充来源':plan.target+' · '+plan.height+'p')+' · '+plan.reason))
+   for(const action of x.status==='pending'?['approve','archive']:['undo']){
+    row.append(btn({approve:'选入库',archive:'选归档',undo:'撤销'}[action],()=>queueUpdate({action,id:x.id}),''))
+   }
+   root.append(row)
+  }
+ }catch{note.textContent='未能确认结果，请重新打开核对。'}
+}
+$('inbox').onclick=()=>{$('candidates').showModal();queueUpdate()}
+$('candidate').onsubmit=e=>{
+ e.preventDefault()
+ const f=new FormData(e.target)
+ queueUpdate({action:'add',code:f.get('code'),title:f.get('title'),height:Number(f.get('height')),classic:f.has('classic'),qualified:f.has('qualified'),story:f.has('story'),subtitles:f.has('subtitles')})
+}
 $('pair').onclick=()=>{$('code').value='';$('result').textContent='';$('device').showModal()}
 for(const id of ['link','unlink'])$(id).onclick=async()=>{
  const code=id==='link'?$('code').value.trim():'disconnect'
@@ -511,7 +563,9 @@ for(const id of ['link','unlink'])$(id).onclick=async()=>{
 }
 async function load(){
  const [rows,states]=await Promise.all(['/api/v1/library','/api/v1/state'].map(async url=>{
-  const r=await fetch(url);if(!r.ok)throw Error();return r.json()
+  const r=await fetch(url);if(!r.ok)throw Error()
+  if(url==='/api/v1/library')compatible=r.headers.get('X-Luma-Compatible')==='1'
+  return r.json()
  }))
  for(const x of rows)x.p=states[x.id]
  if(rows.some(x=>x.source==='NFO')){

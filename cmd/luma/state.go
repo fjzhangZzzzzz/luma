@@ -104,7 +104,7 @@ func stateAPI(mux *http.ServeMux, db *sql.DB) {
 		switch v.Action {
 		case "favorite":
 			res, err = db.Exec("UPDATE media SET favorite=?"+scope, v.Favorite, v.ID)
-		case "rating", "rating-only":
+		case "rating", "rating-only", "reason-only":
 			if v.Rating != "" && v.Rating != "like" && v.Rating != "dislike" {
 				w.WriteHeader(400)
 				return
@@ -118,6 +118,10 @@ func stateAPI(mux *http.ServeMux, db *sql.DB) {
 			default:
 				w.WriteHeader(400)
 				return
+			}
+			if v.Action == "reason-only" {
+				res, err = db.Exec("UPDATE media SET reason=?"+scope, v.Reason, v.ID)
+				break
 			}
 			res, err = db.Exec("UPDATE media SET rating=?,reason=?"+scope, v.Rating, v.Reason, v.ID)
 		case "progress":

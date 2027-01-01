@@ -10,5 +10,12 @@ cmd/luma/**
 !cmd/luma/metadata.go
 !cmd/luma/remote_tree.go
 !cmd/luma/state.go
+!cmd/luma/queue.go
+!cmd/luma/strm.go
+!cmd/luma/transcode.go
+!cmd/luma/catalog.go
+!cmd/luma/feed.go
+!cmd/luma/planner.go
+!cmd/luma/translate.go
 !cmd/luma/home.html
 !cmd/luma/recommend.js
