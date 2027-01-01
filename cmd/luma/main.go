@@ -374,6 +374,7 @@ func main() {
 		}
 	}
 	localRescan := flag.Bool("local-rescan", false, "enable loopback-only manual refresh of a dedicated local library")
+	stagePath := flag.String("staging", "", "dedicated read-only folder for loopback review of accepted deliveries")
 	folder := flag.String("local", "", "local media folder")
 	base := flag.String("openlist", "", "OpenList origin without trailing slash")
 	dir := flag.String("dir", "", "OpenList folder")
@@ -421,6 +422,18 @@ func main() {
 	var rules ratingRules
 	flag.Var(&rules, "rating-rule", "allow 720p for new feed ratings meeting SOURCE:SCORE:VOTES (repeat per source)")
 	flag.Parse()
+	var stage *os.Root
+	if *stagePath != "" {
+		if *containerHTTP || *indexOnly {
+			log.Fatal("Staging requires loopback administration")
+		}
+		var err error
+		stage, err = openStaging(*stagePath, *folder, *strmRoot, *nfo, *art)
+		if err != nil {
+			log.Fatal("Staging requires a separate directory outside library roots")
+		}
+		defer stage.Close()
+	}
 	relinking := *relinkList || *relinkFrom != "" || *relinkTo != "" || *relinkApply
 	if relinking {
 		info, err := os.Lstat(*dbPath)
@@ -724,6 +737,12 @@ func main() {
 	if !*containerHTTP {
 		handler = candidateDetails(db, handler, *endpoint, *model, os.Getenv("LUMA_TRANSLATE_KEY"), *candidateLimit)
 		handler = localInsights(handler)
+		if stage != nil {
+			local := http.NewServeMux()
+			registerDispatchHistory(local, db, *dispatchURL != "", stage)
+			local.Handle("/", handler)
+			handler = local
+		}
 		if *localRescan {
 			handler = localRefresh(handler, refresh)
 		}

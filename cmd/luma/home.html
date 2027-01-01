@@ -1025,21 +1025,38 @@ async function refreshExclusions(){
  for(const x of items)x.recommendationExcluded=hidden.has(x.id)
  await refreshRanking()
 }
-function decisionPanel(record){
+function stagedPreview(record){
+ const player=el('video')
+ player.controls=true
+ player.playsInline=true
+ player.preload='none'
+ player.setAttribute('aria-label','暂存试看 · '+record.target)
+ player.src='/api/v1/staging/'+encodeURIComponent(record.id)+'/'+encodeURIComponent(record.staged.mediaId)
+ const hint=el('p','muted','暂存试看 · 保留不会自动入库，所有决定均不改动文件。')
+ player.onerror=()=>{hint.textContent='暂存文件不可用或浏览器不支持此格式，请核对后再决定。'}
+ player.onplay=()=>{
+  for(const other of $('decisions').querySelectorAll('video'))if(other!==player)other.pause()
+ }
+ const panel=el('div')
+ panel.append(hint,player,decisionPanel(record,true))
+ return panel
+}
+function decisionPanel(record,staged=false){
+ const media=staged?record.staged:record
  const labels={keep:'保留',archive:'逻辑归档',upgrade:'待换源'}
- const panel=el('div'),status=el('p','muted','试看决定 · '+(labels[record.decision]||'待决定'))
+ const panel=el('div'),status=el('p','muted','试看决定 · '+(labels[media.decision]||'待决定'))
  status.setAttribute('role','status')
- panel.append(status,el('p','muted','逻辑归档会让同作品退出推荐，待换源仅作标记。可改选，所有决定均不改动文件、不派发。'))
+ panel.append(status,el('p','muted',staged?'决定仅适用于这个暂存文件，可随时改选。':'逻辑归档会让同作品退出推荐，待换源仅作标记。可改选，所有决定均不改动文件、不派发。'))
  const controls=[]
  for(const [decision,label] of Object.entries(labels)){
   const button=btn(label,async()=>{
-   if(button.disabled||!confirm('将 '+record.target+' 标为「'+label+'」？'+(decision==='archive'?'同作品将退出推荐。':'')+'不会改动文件或派发任务。'))return
+   if(button.disabled||!confirm('将 '+record.target+' 标为「'+label+'」？'+(!staged&&decision==='archive'?'同作品将退出推荐。':'')+'不会改动文件或派发任务。'))return
    for(const b of controls)b.disabled=true
    status.textContent='正在保存试看决定…'
    try{
-    const response=await fetch('/api/v1/dispatch/decision',{
+    const response=await fetch(staged?'/api/v1/staging/decision':'/api/v1/dispatch/decision',{
      method:'POST',headers:{'Content-Type':'application/json'},redirect:'error',
-     body:JSON.stringify({id:record.id,mediaId:record.mediaId,decision,version:record.decisionVersion||0,confirm:true})
+     body:JSON.stringify({id:record.id,mediaId:media.mediaId,decision,version:media.decisionVersion||0,confirm:true})
     })
     if(response.status===409){
      status.textContent='记录已更新，请重新加载审核列表后再决定。'
@@ -1057,7 +1074,7 @@ function decisionPanel(record){
    try{await refreshExclusions()}catch{$('warning').textContent='决定已保存，推荐未能刷新，请重新加载页面。'}
    if(panel.isConnected&&$('candidates').open)await queueUpdate(null,record.id)
   })
-  button.disabled=record.decision===decision
+  button.disabled=media.decision===decision
   button.setAttribute('aria-pressed',String(button.disabled))
   controls.push(button)
   panel.append(button)
@@ -1070,7 +1087,8 @@ function filterReviews(){
  let n=0
  for(const row of $('decisions').children){
   row.hidden=!!((stage&&row.dataset.stage!==stage)||(query&&!row.dataset.search.includes(query)))
-  if(!row.hidden)n++
+  if(row.hidden)row.querySelector('video')?.pause()
+  else n++
  }
  $('reviewCount').textContent=n+' 部'
 }
@@ -1128,14 +1146,15 @@ async function queueUpdate(change,focusId){
      if(record.status==='unknown'&&record.canReconcile===true)row.append(receiptPanel(record))
     }else{
      row.append(el('p','',record.reconciled===true?'接收端已受理 · 人工回执核对':'接收端已受理 · 直接确认'))
+     if(record.staged?.canDecide===true)row.append(stagedPreview(record))
      if(record.ambiguous)row.append(el('p','','发现多个同名文件，请先核对版本'))
      else if(record.mediaId){
       const file=items.find(v=>v.id===record.mediaId&&v.name===record.target&&v.stream)
       row.append(el('p','','片库中有同名文件，请核对内容。'+({like:'已喜欢',dislike:'已不喜欢'}[record.rating]||'')))
       if(file)row.append(btn('查看并评价',()=>{$('candidates').close();detail(file,$('inbox'),record.id)}))
       else row.append(btn('刷新片库',()=>location.reload()))
-      if(record.canDecide===true)row.append(decisionPanel(record))
-     }else row.append(el('p','','片库中尚未找到目标文件'))
+      if(record.staged?.canDecide!==true&&record.canDecide===true)row.append(decisionPanel(record))
+     }else if(!record.staged)row.append(el('p','','片库中尚未找到目标文件'))
     }
    }else if(dispatchEnabled&&plan&&!plan.blocked){
     const send=btn('确认派发',async()=>{
@@ -1153,8 +1172,9 @@ async function queueUpdate(change,focusId){
     row.append(btn({approve:'选入库',archive:'选归档',undo:'撤销'}[action],()=>queueUpdate({action,id:x.id}),''))
    }
    const delivery=sent.get(x.id)
+   const preview=delivery?.staged?.canDecide===true?delivery.staged:delivery
    row.dataset.stage=!delivery?(x.status==='archived'?'archive':x.status):
-    delivery.status==='unknown'?'unknown':!delivery.mediaId?'waiting':delivery.decision||'preview'
+    delivery.status==='unknown'?'unknown':!preview.mediaId?'waiting':preview.decision||'preview'
    row.dataset.search=[x.code,x.title].join(' ').toLowerCase()
    root.append(row)
   }
@@ -1171,6 +1191,7 @@ async function queueUpdate(change,focusId){
 }
 $('candidates').onclose=()=>{
  clearAdvice();reviewEpoch++
+ for(const player of $('decisions').querySelectorAll('video'))player.pause()
  for(const input of $('decisions').querySelectorAll('[name=receipt]'))input.value=''
 }
 function openReview(focusId){

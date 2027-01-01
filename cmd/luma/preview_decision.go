@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"time"
 )
 
@@ -38,7 +39,10 @@ func readDecisions(db *sql.DB) (map[previewKey]previewDecision, error) {
 	return out, rows.Err()
 }
 func registerPreviewDecisions(mux *http.ServeMux, db *sql.DB) {
-	mux.HandleFunc("POST /api/v1/dispatch/decision", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/v1/dispatch/decision", decidePreview(db, nil))
+}
+func decidePreview(db *sql.DB, root *os.Root) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !localJSONPost(r) {
 			w.WriteHeader(403)
@@ -61,12 +65,23 @@ func registerPreviewDecisions(mux *http.ServeMux, db *sql.DB) {
 		defer tx.Rollback()
 		var media, old string
 		var version int64
-		err = tx.QueryRow(`SELECT m.id,coalesce(p.decision,''),coalesce(p.version,0)
+		if root != nil {
+			var name string
+			err = tx.QueryRow(`SELECT d.target,coalesce(p.decision,''),coalesce(p.version,0)
+ FROM dispatch_outbox d JOIN candidates c ON c.id=d.candidate
+ LEFT JOIN preview_decisions p ON p.candidate=d.candidate AND p.media_id=?
+ WHERE d.candidate=? AND c.status='approved' AND d.status='accepted'`, k.media, k.candidate).Scan(&name, &old, &version)
+			if err == nil {
+				media, _ = stagingID(root, name)
+			}
+		} else {
+			err = tx.QueryRow(`SELECT m.id,coalesce(p.decision,''),coalesce(p.version,0)
  FROM dispatch_outbox d JOIN candidates c ON c.id=d.candidate
  JOIN media m ON m.name=d.target JOIN active a ON a.id=m.id
  LEFT JOIN preview_decisions p ON p.candidate=d.candidate AND p.media_id=m.id
  WHERE d.candidate=? AND c.status='approved' AND d.status='accepted' AND m.source<>'NFO'
  GROUP BY d.candidate HAVING count(*)=1`, k.candidate).Scan(&media, &old, &version)
+		}
 		if err == sql.ErrNoRows {
 			w.WriteHeader(409)
 			return
@@ -99,5 +114,5 @@ func registerPreviewDecisions(mux *http.ServeMux, db *sql.DB) {
 			return
 		}
 		w.WriteHeader(204)
-	})
+	}
 }
