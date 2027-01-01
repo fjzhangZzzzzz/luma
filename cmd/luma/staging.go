@@ -78,7 +78,7 @@ func registerStaging(mux *http.ServeMux, db *sql.DB, root *os.Root) {
 		}
 		var name string
 		err = db.QueryRowContext(r.Context(), `SELECT d.target FROM dispatch_outbox d JOIN candidates c ON c.id=d.candidate
- WHERE d.candidate=? AND c.status='approved' AND d.status='accepted'`, id).Scan(&name)
+ WHERE d.candidate=? AND c.status='approved' AND d.status='accepted' AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=d.candidate AND e.action='staged-import')`, id).Scan(&name)
 		if err != nil {
 			w.WriteHeader(404)
 			return

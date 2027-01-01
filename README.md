@@ -153,6 +153,20 @@ on browser codec support. Staging decisions apply only to that staged version.
 They never import files, change library recommendations or expose videos to
 paired clients. The server only reads this directory.
 
+To opt into copying a kept delivery into a trusted local library, combine
+`-local DIRECTORY -local-rescan -staging DIRECTORY` with
+`-staging-import-max-bytes 10737418240` (example limit of 10 GiB per file).
+The default is zero, which disables writes. Use a stable private destination
+directory on a filesystem supporting hard links. Only Luma should write it.
+The loopback operator confirms the exact target and family visibility separately.
+Luma checks the decision again after copying and publishes the complete private
+copy without replacing a path. The staging original remains independent.
+Previously indexed names and completed imports block replay. After an interruption,
+check the destination and rescan before retrying. If publishing succeeded but
+the database commit failed, the destination is authoritative. With Luma stopped,
+review residual hidden `.luma-*.part` files before manual cleanup. They are never
+indexed. A local archive decision does not revoke existing playback grants.
+
 On the loopback review page, filter the queue by stage, code or title. When an
 accepted target matches exactly one playable file, verify its content in the
 player and return to the original candidate. Keep, archive and mark for upgrade
