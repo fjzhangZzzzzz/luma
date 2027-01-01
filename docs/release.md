@@ -6,6 +6,11 @@ The build disables module downloads and automatic toolchain selection. Keep the
 same Go and Python toolchains, source, dependency versions and build environment
 when comparing repeated builds.
 
+Use the drill script from the target release tag. Starting with alpha.19 the
+native drill extracts the embedded Jellyfin exporter into a temporary directory,
+checks that an existing copy cannot be replaced and exports a synthetic movie
+from SQLite. An older archive can still serve as the upgrade baseline.
+
 From the repository root, choose a **new** output directory for each build.
 
     python scripts/release.py build cache/server-001

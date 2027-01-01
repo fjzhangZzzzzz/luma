@@ -23,6 +23,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/fjzhangZzzzzz/luma/scripts"
 )
 
 type item struct {
@@ -381,6 +383,12 @@ func scanMounted(root, origin, prefix, catalog string) ([]item, error) {
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "jellyfin-exporter":
+			if len(os.Args) != 2 || scripts.WriteExporter() != nil {
+				log.Fatal("Run luma jellyfin-exporter in a writable directory without an existing jellyfin_catalog.py")
+			}
+			fmt.Println("Created jellyfin_catalog.py. Run python3 jellyfin_catalog.py --help for usage.")
+			return
 		case "backup", "restore":
 			if err := runBackupCommand(os.Args[1:]); err != nil {
 				log.Fatal(err)

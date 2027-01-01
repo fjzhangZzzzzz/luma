@@ -10,3 +10,7 @@ cmd/luma/*_test.go
 !cmd/luma/home.html
 !cmd/luma/recommend.js
 !cmd/luma/subtitles.js
+!scripts/
+scripts/**
+!scripts/exporter.go
+!scripts/jellyfin_catalog.py

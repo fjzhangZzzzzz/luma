@@ -60,7 +60,8 @@ def server_sources():
     # configuration, or unrelated working files into the build directories.
     files = subprocess.check_output(
         ["git", "ls-files", "-z", "--", "go.mod", "go.sum", "LICENSE",
-         "scripts/release.py", "scripts/notices.py", "cmd/luma", "internal"], cwd=ROOT)
+         "scripts/release.py", "scripts/notices.py", "scripts/exporter.go",
+         "scripts/jellyfin_catalog.py", "cmd/luma", "internal"], cwd=ROOT)
     sources = {}
     for entry in files.split(b"\0"):
         if not entry:
@@ -115,9 +116,9 @@ def reproduce(targets):
         print((outputs[0] / "SHA256SUMS").read_text("ascii"), end="")
 
 
-def run_native(binary, base, *args, answers=b""):
+def run_native(binary, base, *args, answers=b"", stderr=None):
     subprocess.run([str(binary), *args], cwd=base, check=True, timeout=15,
-                   input=answers, stdout=subprocess.PIPE,
+                   input=answers, stdout=subprocess.PIPE, stderr=stderr,
                    env={k: v for k, v in os.environ.items()
                         if k.upper() in ("SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR")})
 
@@ -188,6 +189,39 @@ def unpack_native(out, target, directory):
     return binary
 
 
+def drill_exporter(binary, base):
+    run_native(binary, base, "jellyfin-exporter")
+    tool = base / "jellyfin_catalog.py"
+    source = tool.read_bytes()
+    tool.write_bytes(b"existing")
+    try:
+        run_native(binary, base, "jellyfin-exporter", stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1 or tool.read_bytes() != b"existing":
+            raise RuntimeError("Exporter collision check failed") from error
+    else:
+        raise RuntimeError("Existing exporter overwritten")
+    tool.write_bytes(source)
+    db = base / "synthetic.db"
+    with closing(sqlite3.connect(db)) as conn:
+        conn.executescript("""
+            CREATE TABLE BaseItems(Id,Path,Type,Name,SeriesId,SeriesName,IndexNumber,
+                ParentIndexNumber,ProductionYear,Genres,Overview);
+            CREATE TABLE Peoples(Id,Name,PersonType);
+            CREATE TABLE PeopleBaseItemMap(PeopleId,ItemId,SortOrder,ListOrder);
+            CREATE TABLE BaseItemProviders(ItemId,ProviderId,ProviderValue);
+            INSERT INTO BaseItems(Id,Path,Type,Name)
+                VALUES(1,'/media/Movies/example.strm','Movie','Example');
+            INSERT INTO BaseItemProviders VALUES(1,'Imdb','tt1234567');
+        """)
+    subprocess.run([sys.executable, "-I", "-B", tool, db, "catalog", "--movie-ids",
+                    "--strm-root", base / "mount"], cwd=base, check=True, timeout=15)
+    rows = json.loads((base / "catalog" / "catalog.json").read_bytes())
+    key = hashlib.sha256(b"movie:imdb:tt1234567").hexdigest()
+    if len(rows) != 1 or rows[0]["movieKeys"] != {"imdb": key}:
+        raise RuntimeError("Bundled movie identity export failed")
+
+
 def drill(out, previous=None):
     machine = platform.machine().lower()
     arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
@@ -197,6 +231,7 @@ def drill(out, previous=None):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp).resolve()
         binary = unpack_native(out, target, base / "current")
+        drill_exporter(binary, base)
         initial = binary
         if previous is not None:
             initial = unpack_native(previous, target, base / "previous")
