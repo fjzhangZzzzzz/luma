@@ -130,6 +130,42 @@ func registerTranscode(mux *http.ServeMux, items []item, ffmpeg string) {
 	})
 }
 
+// Let one seek wait briefly for the previous process to exit. Serialize
+// admission so later requests cannot jump ahead or form an unbounded queue.
+type transcodeGate struct {
+	active  chan struct{}
+	waiting chan struct{}
+}
+
+func newTranscodeGate() *transcodeGate {
+	return &transcodeGate{active: make(chan struct{}, 1), waiting: make(chan struct{}, 1)}
+}
+
+func (g *transcodeGate) acquire(ctx context.Context) bool {
+	select {
+	case g.waiting <- struct{}{}:
+		defer func() { <-g.waiting }()
+	default:
+		return false
+	}
+	timer := time.NewTimer(750 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return false
+	case g.active <- struct{}{}:
+		if ctx.Err() != nil {
+			g.release()
+			return false
+		}
+		return true
+	}
+}
+
+func (g *transcodeGate) release() { <-g.active }
+
 func registerCompatible(mux *http.ServeMux, items []item, command func(context.Context, string, int64) *exec.Cmd) {
 	sources := map[string]http.HandlerFunc{}
 	for _, v := range items {
@@ -137,7 +173,7 @@ func registerCompatible(mux *http.ServeMux, items []item, command func(context.C
 			sources[v.ID] = v.open
 		}
 	}
-	slot := make(chan struct{}, 1)
+	gate := newTranscodeGate()
 	mux.HandleFunc("GET /api/v1/compatible/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var startMS int64
 		if values, ok := r.URL.Query()["startMs"]; ok {
@@ -163,13 +199,13 @@ func registerCompatible(mux *http.ServeMux, items []item, command func(context.C
 			w.Header().Set("Content-Type", "video/mp4")
 			return
 		}
-		select {
-		case slot <- struct{}{}:
-			defer func() { <-slot }()
-		default:
-			w.WriteHeader(429)
+		if !gate.acquire(r.Context()) {
+			if r.Context().Err() == nil {
+				w.WriteHeader(http.StatusTooManyRequests)
+			}
 			return
 		}
+		defer gate.release()
 		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Hour)
 		defer cancel()
 		timing := &startupTiming{started: time.Now()}

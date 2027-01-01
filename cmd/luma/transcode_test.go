@@ -77,7 +77,10 @@ func TestTranscode(t *testing.T) {
 	if do(ctx, "ok").Code != 429 {
 		t.Fatal("missing concurrency limit")
 	}
-	cancel()
+	// Issue the replacement before the previous child has exited.
+	stop := time.AfterFunc(50*time.Millisecond, cancel)
+	defer stop.Stop()
+	w := do(t.Context(), "ok")
 	for _, c := range []chan struct{}{done, canceled} {
 		select {
 		case <-c:
@@ -85,7 +88,6 @@ func TestTranscode(t *testing.T) {
 			t.Fatal("did not cancel")
 		}
 	}
-	w := do(context.Background(), "ok")
 	if w.Code != 200 || w.Body.String() != "123" || w.Header().Get("Content-Type") != "video/mp4" {
 		t.Fatalf("bad stream %d", w.Code)
 	}
@@ -250,5 +252,46 @@ func TestCompatibilityPosition(t *testing.T) {
 		if w.Code != tc.want {
 			t.Fatalf("%s: %d", tc.query, w.Code)
 		}
+	}
+}
+
+func TestTranscodeGate(t *testing.T) {
+	for _, cancelWaiter := range []bool{false, true} {
+		g := newTranscodeGate()
+		if !g.acquire(t.Context()) {
+			t.Fatal("first request refused")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan bool, 1)
+		go func() { result <- g.acquire(ctx) }()
+		deadline := time.Now().Add(time.Second)
+		for len(g.waiting) == 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("seek did not wait")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if g.acquire(t.Context()) {
+			t.Fatal("third request admitted")
+		}
+		if cancelWaiter {
+			cancel()
+		} else {
+			g.release()
+		}
+		select {
+		case ok := <-result:
+			if ok == cancelWaiter {
+				t.Fatal("unexpected seek admission", ok)
+			}
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("seek failed to resume or cancel promptly")
+		}
+		g.release()
+		if !g.acquire(t.Context()) {
+			t.Fatal("slot leaked")
+		}
+		g.release()
 	}
 }

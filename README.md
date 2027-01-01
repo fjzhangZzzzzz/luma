@@ -14,7 +14,14 @@ before upgrading. Database backups are unencrypted and exclude media files.
 
 Web compatibility playback uses MediaSource when supported and otherwise
 uses the browser's native player. It retains a rolling buffer during long
-transcodes. Resume from saved progress to restart outside that window.
+transcodes. Enter an absolute position (minutes:seconds or hours:minutes:seconds)
+to jump outside that window on a seekable source. The player starts another
+transcode at the requested time and saves progress on the original timeline.
+
+Under the player, open the subtitle controls to select a UTF-8 SRT or WebVTT
+file up to 2 MiB. The browser reads the file locally and discards the cues
+when you leave the title. Positive delay shows subtitles later. Formatting and
+positioning are ignored. This does not extract embedded subtitle tracks.
 
 ## Try the storage prototype
 
