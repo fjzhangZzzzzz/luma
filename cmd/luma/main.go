@@ -38,7 +38,8 @@ var home []byte
 var ranking []byte
 
 type entry struct {
-	WorkID string `json:"workId,omitempty"`
+	RecommendationExcluded bool   `json:"recommendationExcluded,omitempty"`
+	WorkID                 string `json:"workId,omitempty"`
 	metadata
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -122,7 +123,7 @@ func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey stri
 		if v.Source == "NFO" {
 			route = ""
 		}
-		catalog = append(catalog, entry{workID(v.details), v.details, v.ID, v.Name, v.Source, route})
+		catalog = append(catalog, entry{WorkID: workID(v.details), metadata: v.details, ID: v.ID, Name: v.Name, Source: v.Source, Stream: route})
 		if v.details.background != nil {
 			mux.HandleFunc("GET "+v.details.Backdrop, v.details.background)
 		}
@@ -143,7 +144,20 @@ func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey stri
 		if ffmpeg != "" {
 			w.Header().Set("X-Luma-Compatible", "1")
 		}
-		json.NewEncoder(w).Encode(catalog)
+		w.Header().Set("Cache-Control", "no-store")
+		hidden, err := recommendationExclusions(db, items)
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		result := catalog
+		if len(hidden) > 0 {
+			result = append([]entry(nil), catalog...)
+			for i, x := range result {
+				result[i].RecommendationExcluded = hidden[x.ID]
+			}
+		}
+		json.NewEncoder(w).Encode(result)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != "127.0.0.1:18096" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {

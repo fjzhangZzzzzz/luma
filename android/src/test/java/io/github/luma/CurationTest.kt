@@ -25,6 +25,25 @@ class CurationTest {
         assertEquals(7.0, picks.first().score, 0.0)
     }
 
+    @Test fun excludedItemsStayInLibraryButNeverAppearInRecommendations() {
+        val hidden = profile.getValue("a").copy(recommendationExcluded = true)
+        val library = profile + ("a" to hidden)
+        val remote = recommendations(library) {
+            """[{"id":"a","score":10,"why":["A"]},{"id":"b","score":1,"why":["B"]}]"""
+        }
+        assertEquals(listOf("b"), remote.map { it.id })
+        assertTrue(recommendations(library) { throw SocketTimeoutException() }.isEmpty())
+        assertEquals("A", library.getValue("a").title)
+        assertTrue(hidden.copy(rating = "like").copy(rating = "").recommendationExcluded)
+    }
+
+    @Test fun excludedFeedbackIsNotUsedToBuildLocalRecommendations() {
+        val hidden = profile.getValue("seen").copy(recommendationExcluded = true)
+        val library = profile + ("seen" to hidden)
+        assertTrue(suggestions(library.values.toList()).isEmpty())
+        assertEquals("a", suggestions(profile.values.toList()).single().id)
+    }
+
     @Test fun honorsEmptyRemoteResults() {
         assertTrue(recommendations(profile) { "[]" }.isEmpty())
     }

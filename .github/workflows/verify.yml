@@ -27,3 +27,22 @@ jobs:
       - run: node --test cmd/luma/recommend.test.cjs
       - run: python3 -m unittest discover -s scripts
       - run: go build -trimpath ./cmd/luma
+
+  linux-archive:
+    name: Linux amd64 archive and offline recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Populate and verify the local Go module cache
+        run: go mod download && go mod verify
+      - name: Package the current checkout and restore a synthetic SQLite library
+        run: |
+          python3 -B scripts/release.py build "$RUNNER_TEMP/luma-release" --target linux-amd64
+          python3 -B scripts/release.py drill "$RUNNER_TEMP/luma-release"

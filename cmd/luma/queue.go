@@ -72,7 +72,10 @@ func initQueue(db *sql.DB) error {
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','archived')));
  CREATE TABLE IF NOT EXISTS candidate_events(
  seq INTEGER PRIMARY KEY, candidate INTEGER NOT NULL REFERENCES candidates(id),
- action TEXT NOT NULL,status TEXT NOT NULL,at INTEGER NOT NULL);`)
+ action TEXT NOT NULL,status TEXT NOT NULL,at INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS dispatch_outbox(
+ candidate INTEGER PRIMARY KEY REFERENCES candidates(id),source_id TEXT NOT NULL UNIQUE,
+ target TEXT NOT NULL UNIQUE,request_id TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('unknown','accepted')),at INTEGER NOT NULL);`)
 	return err
 }
 
@@ -164,14 +167,16 @@ func changeQueue(db *sql.DB, r *http.Request, w http.ResponseWriter) int {
 			return 400
 		}
 		var old string
-		e = tx.QueryRow("SELECT status FROM candidates WHERE id=?", v.ID).Scan(&old)
+		var dispatched bool
+		e = tx.QueryRow("SELECT status,EXISTS(SELECT 1 FROM dispatch_outbox WHERE candidate=candidates.id) FROM candidates WHERE id=?", v.ID).Scan(&old, &dispatched)
 		if e == sql.ErrNoRows {
 			return 404
 		}
 		if e != nil {
 			return 500
 		}
-		if (old == "pending") == (v.Action == "undo") {
+		// Dispatch may have taken effect even when its outcome is unknown.
+		if dispatched || (old == "pending") == (v.Action == "undo") {
 			return 409
 		}
 		if v.Action == "approve" {

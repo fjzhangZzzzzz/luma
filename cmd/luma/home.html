@@ -213,7 +213,7 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <script src="/recommend.js"></script>
 <script>
 const $=id=>document.getElementById(id), video=document.querySelector('video')
-let items=[], current=null, ready=false
+let items=[], current=null, ready=false, compatOffset=null
 
 const source=x=>x.source==='Local'?'本地':x.source==='NFO'?'仅资料':x.source
 const title=x=>x.series?[x.series,'S'+String(x.season||0).padStart(2,'0')+'E'+String(x.episode||0).padStart(2,'0'),x.title].filter(Boolean).join(' · '):x.title||x.name.replace(/\.[^.]+$/,'')
@@ -242,14 +242,18 @@ function write(action,x,fields={}){
  return queue
 }
 function save(force=true){
- if(!ready||!current||!Number.isFinite(video.duration)||video.seeking)return
+ if(!ready||!current||video.seeking||video.error||!Number.isFinite(video.currentTime))return
+ if(compatOffset===null&&!Number.isFinite(video.duration))return
+ if(compatOffset!==null&&video.currentTime<0.25&&!video.ended)return
  const now=Date.now()
  if(!force&&now-lastWrite<4000)return
  lastWrite=now
- const t=video.ended||video.currentTime<1?0:video.currentTime
- const fields={t,d:video.duration,at:t?now:0}
+ const absolute=(compatOffset??0)+video.currentTime
+ const t=video.ended||absolute<1?0:absolute
+ const d=compatOffset===null?video.duration:(current.p.d>=absolute?current.p.d:0)
+ const fields={t,d,at:t?now:0}
  Object.assign(current.p,fields)
- write('progress',current,{t,d:video.duration})
+ write('progress',current,{t,d})
 }
 const icons={
  favorite:'M12 21 3 12C-2 5 7 0 12 6 17 0 26 5 21 12Z',
@@ -372,7 +376,7 @@ function card(x,why,wide=false){
  return c
 }
 function select(k){
- const list=items.filter(x=>k==='favorites'?x.p.favorite:k==='resume'?x.p.t:k==='rated'?x.p.rating:k==='like'||k==='dislike'?x.p.rating===k:k==='suggest'?x.score>0&&!x.p.rating&&!x.p.favorite:true)
+ const list=items.filter(x=>k==='favorites'?x.p.favorite:k==='resume'?x.p.t:k==='rated'?x.p.rating:k==='like'||k==='dislike'?x.p.rating===k:k==='suggest'?!x.recommendationExcluded&&x.score>0&&!x.p.rating&&!x.p.favorite:true)
  return list.sort((a,b)=>(k==='suggest'?(central?central.get(a.id).order-central.get(b.id).order:b.score-a.score):k==='resume'?b.p.at-a.p.at:k==='year'?Number(b.year||0)-Number(a.year||0):0)||title(a).localeCompare(title(b),'zh',{numeric:true}))
 }
 const rowObserver=new ResizeObserver(entries=>{
@@ -409,7 +413,7 @@ function render(){
  const grid=$('grid');grid.querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line));grid.replaceChildren();msg('')
  if(central){
   for(const x of items){const rank=central.get(x.id);x.score=rank?.score||0;x.why=rank?.why||[]}
- }else recommend(items)
+ }else recommend(items.filter(x=>!x.recommendationExcluded))
  for(const k of ['home','all','favorites'])$(k).setAttribute('aria-pressed',String(k===page))
  $('tools').hidden=page==='home'
  $('search').hidden=page!=='search'
@@ -476,7 +480,7 @@ function detail(x,focus){
  const ribbon=el('div','ribbon'),name=el('div')
  name.append(el('h1','',title(x)),el('div','muted',[x.year,source(x),x.p.d?Math.ceil(x.p.d/60)+' 分钟':''].filter(Boolean).join('   ·   ')))
  const actions=controls(x,true)
- if(x.stream){const b=btn(x.p.t?'▶ 续播 '+seconds(x.p.t):'▶ 播放',()=>play(x),'primary');b.id='play';actions.prepend(b);if(compatible)actions.append(btn('兼容播放 · 从头开始',()=>play(x,true),''))}
+ if(x.stream){const b=btn(x.p.t?'▶ 续播 '+seconds(x.p.t):'▶ 播放',()=>play(x),'primary');b.id='play';actions.prepend(b);if(compatible){actions.append(btn(x.p.t?'兼容续播 '+seconds(x.p.t):'兼容播放',()=>play(x,true),''));if(x.p.t)actions.append(btn('兼容播放 · 从头开始',()=>play(x,true,0),''))}}
  ribbon.append(name,actions)
  const versions=x.workId?items.filter(y=>y.workId===x.workId&&y.stream):[]
  if(versions.length>1){
@@ -541,12 +545,14 @@ document.addEventListener('keydown',e=>{
  }
 })
 let compatible=false,dispatchEnabled=false
-function play(x,convert=false){
+function play(x,convert=false,start=x.p.t){
  ready=false
- video.hidden=false;video.src=convert?'/api/v1/compatible/'+x.id:x.stream;lastWrite=Date.now()
+ const ms=Math.max(0,Math.floor((start||0)*1000))
+ compatOffset=convert?ms/1000:null
+ video.hidden=false;video.src=convert?'/api/v1/compatible/'+x.id+(ms?'?startMs='+ms:''):x.stream;lastWrite=Date.now()
  video.onloadedmetadata=()=>{
   if(!convert&&x.p.t>0&&x.p.t<video.duration)video.currentTime=x.p.t
-  ready=!convert
+  ready=true
  }
  video.play().catch(e=>{if(e.name!=='AbortError'&&current===x)msg('播放失败，请检查来源和格式')})
  video.focus();scrollTo(0,0)
@@ -583,6 +589,14 @@ async function queueUpdate(change){
    const r=await fetch('/api/v1/queue',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(change)})
    if(!r.ok){note.textContent=r.status===409?'编号重复或状态已更新，请重新打开。':'请检查编号和画质信息。';return}
    if(change.action==='add')$('candidate').reset()
+   if(change.action==='archive'||change.action==='undo'){
+    const snapshot=await fetch('/api/v1/library')
+    if(!snapshot.ok)throw Error()
+    const hidden=new Set((await snapshot.json()).filter(v=>v.recommendationExcluded).map(v=>v.id))
+    for(const x of items)x.recommendationExcluded=hidden.has(x.id)
+    await refreshRanking()
+    if(!central&&!current)rebuild(document.activeElement)
+   }
   }
   const response=await fetch('/api/v1/queue')
   if(!response.ok)throw Error()
@@ -590,7 +604,7 @@ async function queueUpdate(change){
   const planResponse=await fetch('/api/v1/plan')
   if(!planResponse.ok)throw Error()
   const sent=new Map()
-  if(dispatchEnabled){
+  {
    const result=await fetch('/api/v1/dispatch')
    if(!result.ok)throw Error()
    for(const record of await result.json())sent.set(record.id,record)
@@ -609,7 +623,14 @@ async function queueUpdate(change){
    if(plan)row.append(el('p','',(plan.blocked?'待补充来源':plan.target+' · '+plan.height+'p')+' · '+plan.reason))
    if(sent.has(x.id)){
     const record=sent.get(x.id)
-    row.append(el('p','',record.status==='accepted'?'接收端已受理，尚未确认完成':'派发结果未知，请在接收端核实，禁止重复发送'))
+    if(record.status!=='accepted')row.append(el('p','','派发结果未知，请在接收端核实，禁止重复发送'))
+    else if(record.ambiguous)row.append(el('p','','发现多个同名文件，请先核对版本'))
+    else if(record.mediaId){
+     const file=items.find(v=>v.id===record.mediaId&&v.name===record.target&&v.stream)
+     row.append(el('p','','片库中有同名文件，请核对内容。'+({like:'已喜欢',dislike:'已不喜欢'}[record.rating]||'')))
+     if(file)row.append(btn('查看并评价',e=>{$('candidates').close();detail(file,$('inbox'))}))
+     else row.append(btn('刷新片库',()=>location.reload()))
+    }else row.append(el('p','','接收端已受理，片库中尚未找到目标文件'))
    }else if(dispatchEnabled&&plan&&!plan.blocked){
     const send=btn('确认派发',async()=>{
      if(!confirm('向已配置的下载服务提交 '+plan.target+'？接收端可能立即执行。'))return

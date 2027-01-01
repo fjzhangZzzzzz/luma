@@ -228,6 +228,14 @@ func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		hidden, e := recommendationExclusions(db, items)
+		if e != nil {
+			w.WriteHeader(500)
+			return
+		}
+		for id := range hidden {
+			delete(states, id)
+		}
 		json.NewEncoder(w).Encode(rank(states))
 	})
 }

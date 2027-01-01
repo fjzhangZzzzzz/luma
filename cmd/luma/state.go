@@ -134,7 +134,7 @@ func stateAPI(mux *http.ServeMux, db *sql.DB) {
 			}
 			res, err = db.Exec("UPDATE media SET rating=?,reason=?"+scope, v.Rating, v.Reason, v.ID)
 		case "progress":
-			if v.T < 0 || v.D < v.T || v.D > 604800 {
+			if v.T < 0 || v.T > 604800 || (v.D != 0 && v.D < v.T) || v.D > 604800 {
 				w.WriteHeader(400)
 				return
 			}

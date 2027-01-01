@@ -23,19 +23,22 @@ type dispatchRequest struct {
 }
 
 func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) error {
-	if endpoint == "" && key == "" {
+	enabled := endpoint != "" || key != ""
+	if enabled {
+		if db == nil || !validDiscoveryURL(endpoint) || len(key) > 4096 || !regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`).MatchString(key) {
+			return errors.New("invalid dispatch configuration")
+		}
+		// SQLite reports an empty main filename for both temporary databases and
+		// memory databases, including URI forms. Neither can retain replay guards.
+		var file string
+		if db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&file) != nil || file == "" {
+			return errors.New("dispatch requires a persistent database")
+		}
+	}
+	if db == nil {
 		return nil
 	}
-	if !validDiscoveryURL(endpoint) || len(key) > 4096 || !regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`).MatchString(key) {
-		return errors.New("invalid dispatch configuration")
-	}
 	if e := initQueue(db); e != nil {
-		return e
-	}
-	_, e := db.Exec(`CREATE TABLE IF NOT EXISTS dispatch_outbox(
- candidate INTEGER PRIMARY KEY REFERENCES candidates(id),source_id TEXT NOT NULL UNIQUE,
- target TEXT NOT NULL UNIQUE,request_id TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('unknown','accepted')),at INTEGER NOT NULL)`)
-	if e != nil {
 		return e
 	}
 	mux.HandleFunc("GET /api/v1/dispatch", func(w http.ResponseWriter, r *http.Request) {
@@ -47,6 +50,7 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 		}
 		defer rows.Close()
 		type record struct {
+			acquisitionMatch
 			dispatchPayload
 			ID     int64  `json:"id"`
 			Status string `json:"status"`
@@ -65,9 +69,22 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 			w.WriteHeader(500)
 			return
 		}
+		matches, err := acquisitionIndex(db)
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		for i, v := range result {
+			if v.Status == "accepted" {
+				result[i].acquisitionMatch = matches[v.Target]
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(result)
 	})
+	if !enabled {
+		return nil
+	}
 	mux.HandleFunc("POST /api/v1/dispatch", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Header.Get("Content-Type") != "application/json" || len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != "http://127.0.0.1:18096" {
