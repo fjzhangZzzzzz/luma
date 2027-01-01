@@ -1,13 +1,30 @@
 package io.github.luma
 
 internal enum class LibraryFilter(val label: String) {
-    ALL("全部"), SUGGEST("推荐"), RESUME("继续观看"), FAVORITES("收藏"), LIKED("喜欢");
+    ALL("全部"), SUGGEST("推荐"), RESUME("继续观看"), FAVORITES("收藏"), LIKED("喜欢"), SERIES("剧集");
 
     fun matches(position: Double, duration: Double, favorite: Boolean, rating: String): Boolean = when (this) {
-        ALL -> true
+        ALL, SERIES -> true
         SUGGEST -> !favorite && rating.isEmpty()
         RESUME -> position > 0 && (duration <= 0 || position < duration)
         FAVORITES -> favorite
         LIKED -> rating == "like"
+    }
+}
+
+internal data class Episode(val series: String, val season: Int, val episode: Int, val title: String) {
+    val label: String
+        get() = listOfNotNull(
+            series,
+            if (season > 0) "第 ${season} 季" else null,
+            if (episode > 0) "第 ${episode} 集" else null,
+            title.takeIf { it.isNotBlank() && it != series }
+        ).joinToString(" · ")
+
+    fun matches(show: String?, number: Int?): Boolean =
+        (show == null || series == show) && (number == null || season == number)
+
+    companion object {
+        val order = compareBy(Episode::series, Episode::season, Episode::episode, Episode::title)
     }
 }

@@ -199,6 +199,8 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <label><input type="checkbox" name="story">剧情片</label>
 <label><input type="checkbox" name="subtitles">中文字幕</label></p>
 <button>添加候选</button></form>
+<form id="advise" hidden><label>本次偏好 <input maxlength="160" name="preference" placeholder="可选，例如偏好剧情片"></label>
+<p>发送至已配置的模型：最多 12 条待审片名、版本特征和本次偏好。仅生成建议。</p><button>确认发送并排序</button></form>
 <p role="status" id="queueNote"></p><div id="decisions"></div>
 </dialog>
 <dialog id="device"><form method="dialog"><h2>连接设备</h2>
@@ -217,12 +219,25 @@ const source=x=>x.source==='Local'?'本地':x.source==='NFO'?'仅资料':x.sourc
 const title=x=>x.series?[x.series,'S'+String(x.season||0).padStart(2,'0')+'E'+String(x.episode||0).padStart(2,'0'),x.title].filter(Boolean).join(' · '):x.title||x.name.replace(/\.[^.]+$/,'')
 const seconds=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
 const msg=t=>$('status').textContent=t
+let central=null,rankEpoch=0
+async function refreshRanking(){
+ const ticket=++rankEpoch
+ try{
+  const response=await fetch('/api/v1/recommendations')
+  if(!response.ok)throw Error()
+  const list=await response.json()
+  if(ticket!==rankEpoch||!Array.isArray(list))return
+  central=new Map(list.map(x=>[x.id,x]))
+  if(!current&&['home','suggest'].includes(page))rebuild(document.activeElement)
+ }catch{if(ticket===rankEpoch)central=null}
+}
 let queue=Promise.resolve(), lastWrite=0
 function write(action,x,fields={}){
  const body=JSON.stringify({action,id:x?.id,...fields})
  queue=queue.then(async()=>{
   const r=await fetch('/api/v1/state',{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive:true})
   if(!r.ok)throw Error()
+  if(action!=='progress'&&action!=='clear')refreshRanking()
  }).catch(()=>{$('warning').textContent='保存失败，请刷新后检查服务器记录。'})
  return queue
 }
@@ -391,7 +406,9 @@ let byID
 function render(){
  byID=new Map(items.map(x=>[x.id,x]))
  const grid=$('grid');grid.querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line));grid.replaceChildren();msg('')
- recommend(items)
+ if(central){
+  for(const x of items){const rank=central.get(x.id);x.score=rank?.score||0;x.why=rank?.why||[]}
+ }else recommend(items)
  for(const k of ['home','all','favorites'])$(k).setAttribute('aria-pressed',String(k===page))
  $('tools').hidden=page==='home'
  $('search').hidden=page!=='search'
@@ -536,6 +553,17 @@ $('clear').onclick=()=>{
 $('q').oninput=$('source').onchange=$('sort').onchange=render
 for(const k of ['home','all','favorites'])$(k).onclick=()=>go(k)
 $('find').onclick=()=>go('search')
+let advice=new Map()
+$('advise').onsubmit=async e=>{
+ e.preventDefault()
+ const submit=e.target.querySelector('button');submit.disabled=true
+ try{
+  const response=await fetch('/api/v1/advisor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true,preference:new FormData(e.target).get('preference')})})
+  if(!response.ok){$('queueNote').textContent=response.status===429?'已达到模型请求上限，请稍后再试':'无法取得模型建议，仍可手动审核。';return}
+  advice=new Map((await response.json()).map(row=>[row.id,row]))
+  await queueUpdate()
+ }catch{$('queueNote').textContent='未取得模型建议'}finally{submit.disabled=false}
+}
 async function queueUpdate(change){
  const note=$('queueNote'),root=$('decisions')
  note.textContent='正在处理…'
@@ -559,9 +587,13 @@ async function queueUpdate(change){
   const plans=new Map((await planResponse.json()||[]).map(p=>[p.code,p]))
   root.replaceChildren()
   note.textContent=rows.filter(x=>x.status==='pending').length+' 部待审核 · 共 '+rows.length+' 部'
+  const score=x=>x.status==='pending'?(advice.get(x.id)?.score??-1):-2
+  if(advice.size)rows.sort((a,b)=>score(b)-score(a))
   for(const x of rows){
    const row=el('section',''),state={approved:'已选入库',archived:'已选归档',pending:'待审核'}[x.status]
    row.append(el('strong','',[x.code,x.title,state].filter(Boolean).join(' · ')),el('p','muted',x.reason))
+   const hint=advice.get(x.id)
+   if(hint&&x.status==='pending')row.append(el('p','', '模型建议 '+hint.score+' · '+hint.why))
    const plan=plans.get(x.code)
    if(plan)row.append(el('p','',(plan.blocked?'待补充来源':plan.target+' · '+plan.height+'p')+' · '+plan.reason))
    if(sent.has(x.id)){
@@ -624,6 +656,7 @@ for(const id of ['link','unlink'])$(id).onclick=async()=>{
 async function load(){
  const [rows,states]=await Promise.all(['/api/v1/library','/api/v1/state'].map(async url=>{
   const r=await fetch(url);if(!r.ok)throw Error()
+  if(url==='/api/v1/library')$('advise').hidden=r.headers.get('X-Luma-Advisor')!=='1'
   if(url==='/api/v1/library')dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
   if(url==='/api/v1/library')compatible=r.headers.get('X-Luma-Compatible')==='1'
   return r.json()
@@ -634,7 +667,7 @@ async function load(){
   $('privacy').textContent='仅资料预览 · 反馈保存在本机'
  }else $('pair').hidden=location.protocol==='https:'
  $('signout').hidden=location.protocol!=='https:'
- items=rows;render()
+ items=rows;render();refreshRanking()
 }
 load().catch(()=>msg('目录加载失败，请刷新重试。'))
 </script>

@@ -109,3 +109,11 @@ Use Jellyfin Web v12.4 as the interaction and layout reference for future browsi
 - [Item details](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/apps/legacy/controllers/itemDetails/index.html) and [library styles](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/styles/librarybrowser.scss) guide the backdrop, overlapping poster, information ribbon and action placement.
 
 For visual review, check long titles, missing artwork, hover and keyboard actions, touch targets and shelf position after returning from details. Test narrow phones, tablets and desktop layouts. Use synthetic media for public screenshots and bug reports.
+
+## Recommendations and optional candidate advice
+
+Web and paired Android clients request `GET /api/v1/recommendations`. Ranking runs locally and uses explicit feedback. The clients can fall back to local scoring with older servers.
+
+For optional review on the loopback Web UI, set `-advisor-url` to a local chat completions endpoint and specify `-advisor-model`. Supply a key through `LUMA_ADVISOR_KEY` only when required. HTTPS endpoints require explicit `-allow-remote-advisor`. Leave these options unset for offline use.
+
+Each confirmed request can disclose up to 12 pending titles, their resolution, positional indexes and your preference text to the configured provider. Titles may identify your interests. The server caches results in SQLite and limits new requests to six per hour. Advice cannot approve, download or rename media. Review the queue manually before dispatch.

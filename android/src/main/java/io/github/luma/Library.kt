@@ -48,6 +48,9 @@ class Library : Activity() {
     private val images = Executors.newSingleThreadExecutor()
     @Volatile private var imagePage = 0
     private var reportedPage = -1
+    private var selectedSeries: String? = null
+    private var selectedSeason: Int? = null
+    private var episodeDialog: android.app.AlertDialog? = null
     private var reasonDialog: android.app.AlertDialog? = null
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
@@ -71,6 +74,9 @@ class Library : Activity() {
     private fun logout(expired: Boolean = false) {
         ++epoch
         reasonDialog?.dismiss()
+        episodeDialog?.dismiss()
+        selectedSeries = null
+        selectedSeason = null
         session.delete()
         server = null
         token = ""
@@ -110,8 +116,9 @@ class Library : Activity() {
         val bearer = token
         val c = checkNotNull(server).open(path)
         try {
-            c.connectTimeout = 4000
-            c.readTimeout = 6000
+            val optional = path == "/api/v1/recommendations"
+            c.connectTimeout = if (optional) 1500 else 4000
+            c.readTimeout = if (optional) 1500 else 6000
             if (path == "/api/v1/pair") {
                 c.requestMethod = "POST"
                 c.setRequestProperty("X-Luma-Pair", "start")
@@ -122,7 +129,7 @@ class Library : Activity() {
                 c.outputStream.use { it.write(body.toString().toByteArray()) }
             }
             if (c.responseCode == 401 && path.endsWith("/linked")) return "pending"
-            if (c.responseCode == 401 && path != "/api/v1/pair") unauthorized(bearer)
+            if (!optional && c.responseCode == 401 && path != "/api/v1/pair") unauthorized(bearer)
             check(c.responseCode in 200..299)
             return c.inputStream.bufferedReader().use { it.readText() }
         } finally { c.disconnect() }
@@ -331,8 +338,15 @@ class Library : Activity() {
             val states = JSONObject(request("/api/v1/state"))
             val items = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
                 .filter { it.optString("id").matches(MEDIA_ID) && states.optJSONObject(it.getString("id")) != null }
-            fun titleOf(item: JSONObject) = item.optString("title").ifBlank { item.optString("name", "未命名") }
+            fun nameOf(item: JSONObject) = item.optString("title").ifBlank { item.optString("name", "未命名") }
             val byId = items.associateBy { it.getString("id") }
+            val episodes = byId.filterValues { it.optString("series").isNotBlank() }.mapValues { (_, item) ->
+                Episode(item.getString("series").trim(), item.optInt("season"), item.optInt("episode"), nameOf(item))
+            }
+            val shows = episodes.values.groupBy { it.series }.mapValues { (_, list) ->
+                list.map { it.season }.distinct().sorted()
+            }.toSortedMap()
+            fun titleOf(item: JSONObject) = episodes[item.getString("id")]?.label ?: nameOf(item)
             // Only the serial worker reads or changes this profile.
             val profile = items.map { item ->
                 val id = item.getString("id")
@@ -340,17 +354,21 @@ class Library : Activity() {
                 PreferenceItem(id, titleOf(item), item.tags("actors"), item.tags("genres"),
                     state.optBoolean("favorite"), state.optString("rating"), state.optString("reason"))
             }.associateByTo(linkedMapOf()) { it.id }
-            var ranked = suggestions(profile.values.toList())
+            fun rank() = recommendations(profile) { request("/api/v1/recommendations") }
+            var ranked = rank()
             runOnUiThread {
                 if (ticket != epoch || isDestroyed) return@runOnUiThread
                 if (firstHome && ranked.isNotEmpty()) filter = LibraryFilter.SUGGEST
                 firstHome = false
+                if (selectedSeries?.let { it !in shows } == true) selectedSeries = null
+                if (selectedSeason !in selectedSeries?.let { shows[it] }.orEmpty()) selectedSeason = null
+                if (shows.isEmpty() && filter == LibraryFilter.SERIES) filter = LibraryFilter.ALL
                 val hint = "Luma · ${rows.length()} 部 · 再按已选评价可撤销"
                 note.text = hint
                 val restore = playing
                 playing = ""
                 val search = EditText(this).apply {
-                    this.hint = "搜索片名"
+                    this.hint = "搜索片名或剧名"
                     setSingleLine()
                     setText(query)
                     imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
@@ -359,6 +377,30 @@ class Library : Activity() {
                 fun page(number: Int, focusId: String = "") {
                     imagePage++
                     results.removeAllViews()
+                    if (filter == LibraryFilter.SERIES) {
+                        val selectors = LinearLayout(this)
+                        val choices = shows.keys.toList()
+                        selectors.addView(button(selectedSeries ?: "全部剧集") {
+                            episodeDialog = android.app.AlertDialog.Builder(this)
+                                .setTitle("选择剧集")
+                                .setItems((listOf("全部剧集") + choices).toTypedArray()) { _, index ->
+                                    selectedSeries = choices.getOrNull(index - 1)
+                                    selectedSeason = null
+                                    page(0)
+                                }.show()
+                        }, LinearLayout.LayoutParams(0, -2, 1f))
+                        val seasons = selectedSeries?.let { shows[it] }.orEmpty()
+                        fun seasonLabel(n: Int) = if (n > 0) "第 $n 季" else "特别篇或未分季"
+                        if (seasons.isNotEmpty()) selectors.addView(button(selectedSeason?.let(::seasonLabel) ?: "全部季") {
+                            episodeDialog = android.app.AlertDialog.Builder(this)
+                                .setTitle("选择季")
+                                .setItems((listOf("全部季") + seasons.map(::seasonLabel)).toTypedArray()) { _, index ->
+                                    selectedSeason = seasons.getOrNull(index - 1)
+                                    page(0)
+                                }.show()
+                        })
+                        results.addView(selectors)
+                    }
                     val matching = items.filter { item ->
                         val state = states.getJSONObject(item.getString("id"))
                         titleOf(item).contains(query, ignoreCase = true) &&
@@ -371,6 +413,9 @@ class Library : Activity() {
                     val filtered = when (filter) {
                         LibraryFilter.RESUME -> matching.sortedByDescending { states.getJSONObject(it.getString("id")).optLong("at") }
                         LibraryFilter.SUGGEST -> picks.mapNotNull { byId[it.id] }
+                        LibraryFilter.SERIES -> matching.filter { item ->
+                            episodes[item.getString("id")]?.matches(selectedSeries, selectedSeason) == true
+                        }.sortedWith(compareBy(Episode.order) { episodes.getValue(it.getString("id")) })
                         else -> matching
                     }
                     if (picks.isNotEmpty()) results.addView(TextView(this).apply {
@@ -405,7 +450,7 @@ class Library : Activity() {
                         val row = LinearLayout(this).apply {
                             if (!television) orientation = LinearLayout.VERTICAL
                         }
-                        val why = picks.firstOrNull { it.id == id }?.reasons?.take(2)?.joinToString(" / ")
+                        val why = picks.firstOrNull { it.id == id }?.reasons?.joinToString(" / ")?.ifBlank { null }
                         val label = (if (pos > 0) "续播 ${pos.toInt()}s · " else "播放 · ") + title
                         val start = button(if (why == null) label else "$label\n$why") {
                             play(id, title, (pos * 1000).toLong())
@@ -480,7 +525,7 @@ class Library : Activity() {
                                     "reason-only" -> before.copy(reason = choice)
                                     else -> before.copy(rating = next)
                                 }
-                                val updated = suggestions(profile.values.toList())
+                                val updated = rank()
                                 runOnUiThread saved@{
                                     if (ticket != epoch || isDestroyed) return@saved
                                     saving = false
@@ -536,13 +581,14 @@ class Library : Activity() {
                 }
                 search.setOnEditorActionListener { _, _, _ -> find(); true }
                 val tabs = LinearLayout(this)
+                val options = LibraryFilter.entries.filter { it != LibraryFilter.SERIES || shows.isNotEmpty() }
                 fun markFilter() {
-                    LibraryFilter.entries.forEachIndexed { i, option ->
+                    options.forEachIndexed { i, option ->
                         val control = tabs.getChildAt(i) as Button
                         control.text = if (filter == option) "✓ ${option.label}" else option.label
                     }
                 }
-                LibraryFilter.entries.forEach { option ->
+                options.forEach { option ->
                     val tab = button(option.label) {
                         filter = option
                         markFilter()
@@ -730,6 +776,7 @@ class Library : Activity() {
         epoch++
         handler.removeCallbacksAndMessages(null)
         reasonDialog?.dismiss()
+        episodeDialog?.dismiss()
         images.shutdownNow()
         worker.shutdown()
         super.onDestroy()

@@ -27,15 +27,15 @@ The first usable release should let someone find a title, play it, switch device
 
 ## 3. Learning from feedback
 
-**Today** · The Web client learns from actors, genres and explicit story votes. Android shares actor and genre scoring. Plot translation is opt-in and cached. The latest rating and reason are persisted. The preview and playback databases remain separate.
+**Today** · Web and Android share server rankings based on actor, genre and explicit story feedback, with local fallbacks. Plot translation is opt-in and cached. The latest rating and reason are persisted. The preview and playback databases remain separate.
 
-**Next** · Serve recommendations centrally. Store explicit feedback separately from inferred signals and technical issues. Add opt-in translation and structured metadata enrichment with source, model, cost limits and cache invalidation. Keep raw descriptions and source-specific scores and vote counts. Keep the library usable offline.
+**Next** · Store explicit feedback separately from inferred signals and technical issues. Add opt-in translation and structured metadata enrichment with source, model, cost limits and cache invalidation. Keep raw descriptions and source-specific scores and vote counts. Keep the library usable offline.
 
 **Acceptance** · The same profile sees consistent reasons across clients. A subtitle complaint never penalizes cast or genre. Correcting a vote changes the next ranking. Measure likes per rated suggestion, recurring dismissals and discovery of new titles. Report sample sizes.
 
 ## 4. Discovery and acquisition
 
-**Today** · Optional local or HTTPS feeds populate a review queue. Quality rules and declared versions produce a proposed selection and filename. Approval and undo are audited. No provider download or file mutation runs automatically.
+**Today** · Optional local or HTTPS feeds populate a review queue. Quality rules and declared versions produce a proposed selection and filename. Approval and undo are audited. Optional candidate advice is review-only. No provider download or file mutation runs automatically.
 
 **Next** · Add permitted catalog providers, candidates without files, explainable shortlists, authorized acquisition, preview storage and explicit keep, archive or upgrade actions. Treat the agent as a planner with scoped tools. Enforce quotas, deduplication, approval boundaries and a durable operation history outside the model.
 
@@ -45,6 +45,6 @@ The first usable release should let someone find a title, play it, switch device
 
 **Today** · Source builds include a release Android client and offline server archive tooling. The restoration drill checks indexing, playback state, ratings and revoked access. Distribution inventory is tracked separately.
 
-**Next** · Complete dependency and license review before distribution, add clean-build checks, versioned migrations, backup and restore, a guided setup, container packaging and signed clients.
+**Next** · Automate clean-build checks, verify upgrades across releases and guide first-time setup. Exercise restore on each target architecture.
 
 **Acceptance** · A new installation can be configured without private infrastructure. Upgrade and restore preserve library mappings, permissions and feedback. Test recovery with no external model available.

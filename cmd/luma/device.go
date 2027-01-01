@@ -243,7 +243,8 @@ func (p *pairing) device(next http.Handler) http.Handler {
 		}
 		endpoint := strings.TrimPrefix(r.URL.Path, "/api/v1/")
 		group, _, _ := strings.Cut(endpoint, "/")
-		if path.Clean(r.URL.Path) != r.URL.Path || r.URL.RawPath != "" || (endpoint != "library" && endpoint != "state" && group != "media" && group != "poster" && group != "backdrop") {
+		allowed := endpoint == "library" || endpoint == "state" || group == "media" || group == "poster" || group == "backdrop" || (endpoint == "recommendations" && r.Method == "GET")
+		if path.Clean(r.URL.Path) != r.URL.Path || r.URL.RawPath != "" || !allowed {
 			w.WriteHeader(403)
 			return
 		}

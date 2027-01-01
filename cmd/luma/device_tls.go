@@ -86,6 +86,9 @@ func deviceRoute(r *http.Request) bool {
 	case "POST":
 		return endpoint == "pair" || endpoint == "state" || endpoint == "linked"
 	case "GET", "HEAD":
+		if endpoint == "recommendations" {
+			return r.Method == "GET"
+		}
 		if endpoint == "library" || endpoint == "state" || endpoint == "linked" {
 			return true
 		}
