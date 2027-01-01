@@ -19,23 +19,32 @@ type state struct {
 }
 
 func openStore(file string, items []item) (*sql.DB, error) {
+	return openScopedStore(file, items, false)
+}
+func openScopedStore(file string, items []item, private bool) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", file)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if err = indexLibrary(db, items); err != nil {
+	if err = indexScopedLibrary(db, items, private); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return db, nil
 }
 func indexLibrary(db *sql.DB, items []item) error {
+	return indexScopedLibrary(db, items, false)
+}
+func indexScopedLibrary(db *sql.DB, items []item, private bool) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err = checkLibraryScope(tx, private); err != nil {
+		return err
+	}
 	_, err = tx.Exec(`CREATE TABLE IF NOT EXISTS media(
  id TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL,
  favorite INTEGER NOT NULL DEFAULT 0, rating TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '',

@@ -1,0 +1,78 @@
+package main
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"path/filepath"
+	"strings"
+)
+
+const privateFolder = ".luma-private"
+
+var errPrivateScope = errors.New("incompatible library scope")
+
+// The reserved directory is skipped by ordinary recursive scans. Also reject
+// explicit roots inside it, including aliases via symlinks.
+func privatePath(name string) (bool, error) {
+	abs, err := filepath.Abs(name)
+	if err != nil {
+		return false, err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return false, err
+	}
+	for _, p := range []string{abs, resolved} {
+		for {
+			if strings.EqualFold(filepath.Base(p), privateFolder) {
+				return true, nil
+			}
+			parent := filepath.Dir(p)
+			if parent == p {
+				break
+			}
+			p = parent
+		}
+	}
+	return false, nil
+}
+
+func validPrivateRoot(folder, db string) bool {
+	if !filepath.IsAbs(folder) || !filepath.IsAbs(db) || strings.ContainsAny(db, "?#") {
+		return false
+	}
+	dir, err := filepath.EvalSymlinks(folder)
+	return err == nil && filepath.Base(dir) == privateFolder && filepath.Base(filepath.Clean(folder)) == privateFolder
+}
+
+// Check the binding in the same transaction that indexes the library. A
+// restored private database must not become a family database on the next run.
+func checkLibraryScope(tx *sql.Tx, private bool) error {
+	var marked, used bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='private_library'),
+ EXISTS(SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%')`).Scan(&marked, &used); err != nil {
+		return err
+	}
+	if marked == private {
+		return nil
+	}
+	if !private || used {
+		return errPrivateScope
+	}
+	_, err := tx.Exec("CREATE TABLE private_library(id INTEGER PRIMARY KEY)")
+	return err
+}
+
+func privateLibraryUI(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !localAdminRequest(r) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/api/v1/library" {
+			w.Header().Set("X-Luma-Private", "1")
+		}
+		next.ServeHTTP(w, r)
+	})
+}

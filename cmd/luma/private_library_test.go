@@ -1,0 +1,98 @@
+package main
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestPrivateLibraryRestore(t *testing.T) {
+	dir := t.TempDir()
+	private := filepath.Join(dir, "private.db")
+	family := filepath.Join(dir, "family.db")
+	items := []item{{ID: "one", Name: "fixture.mp4", Source: "Local"}}
+	shared, err := openStore(family, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared.Close()
+	if other, e := openScopedStore(family, items, true); !errors.Is(e, errPrivateScope) || other != nil {
+		t.Fatal("family database accepted")
+	}
+	db, err := openScopedStore(private, items, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec("UPDATE media SET favorite=1,rating='like',position=12,duration=30"); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(indexLibrary(db, nil), errPrivateScope) {
+		t.Fatal("family rescan allowed")
+	}
+	if err = indexScopedLibrary(db, items, true); err != nil {
+		t.Fatal(err)
+	}
+	backupRun(t, "backup", "-db", private, "-out", filepath.Join(dir, "backup"))
+	backupRun(t, "restore", "-from", filepath.Join(dir, "backup"), "-out", filepath.Join(dir, "restore"))
+	db.Close()
+	for _, file := range []string{private, filepath.Join(dir, "restore", snapshotName)} {
+		if other, e := openStore(file, nil); !errors.Is(e, errPrivateScope) || other != nil {
+			t.Fatal("private database accepted")
+		}
+		restored, e := openScopedStore(file, items, true)
+		if e != nil {
+			t.Fatal(e)
+		}
+		states, e := readStates(restored)
+		restored.Close()
+		if e != nil || !states["one"].Favorite || states["one"].Rating != "like" || states["one"].T != 12 {
+			t.Fatal("private feedback lost", e)
+		}
+	}
+}
+
+func TestPrivateLibraryBoundary(t *testing.T) {
+	parent := t.TempDir()
+	folder := filepath.Join(parent, privateFolder)
+	sub := filepath.Join(folder, "sub")
+	if err := os.MkdirAll(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "fixture.mp4"), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(parent, "test.db")
+	if !validPrivateRoot(folder, db) || validPrivateRoot(parent, db) || validPrivateRoot(folder, ":memory:") {
+		t.Fatal("root validation")
+	}
+	for _, dir := range []string{folder, sub} {
+		if reserved, e := privatePath(dir); e != nil || !reserved {
+			t.Fatal("unprotected root")
+		}
+	}
+	root, e := os.OpenRoot(parent)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	if rows, err := local(root, true); err != nil || len(rows) != 0 {
+		t.Fatal("private media found by family scan")
+	}
+	h := privateLibraryUI(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	for _, tc := range []struct {
+		addr string
+		want int
+	}{{"127.0.0.1:9000", 204}, {"192.0.2.2:9000", 403}} {
+		r := httptest.NewRequest("GET", "http://127.0.0.1:18096/api/v1/library", nil)
+		r.RemoteAddr = tc.addr
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.want || (w.Header().Get("X-Luma-Private") == "1") != (tc.want == 204) {
+			t.Fatal("private UI boundary")
+		}
+	}
+}

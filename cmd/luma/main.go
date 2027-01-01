@@ -407,6 +407,7 @@ func main() {
 	stageBase := flag.String("staging-openlist", "", "read-only OpenList origin for loopback staging")
 	stageDir := flag.String("staging-dir", "", "isolated OpenList delivery directory")
 	stagePath := flag.String("staging", "", "dedicated read-only folder for loopback review of accepted deliveries")
+	privateLibrary := flag.Bool("private-library", false, "dedicated loopback library with separate database and .luma-private root")
 	folder := flag.String("local", "", "local media folder")
 	base := flag.String("openlist", "", "OpenList origin without trailing slash")
 	dir := flag.String("dir", "", "OpenList folder")
@@ -460,6 +461,19 @@ func main() {
 	var rules ratingRules
 	flag.Var(&rules, "rating-rule", "allow 720p for new feed ratings meeting SOURCE:SCORE:VOTES (repeat per source)")
 	flag.Parse()
+	if *privateLibrary {
+		if !validPrivateRoot(*folder, *dbPath) || *tv || *containerHTTP || *secureAddr != "" || *secureHost != "" || *cert != "" || *keyFile != "" || *base != "" || *strmRoot != "" || *nfo != "" || *webPort == 18096 {
+			log.Fatal("Private mode requires a dedicated absolute .luma-private folder, absolute database, separate web port and no sharing")
+		}
+	} else {
+		for _, dir := range []string{*folder, *strmRoot, *nfo, *art, *catalogRoot} {
+			if dir != "" {
+				if reserved, err := privatePath(dir); err != nil || reserved {
+					log.Fatal("Cannot use this directory in a family library")
+				}
+			}
+		}
+	}
 	var coverRoot *os.Root
 	if *coverURL != "" && (!validDiscoveryURL(*coverURL) || *containerHTTP || *indexOnly) {
 		log.Fatal("Invalid private candidate cover source")
@@ -668,7 +682,7 @@ func main() {
 		}
 		*dbPath = filepath.Join(dir, "library.sqlite")
 	}
-	db, e := openStore(*dbPath, items)
+	db, e := openScopedStore(*dbPath, items, *privateLibrary)
 	if e != nil {
 		log.Fatal("Cannot initialize library database")
 	}
@@ -762,7 +776,7 @@ func main() {
 				log.Print("Translation cache unavailable")
 			}
 			candidate := mediaServer(next, db, *ffmpeg, *dispatchURL, dispatchKey)
-			if indexLibrary(db, next) != nil {
+			if indexScopedLibrary(db, next, *privateLibrary) != nil {
 				return false
 			}
 			live.Store(&candidate)
@@ -860,6 +874,9 @@ func main() {
 				handler = stagingImport(handler, db, stage, localRoot, *importLimit, refresh)
 			}
 		}
+	}
+	if *privateLibrary {
+		handler = privateLibraryUI(handler)
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", *webPort)
 	log.Print("http://" + addr)
