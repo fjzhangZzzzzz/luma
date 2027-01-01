@@ -61,6 +61,18 @@ class Probe : Activity() {
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 64, 32, 48)
+            if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
+                assets.list("").orEmpty().contains("fixture-url.txt")) {
+                val testUri = Uri.parse(assets.open("fixture-url.txt").bufferedReader().use { it.readText().trim() })
+                addView(Button(this@Probe).apply {
+                    text = "局域网测试 · 4K"
+                    setOnClickListener {
+                        media = null
+                        generation++
+                        runCase(listOf("lan-4k"), 0, generation, testUri)
+                    }
+                })
+            }
             val clips = assets.list("").orEmpty().filter { it.startsWith("probe-") && (it.endsWith(".mp4") || it == "probe-dual.mkv") }.sorted()
             if (clips.isNotEmpty()) addView(Button(this@Probe).apply {
                 text = "连续测试 · 1080p / 4K · 有低音量测试音"
@@ -90,7 +102,7 @@ class Probe : Activity() {
 
     private var generation = 0
 
-    private fun runCase(files: List<String>, index: Int, token: Int) {
+    private fun runCase(files: List<String>, index: Int, token: Int, fixture: Uri? = null) {
         if (token != generation) return
         screen.player?.release()
         screen.player = null
@@ -171,7 +183,7 @@ class Probe : Activity() {
         val sub = MediaItem.SubtitleConfiguration.Builder(Uri.parse(
             if (dual) "asset:///probe-zh.ass" else "asset:///probe-cues.srt"))
             .setMimeType(if (dual) "text/x-ssa" else "application/x-subrip").setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT).build()
-        p.setMediaItem(MediaItem.Builder().setUri("asset:///$file").setSubtitleConfigurations(listOf(sub)).build())
+        p.setMediaItem(MediaItem.Builder().setUri(fixture ?: Uri.parse("asset:///$file")).setSubtitleConfigurations(listOf(sub)).build())
         screen.postDelayed({ finish("timeout") }, 18000)
         p.prepare()
         p.play()

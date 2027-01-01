@@ -53,3 +53,9 @@ Run `pwsh -File android/fixtures.ps1` with FFmpeg on PATH (libx264, libx265 and 
 The MKV uses English and Chinese track labels for two different test tones. At the seek, the player requests Chinese audio and checks the active Chinese ASS cue. The languages field shows decoder formats before the switch and at the end. The LumaProbe log reports first-frame and post-seek frame latency in milliseconds (-1 means unobserved), subtitle cue delivery, rendered audio buffers, video frames and dropped frames. Verify sound and visible captions separately. These short SDR fixtures do not test HDR output, sustained throughput or multichannel passthrough.
 
 The matrix uses the experimental Media3 legacy text decoder for sidecar SRT. Default extraction lost the second cue when seeking into an active subtitle on a test TV. Recheck both paths when upgrading Media3. The fixture test records cue delivery, not pixel-level display.
+
+### Optional LAN fixture
+
+Only on a trusted private test network, run `go run ./cmd/fixture -bind HOST_IPV4 -device TV_IPV4` from the repository root. The process binds an ephemeral port for five minutes and serves only the generated 4K clip. It checks the source address and a random path. This is cleartext test traffic and unsuitable for personal media.
+
+For a temporary debug build, save the printed URL in android/src/debug/assets/fixture-url.txt and allow only the test host alongside loopback in the debug network security XML. Keep both changes private. Build, install and select the LAN test before expiry. The SRT sidecar stays local. Stop the process, remove the URL file, restore the XML and rebuild before sharing an APK.

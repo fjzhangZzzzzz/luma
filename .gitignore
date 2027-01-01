@@ -16,3 +16,4 @@ android/.kotlin/
 android/src/debug/assets/Luma-720p.mp4
 build-tools-local/
 android/src/debug/assets/probe-*
+android/src/debug/assets/fixture-url.txt
