@@ -35,6 +35,15 @@ func discover(ctx context.Context, db *sql.DB, endpoint string, rules ...ratingR
 	if endpoint == "" {
 		return nil
 	}
+	return fetchSubscription(ctx, endpoint, func(data []byte) error {
+		if err := initQueue(db); err != nil {
+			return err
+		}
+		return importFeed(db, data, rules...)
+	})
+}
+
+func fetchSubscription(ctx context.Context, endpoint string, apply func([]byte) error) error {
 	if !validDiscoveryURL(endpoint) {
 		return errDiscovery
 	}
@@ -76,7 +85,7 @@ func discover(ctx context.Context, db *sql.DB, endpoint string, rules ...ratingR
 		if e != nil || len(data) > maxDiscoveryBytes || ctx.Err() != nil {
 			return errDiscovery
 		}
-		if initQueue(db) != nil || importFeed(db, data, rules...) != nil {
+		if apply(data) != nil {
 			return errDiscovery
 		}
 		return nil

@@ -271,6 +271,8 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <dialog id="candidates">
 <form method="dialog"><button style="float:right">关闭</button><h2>候选审核</h2></form>
 <p class="muted">选择入库只记录决定。派发需另行确认。</p>
+<button id="rescan" type="button" hidden>重新扫描本地片库</button>
+<span id="rescanStatus" role="status"></span>
 <form id="candidate">
 <input required name="code" maxlength="64" placeholder="作品编号" aria-label="作品编号">
 <input name="title" placeholder="片名" aria-label="片名">
@@ -1050,7 +1052,7 @@ async function queueUpdate(change){
    }
    row.append(candidateDetails(x.id))
    const plan=plans.get(x.code)
-   if(plan)row.append(el('p','',(plan.blocked?'待补充来源':plan.target+' · '+plan.height+'p')+' · '+plan.reason))
+   if(plan)row.append(el('p','',(plan.blocked?'待补充来源':plan.target+' · '+plan.height+'p · '+(plan.subtitles?'中文字幕':'未标注中文字幕'))+' · '+plan.reason))
    if(sent.has(x.id)){
     const record=sent.get(x.id)
     if(record.status!=='accepted'){
@@ -1068,12 +1070,12 @@ async function queueUpdate(change){
     }
    }else if(dispatchEnabled&&plan&&!plan.blocked){
     const send=btn('确认派发',async()=>{
-     if(!confirm('向已配置的下载服务提交 '+plan.target+'？接收端可能立即执行。'))return
+     if(!confirm('向已配置的下载服务提交 '+plan.target+'（'+plan.height+'p，'+(plan.subtitles?'中文字幕':'未标注中文字幕')+'）？接收端可能立即执行。'))return
      send.disabled=true
      try{
-      const r=await fetch('/api/v1/dispatch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:x.id,sourceId:plan.sourceId,target:plan.target,confirm:true})})
+      const r=await fetch('/api/v1/dispatch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:x.id,sourceId:plan.sourceId,target:plan.target,revision:plan.revision,confirm:true})})
       await queueUpdate()
-      if(!r.ok)note.textContent='派发未确认，请检查状态和接收端。'
+      if(!r.ok)note.textContent=r.status===409?'计划已更新或已有派发记录，请重新核对。':'派发未确认，请检查状态和接收端。'
      }catch{note.textContent='结果未知，请重新打开核对。'}
     })
     row.append(send)
@@ -1090,6 +1092,28 @@ $('candidates').onclose=()=>{
  for(const input of $('decisions').querySelectorAll('[name=receipt]'))input.value=''
 }
 $('inbox').onclick=()=>{clearAdvice();$('decisions').replaceChildren();$('candidates').showModal();queueUpdate()}
+$('rescan').onclick=async()=>{
+ const button=$('rescan'),status=$('rescanStatus')
+ if(button.hidden||button.disabled||current||!$('candidates').open)return
+ button.disabled=true
+ status.textContent='正在扫描本地片库…'
+ try{
+  const response=await fetch('/api/v1/library/rescan',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',redirect:'error'})
+  if(response.status!==204)throw Error()
+ }catch{
+  status.textContent='未能确认扫描结果，请检查片库状态。'
+  button.disabled=false
+  return
+ }
+ // Do not interrupt playback if the user left the dialog during the scan.
+ if(current||!$('candidates').open){
+  status.textContent='扫描已完成，请刷新页面查看最新片库。'
+  button.disabled=false
+  return
+ }
+ history.replaceState({reopenCandidates:true},'')
+ location.reload()
+}
 $('candidate').onsubmit=e=>{
  e.preventDefault()
  const f=new FormData(e.target)
@@ -1355,6 +1379,7 @@ function initInsights(){
 async function load(){
  const [rows,states]=await Promise.all(['/api/v1/library','/api/v1/state'].map(async url=>{
   const r=await fetch(url);if(!r.ok)throw Error()
+  if(url==='/api/v1/library')$('rescan').hidden=r.headers.get('X-Luma-Local-Rescan')!=='1'
   if(url==='/api/v1/library')insightAvailable=r.headers.get('X-Luma-Insights')==='1'
   if(url==='/api/v1/library')guestEnabled=r.headers.get('X-Luma-Guest')==='1'
   if(url==='/api/v1/library')$('advise').hidden=r.headers.get('X-Luma-Advisor')!=='1'
@@ -1369,6 +1394,10 @@ async function load(){
  }else $('pair').hidden=location.protocol==='https:'
  $('signout').hidden=location.protocol!=='https:'
  items=rows;render();refreshRanking()
+ if(history.state?.reopenCandidates){
+  history.replaceState(null,'')
+  $('inbox').click()
+ }
  if(insightAvailable)initInsights()
 }
 load().catch(()=>msg('目录加载失败，请刷新重试。'))

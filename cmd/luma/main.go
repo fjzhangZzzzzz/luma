@@ -373,6 +373,7 @@ func main() {
 			os.Args = append([]string{os.Args[0]}, args...)
 		}
 	}
+	localRescan := flag.Bool("local-rescan", false, "enable loopback-only manual refresh of a dedicated local library")
 	folder := flag.String("local", "", "local media folder")
 	base := flag.String("openlist", "", "OpenList origin without trailing slash")
 	dir := flag.String("dir", "", "OpenList folder")
@@ -391,6 +392,7 @@ func main() {
 	ffmpeg := flag.String("ffmpeg", "", "absolute path to a trusted ffmpeg for optional web compatibility playback")
 	catalogRoot := flag.String("catalog", "", "private STRM metadata and artwork directory")
 	feeds := flag.String("feeds", "", "private candidate JSON directory imported at startup")
+	versionsURL := flag.String("versions-url", "", "trusted JSON version inventory subscription; alternative to -versions")
 	versions := flag.String("versions", "", "local version inventory for preview only")
 	endpoint := flag.String("translate-url", "", "optional chat completions endpoint")
 	model := flag.String("translate-model", "", "translation model")
@@ -429,7 +431,7 @@ func main() {
 			log.Fatal("Use -relink-list or both media IDs")
 		}
 	}
-	if *indexOnly && (*base != "" || *feedURL != "" || *endpoint != "" || *dispatchURL != "" || *advisorURL != "") {
+	if *indexOnly && (*base != "" || *versionsURL != "" || *feedURL != "" || *endpoint != "" || *dispatchURL != "" || *advisorURL != "") {
 		log.Fatal("Offline indexing excludes network providers. Use local media, NFO or mounted STRM only.")
 	}
 	dispatchKey := ""
@@ -440,10 +442,16 @@ func main() {
 	if mobileTLS && (!*tv || *indexOnly || *containerHTTP) {
 		log.Fatal("Use -tv for private device TLS without container or index-only mode")
 	}
+	if *localRescan && (*folder == "" || *base != "" || *strmRoot != "" || *indexOnly || *containerHTTP || *nfo != "") {
+		log.Fatal("Local refresh requires a dedicated local library and loopback administration")
+	}
 	if *rescan != 0 && (*strmRoot == "" || *folder != "" || *base != "" || *indexOnly || *rescan < 5*time.Minute) {
 		log.Fatal("Invalid STRM refresh interval or sources")
 	}
-	if *every != 0 && (*feedURL == "" || *every < 15*time.Minute || *indexOnly) {
+	if *versionsURL != "" && (*versions != "" || !validDiscoveryURL(*versionsURL)) {
+		log.Fatal("Use one valid version inventory source")
+	}
+	if *every != 0 && ((*feedURL == "" && *versionsURL == "") || *every < 15*time.Minute || *indexOnly) {
 		log.Fatal("Invalid subscription interval")
 	}
 	if *candidateLimit < 0 || *candidateLimit > 60 || (*candidateLimit > 0 && (*endpoint == "" || *containerHTTP)) {
@@ -515,6 +523,7 @@ func main() {
 			*dbPath = ":memory:"
 		}
 	}
+	var localRoot *os.Root
 	if *folder != "" {
 		abs, e := filepath.Abs(*folder)
 		if e != nil {
@@ -525,6 +534,7 @@ func main() {
 			log.Fatal("Cannot open media folder")
 		}
 		defer root.Close()
+		localRoot = root
 		more, e := local(root, *recursive)
 		items = append(items, more...)
 		if e != nil {
@@ -594,8 +604,11 @@ func main() {
 	if translateCatalog(context.Background(), db, items, *endpoint, *model, os.Getenv("LUMA_TRANSLATE_KEY"), *limit) != nil {
 		log.Print("Translation incomplete; keeping original plot where needed")
 	}
-	if *feedURL != "" {
+	if *feedURL != "" || *versionsURL != "" {
 		poll := func() {
+			if *versionsURL != "" && refreshVersions(context.Background(), db, *versionsURL) != nil {
+				log.Print("Version inventory unavailable; check provider before dispatch")
+			}
 			if discover(context.Background(), db, *feedURL, rules...) != nil {
 				log.Print("Candidate discovery failed; existing decisions preserved")
 			}
@@ -615,32 +628,45 @@ func main() {
 		return
 	}
 	handler := mediaServer(items, db, *ffmpeg, *dispatchURL, dispatchKey)
-	if *rescan > 0 {
+	var refresh func() bool
+	if *rescan > 0 || *localRescan {
 		var live atomic.Pointer[http.Handler]
 		// Keep the initial interface separate from the wrapper below.
 		initial := handler
 		live.Store(&initial)
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*live.Load()).ServeHTTP(w, r) })
-		go func() {
-			ticker := time.NewTicker(*rescan)
-			defer ticker.Stop()
-			for range ticker.C {
-				next, err := scanMounted(*strmRoot, *strmOrigin, *strmPrefix, *catalogRoot)
-				if err != nil {
-					log.Print("STRM scan incomplete; previous library retained")
-					continue
-				}
-				if translateCatalog(context.Background(), db, next, *endpoint, *model, "", 0) != nil {
-					log.Print("Translation cache unavailable")
-				}
-				candidate := mediaServer(next, db, *ffmpeg, *dispatchURL, dispatchKey)
-				if indexLibrary(db, next) != nil {
-					log.Print("STRM index unchanged")
-					continue
-				}
-				live.Store(&candidate)
+		refresh = func() bool {
+			var next []item
+			var err error
+			if *localRescan {
+				next, err = local(localRoot, *recursive)
+			} else {
+				next, err = scanMounted(*strmRoot, *strmOrigin, *strmPrefix, *catalogRoot)
 			}
-		}()
+			if err != nil || len(next) == 0 {
+				return false
+			}
+			if translateCatalog(context.Background(), db, next, *endpoint, *model, "", 0) != nil {
+				log.Print("Translation cache unavailable")
+			}
+			candidate := mediaServer(next, db, *ffmpeg, *dispatchURL, dispatchKey)
+			if indexLibrary(db, next) != nil {
+				return false
+			}
+			live.Store(&candidate)
+			return true
+		}
+		if *rescan > 0 {
+			go func() {
+				ticker := time.NewTicker(*rescan)
+				defer ticker.Stop()
+				for range ticker.C {
+					if !refresh() {
+						log.Print("STRM scan incomplete; previous library retained")
+					}
+				}
+			}()
+		}
 	}
 	if *secureAddr != "" || *secureHost != "" || *cert != "" || *keyFile != "" {
 		protected, err := authenticatedWeb(handler, *secureHost, os.Getenv("LUMA_WEB_PASSWORD"))
@@ -698,6 +724,9 @@ func main() {
 	if !*containerHTTP {
 		handler = candidateDetails(db, handler, *endpoint, *model, os.Getenv("LUMA_TRANSLATE_KEY"), *candidateLimit)
 		handler = localInsights(handler)
+		if *localRescan {
+			handler = localRefresh(handler, refresh)
+		}
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", *webPort)
 	log.Print("http://" + addr)
