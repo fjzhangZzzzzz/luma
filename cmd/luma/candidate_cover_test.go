@@ -9,7 +9,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestCandidateCoverPrivacy(t *testing.T) {
@@ -20,7 +22,7 @@ func TestCandidateCoverPrivacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	handler := candidateCovers(db, root, http.NotFoundHandler())
+	handler := candidateCovers(db, root, "", http.NotFoundHandler())
 	const path = "/api/v1/candidate-cover/1"
 	get := func(url, site string, admin, guest bool, want int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -76,4 +78,99 @@ func TestCandidateCoverPrivacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	get(path, "same-origin", true, false, 404)
+}
+
+func TestCandidateCoverProvider(t *testing.T) {
+	db, _ := setupDispatch(t, filepath.Join(t.TempDir(), "db"), "")
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 36, 24)), nil); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.RequestURI() != "/covers/TEST-1.jpg" || r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" || r.Referer() != "" || r.Header.Get("Accept") != "image/jpeg" {
+			t.Error("unexpected provider request")
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write(append(buf.Bytes(), []byte("private")...))
+	}))
+	defer provider.Close()
+	handler := localInsights(candidateCovers(db, root, provider.URL+"/covers", http.NotFoundHandler()))
+	get := func(site string, want int, n int32) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "http://127.0.0.1:18096/api/v1/candidate-cover/1", nil)
+		r.RemoteAddr = "127.0.0.1:8080"
+		r.Header.Set("Sec-Fetch-Site", site)
+		r.Header.Set("Cookie", "private")
+		r.Header.Set("Authorization", "private")
+		r.Header.Set("Referer", "http://127.0.0.1:18096/")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want || calls.Load() != n || bytes.Contains(w.Body.Bytes(), []byte("private")) {
+			t.Fatal(w.Code, calls.Load())
+		}
+	}
+	get("cross-site", 403, 0)
+	for _, status := range []string{"approved", "archived", "pending"} {
+		if _, err = db.Exec("UPDATE candidates SET status=?", status); err != nil {
+			t.Fatal(err)
+		}
+		if status != "pending" {
+			get("same-origin", 404, 0)
+		}
+	}
+	file := filepath.Join(dir, "TEST-1.jpg")
+	if err = os.WriteFile(file, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	get("same-origin", 404, 0)
+	if err = os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	get("same-origin", 200, 1)
+	get("same-origin", 200, 1)
+	if err = os.WriteFile(file, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	get("same-origin", 404, 1)
+}
+
+func TestCoverCacheLimitsAndRedirect(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "/other", 302)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		w.Write([]byte("ignored"))
+	}))
+	defer server.Close()
+	c := coverCache{entries: map[string]coverEntry{}}
+	for i := 0; i < 128; i++ {
+		c.entries[string(rune(i+1))] = coverEntry{expires: time.Now().Add(time.Hour)}
+	}
+	ctx := context.Background()
+	key := server.URL + "/redirect"
+	for i := 0; i < 2; i++ {
+		if c.get(ctx, key) != nil || calls.Load() != 1 || len(c.entries) != 128 {
+			t.Fatal("redirect, eviction or negative cache")
+		}
+	}
+	c.entries[key] = coverEntry{}
+	c.get(ctx, key)
+	if calls.Load() != 2 {
+		t.Fatal("miss after expiration")
+	}
+	if fetchCover(ctx, server.URL+"/other") != nil || calls.Load() != 3 {
+		t.Fatal("wrong content type")
+	}
 }

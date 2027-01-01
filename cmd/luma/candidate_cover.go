@@ -2,15 +2,22 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
+	"errors"
 	"image/jpeg"
+	"io"
+	"mime"
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
+	"sync"
+	"time"
 )
 
 // Mount only on the loopback review handler. A feed cannot supply a path or URL.
-func candidateCovers(db *sql.DB, root *os.Root, next http.Handler) http.Handler {
+func candidateCovers(db *sql.DB, root *os.Root, base string, next http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/library" && privateReview(r) {
@@ -19,6 +26,7 @@ func candidateCovers(db *sql.DB, root *os.Root, next http.Handler) http.Handler 
 		next.ServeHTTP(w, r)
 	})
 	gate := make(chan struct{}, 2)
+	cache := &coverCache{entries: make(map[string]coverEntry)}
 	mux.HandleFunc("GET /api/v1/candidate-cover/{id}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
@@ -28,8 +36,8 @@ func candidateCovers(db *sql.DB, root *os.Root, next http.Handler) http.Handler 
 			return
 		}
 		id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		var code string
-		if e != nil || id <= 0 || strconv.FormatInt(id, 10) != r.PathValue("id") || db.QueryRowContext(r.Context(), "SELECT code FROM candidates WHERE id=?", id).Scan(&code) != nil || code == "" || planCode(code) != code {
+		var code, status string
+		if e != nil || id <= 0 || strconv.FormatInt(id, 10) != r.PathValue("id") || db.QueryRowContext(r.Context(), "SELECT code,status FROM candidates WHERE id=?", id).Scan(&code, &status) != nil || code == "" || planCode(code) != code {
 			w.WriteHeader(404)
 			return
 		}
@@ -39,20 +47,121 @@ func candidateCovers(db *sql.DB, root *os.Root, next http.Handler) http.Handler 
 		case <-r.Context().Done():
 			return
 		}
-		raw := sidecar(root, code+".jpg", 4<<20)
-		cfg, e := jpeg.DecodeConfig(bytes.NewReader(raw))
-		if e != nil || cfg.Width > 4096 || cfg.Height > 4096 || cfg.Width*cfg.Height > 6000000 {
+		var data []byte
+		missing := root == nil
+		if root != nil {
+			_, err := root.Lstat(code + ".jpg")
+			missing = errors.Is(err, os.ErrNotExist)
+			if err == nil {
+				data = cleanCover(sidecar(root, code+".jpg", 4<<20))
+			}
+		}
+		// A broken or inaccessible local override must never trigger disclosure.
+		if missing && status == "pending" && base != "" {
+			data = cache.get(r.Context(), strings.TrimSuffix(base, "/")+"/"+code+".jpg")
+		}
+		if len(data) == 0 {
 			w.WriteHeader(404)
 			return
 		}
-		img, e := jpeg.Decode(bytes.NewReader(raw))
-		if e != nil {
-			w.WriteHeader(404)
-			return
-		}
-		// Re-encode pixels only. Do not transmit EXIF, comments or appended bytes.
 		w.Header().Set("Content-Type", "image/jpeg")
-		jpeg.Encode(w, img, &jpeg.Options{Quality: 88})
+		w.Write(data)
 	})
 	return mux
+}
+
+func cleanCover(raw []byte) []byte {
+	cfg, e := jpeg.DecodeConfig(bytes.NewReader(raw))
+	if e != nil || cfg.Width > 4096 || cfg.Height > 4096 || cfg.Width*cfg.Height > 6000000 {
+		return nil
+	}
+	img, e := jpeg.Decode(bytes.NewReader(raw))
+	if e != nil {
+		return nil
+	}
+	// Re-encode pixels only. Never retain provider metadata in the cache.
+	var out bytes.Buffer
+	if jpeg.Encode(&out, img, &jpeg.Options{Quality: 88}) != nil || out.Len() > 4<<20 {
+		return nil
+	}
+	return out.Bytes()
+}
+
+type coverEntry struct {
+	data    []byte
+	expires time.Time
+}
+type coverCache struct {
+	sync.Mutex
+	entries map[string]coverEntry
+	size    int
+}
+
+func (c *coverCache) get(ctx context.Context, url string) []byte {
+	c.Lock()
+	entry, ok := c.entries[url]
+	c.Unlock()
+	if ok && time.Now().Before(entry.expires) {
+		return entry.data
+	}
+	data := fetchCover(ctx, url)
+	if ctx.Err() != nil {
+		return nil
+	}
+	ttl := 30 * time.Minute
+	if len(data) == 0 {
+		ttl = time.Minute
+	}
+	c.Lock()
+	defer c.Unlock()
+	if old, ok := c.entries[url]; ok {
+		if time.Now().Before(old.expires) {
+			return old.data
+		}
+		c.size -= len(old.data)
+		delete(c.entries, url)
+	}
+	for len(c.entries) >= 128 || c.size+len(data) > 16<<20 {
+		var first string
+		for k, v := range c.entries {
+			if first == "" || v.expires.Before(c.entries[first].expires) {
+				first = k
+			}
+		}
+		c.size -= len(c.entries[first].data)
+		delete(c.entries, first)
+	}
+	c.entries[url] = coverEntry{data, time.Now().Add(ttl)}
+	c.size += len(data)
+	return data
+}
+
+func fetchCover(ctx context.Context, url string) []byte {
+	if !validDiscoveryURL(url) {
+		return nil
+	}
+	client := &http.Client{
+		Timeout:       5 * time.Second,
+		Transport:     &http.Transport{DisableCompression: true, DisableKeepAlives: true, MaxResponseHeaderBytes: 32 << 10},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Accept", "image/jpeg")
+	res, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer res.Body.Close()
+	typ, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if res.StatusCode != 200 || err != nil || typ != "image/jpeg" || res.ContentLength > 4<<20 {
+		return nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, (4<<20)+1))
+	if err != nil || len(raw) > 4<<20 {
+		return nil
+	}
+	return cleanCover(raw)
 }
