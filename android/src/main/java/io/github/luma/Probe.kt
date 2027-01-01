@@ -49,9 +49,19 @@ class Probe : Activity() {
                 play(uri)
             }
         }
+        val cloud = Button(this).apply {
+            text = "播放云端样片 · Luma"
+            setOnClickListener {
+                val uri = Uri.parse("http://127.0.0.1:18096/media/0")
+                media = uri
+                position = 0
+                play(uri)
+            }
+        }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 64, 32, 48)
+            if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) addView(cloud)
             if (assets.list("")?.contains("Luma-720p.mp4") == true) addView(sample)
             addView(choose)
             addView(report)
@@ -81,10 +91,12 @@ class Probe : Activity() {
             override fun onRenderedFirstFrame() {
                 if (!first) return
                 first = false
+                if (uri.scheme == "http") android.util.Log.i("LumaProbe", "firstFrameMs=" + (SystemClock.elapsedRealtime() - start))
                 val f = player.videoFormat
                 report.text = "首帧 ${SystemClock.elapsedRealtime()-start} ms · ${f?.sampleMimeType} · ${f?.width}×${f?.height}"
             }
             override fun onPlayerError(error: PlaybackException) {
+                if (uri.scheme == "http") android.util.Log.i("LumaProbe", error.errorCodeName)
                 report.text = error.errorCodeName
             }
         })

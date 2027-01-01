@@ -39,3 +39,9 @@ For TVs without a document picker, generate a synthetic clip before building. Cr
 ```sh
 ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=24 -t 12 -an -c:v libx264 -crf 27 -g 24 -movflags frag_keyframe+empty_moov+default_base_moof android/src/debug/assets/Luma-720p.mp4
 ```
+
+### Debug loopback stream
+
+Start Luma with a dedicated folder containing only the test video. Verify the first indexed item before connecting a trusted device. Run `adb -s DEVICE reverse --no-rebind tcp:18096 tcp:18096` and select the cloud button. The debug app requests /media/0 over loopback. The label describes the intended test, but the actual source depends on the running server. The debug log tag LumaProbe reports first-frame time or a playback error code.
+
+Other apps on the same device may access the forwarded port during this test. Remove the mapping with `adb -s DEVICE reverse --remove tcp:18096` and stop the server when finished.
