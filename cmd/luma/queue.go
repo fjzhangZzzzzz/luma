@@ -72,6 +72,8 @@ func initQueue(db *sql.DB) error {
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','archived')));
  CREATE TABLE IF NOT EXISTS candidate_features(
  candidate INTEGER PRIMARY KEY REFERENCES candidates(id),features TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS rating_matches(
+ candidate INTEGER PRIMARY KEY REFERENCES candidates(id),reason TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS candidate_events(
  seq INTEGER PRIMARY KEY, candidate INTEGER NOT NULL REFERENCES candidates(id),
  action TEXT NOT NULL,status TEXT NOT NULL,at INTEGER NOT NULL);
@@ -89,7 +91,7 @@ func registerQueue(mux *http.ServeMux, db *sql.DB) error {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
 		audit := r.URL.Query().Get("audit") == "1"
-		query := "SELECT id,code,title,height,classic,qualified,story,subtitles,status FROM candidates ORDER BY id DESC"
+		query := "SELECT id,code,title,height,classic,qualified,story,subtitles,status,coalesce((SELECT reason FROM rating_matches WHERE candidate=candidates.id),'') FROM candidates ORDER BY id DESC"
 		if audit {
 			query = "SELECT candidate,action,status,at FROM candidate_events ORDER BY seq DESC"
 		}
@@ -107,8 +109,12 @@ func registerQueue(mux *http.ServeMux, db *sql.DB) error {
 				result = append(result, ev)
 			} else {
 				var q queueItem
-				e = rows.Scan(&q.ID, &q.Code, &q.Title, &q.Height, &q.Classic, &q.Qualified, &q.Story, &q.Subtitles, &q.Status)
+				var matched string
+				e = rows.Scan(&q.ID, &q.Code, &q.Title, &q.Height, &q.Classic, &q.Qualified, &q.Story, &q.Subtitles, &q.Status, &matched)
 				q.assess()
+				if matched != "" {
+					q.Reason += "。" + matched
+				}
 				result = append(result, q)
 			}
 			if e != nil {

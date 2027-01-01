@@ -31,7 +31,7 @@ func validDiscoveryURL(raw string) bool {
 
 // Only a configured JSON document can contribute candidates. Never request
 // resources named by the document or expose the provider URL in errors.
-func discover(ctx context.Context, db *sql.DB, endpoint string) error {
+func discover(ctx context.Context, db *sql.DB, endpoint string, rules ...ratingRule) error {
 	if endpoint == "" {
 		return nil
 	}
@@ -76,7 +76,7 @@ func discover(ctx context.Context, db *sql.DB, endpoint string) error {
 		if e != nil || len(data) > maxDiscoveryBytes || ctx.Err() != nil {
 			return errDiscovery
 		}
-		if initQueue(db) != nil || importFeed(db, data) != nil {
+		if initQueue(db) != nil || importFeed(db, data, rules...) != nil {
 			return errDiscovery
 		}
 		return nil

@@ -142,7 +142,22 @@ Each confirmed request can disclose up to 12 pending titles, their resolution, p
 In the loopback review dialog, expand a candidate to inspect its cast, genres,
 synopsis and individual ratings. Feed records can carry up to eight unique
 sources on a 0–10 scale. An absent vote count is unknown. Zero means a known
-count of zero. Ratings do not set the quality exception automatically.
+count of zero. By default, ratings alone do not grant a quality exception.
+
+To allow 720p when a trusted feed first supplies qualifying ratings, pass
+`-rating-rule Survey:8.2:50 -rating-rule Panel:9:100` (example thresholds).
+Each rule requires a source, a minimum score and a minimum vote count.
+One source must meet both inclusive thresholds. Source names ignore case.
+Missing counts never qualify. A feed supplies its own source labels, so
+configure only trusted inputs. While rules are enabled, the feed's
+`qualified` flag is ignored. Explicit manual entries and classic status
+remain available. The 720p floor still applies.
+
+Both directory imports and HTTPS discovery record the first matching rule
+with the evidence in the local review queue. A match leaves the candidate
+pending. It never approves or dispatches a request. Adding ratings to a
+pending item without ratings can qualify it. Changing flags or reimporting
+does not rewrite existing ratings, matches or reviewed items.
 
 ```json
 [{"code":"TEST-123","height":1080,"actors":["Example"],"genres":["Mystery"],"plot":"A pilot flies.","ratings":[{"source":"Survey","score":8.3,"votes":120},{"source":"Panel","score":7.1}]}]
