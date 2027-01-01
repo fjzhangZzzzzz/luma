@@ -61,7 +61,7 @@ class Probe : Activity() {
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 64, 32, 48)
-            val clips = assets.list("").orEmpty().filter { it.startsWith("probe-") && it.endsWith(".mp4") }.sorted()
+            val clips = assets.list("").orEmpty().filter { it.startsWith("probe-") && (it.endsWith(".mp4") || it == "probe-dual.mkv") }.sorted()
             if (clips.isNotEmpty()) addView(Button(this@Probe).apply {
                 text = "连续测试 · 1080p / 4K · 有低音量测试音"
                 setOnClickListener {
@@ -101,6 +101,8 @@ class Probe : Activity() {
         }
         screen.useController = false
         val file = files[index]
+        val dual = file == "probe-dual.mkv"
+        var initialAudio: String? = null
         report.text = "${index + 1}/${files.size} · $file"
         val renderers = object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
             override fun buildTextRenderers(
@@ -132,15 +134,15 @@ class Probe : Activity() {
             if (!active()) return
             ended = true
             val ctr = p.videoDecoderCounters
-            android.util.Log.i("LumaProbe", "$file $result first=$first seek=$resumed cues=$a/$b audio=${p.audioDecoderCounters?.renderedOutputBufferCount} frames=${ctr?.renderedOutputBufferCount} dropped=${ctr?.droppedBufferCount}")
+            android.util.Log.i("LumaProbe", "$file $result first=$first seek=$resumed cues=$a/$b audio=${p.audioDecoderCounters?.renderedOutputBufferCount} frames=${ctr?.renderedOutputBufferCount} dropped=${ctr?.droppedBufferCount} languages=$initialAudio/${p.audioFormat?.language}")
             screen.post { runCase(files, index + 1, token) }
         }
         p.addListener(object : Player.Listener {
             override fun onCues(group: androidx.media3.common.text.CueGroup) {
                 android.util.Log.i("LumaProbe", "cueTimeUs=" + group.presentationTimeUs + " count=" + group.cues.size)
                 for (cue in group.cues) {
-                    if (cue.text.toString().trim() == "Luma A") a = true
-                    if (cue.text.toString().trim() == "Luma B") b = true
+                    if (cue.text.toString().trim() == (if (dual) "光影甲" else "Luma A")) a = true
+                    if (cue.text.toString().trim() == (if (dual) "光影乙" else "Luma B") && seek >= 0) b = true
                 }
             }
             override fun onRenderedFirstFrame() {
@@ -150,6 +152,9 @@ class Probe : Activity() {
                     first = now - start
                     screen.postDelayed({
                         if (active()) {
+                            initialAudio = p.audioFormat?.language
+                            if (dual) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                                .setPreferredAudioLanguage("zh").build()
                             seek = SystemClock.elapsedRealtime()
                             p.seekTo(5000)
                         }
@@ -161,8 +166,11 @@ class Probe : Activity() {
             }
             override fun onPlayerError(error: PlaybackException) = finish(error.errorCodeName)
         })
-        val sub = MediaItem.SubtitleConfiguration.Builder(Uri.parse("asset:///probe-cues.srt"))
-            .setMimeType("application/x-subrip").setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT).build()
+        if (dual) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguage("en").build()
+        val sub = MediaItem.SubtitleConfiguration.Builder(Uri.parse(
+            if (dual) "asset:///probe-zh.ass" else "asset:///probe-cues.srt"))
+            .setMimeType(if (dual) "text/x-ssa" else "application/x-subrip").setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT).build()
         p.setMediaItem(MediaItem.Builder().setUri("asset:///$file").setSubtitleConfigurations(listOf(sub)).build())
         screen.postDelayed({ finish("timeout") }, 18000)
         p.prepare()

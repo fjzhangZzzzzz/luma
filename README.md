@@ -48,8 +48,8 @@ Other apps on the same device may access the forwarded port during this test. Re
 
 ### Android TV decoder matrix
 
-Run `pwsh -File android/fixtures.ps1` with FFmpeg on PATH (libx264, libx265 and AAC required), then rebuild the debug APK. This regenerates four local test clips and an SRT file in the debug assets folder. Keep the volume low. The first button runs the clips in sequence and seeks from roughly two seconds to five seconds.
+Run `pwsh -File android/fixtures.ps1` with FFmpeg on PATH (libx264, libx265 and AAC required), then rebuild the debug APK. This regenerates four MP4 clips, one dual-audio MKV and SRT and ASS files in the debug assets folder. Keep the volume low. The first button runs the clips in sequence and seeks from roughly two seconds to five seconds.
 
-The LumaProbe log reports first-frame and post-seek frame latency in milliseconds (-1 means unobserved), subtitle cue delivery, rendered audio buffers, video frames and dropped frames. Verify sound and visible captions separately. These short SDR fixtures do not test HDR output, sustained throughput or multichannel passthrough.
+The MKV uses English and Chinese track labels for two different test tones. At the seek, the player requests Chinese audio and checks the active Chinese ASS cue. The languages field shows decoder formats before the switch and at the end. The LumaProbe log reports first-frame and post-seek frame latency in milliseconds (-1 means unobserved), subtitle cue delivery, rendered audio buffers, video frames and dropped frames. Verify sound and visible captions separately. These short SDR fixtures do not test HDR output, sustained throughput or multichannel passthrough.
 
 The matrix uses the experimental Media3 legacy text decoder for sidecar SRT. Default extraction lost the second cue when seeking into an active subtitle on a test TV. Recheck both paths when upgrading Media3. The fixture test records cue delivery, not pixel-level display.
