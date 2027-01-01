@@ -19,7 +19,7 @@ The first usable release should let someone find a title, play it, switch device
 
 ## 2. Everyday clients and private access
 
-**Today** · Loopback administration pairs up to eight devices. Android supports phone and TV with saved sessions and audio/subtitle controls. An optional authenticated TLS web listener is separate from the device API. The optional FFmpeg compatibility stream can resume from a saved position on seekable sources.
+**Today** · Loopback administration pairs up to eight devices with either family access or an independent guest list and history. Android supports phone and TV with saved sessions and audio/subtitle controls. An optional authenticated TLS web listener is separate from the device API. The optional FFmpeg compatibility stream can resume from a saved position on seekable sources.
 
 **Next** · Authenticate the host UI before supporting LAN access. Add trusted transport, persistent revocable device sessions, per-profile library boundaries and private search, recommendation and artwork results. Bring audio and subtitle controls into the actual player. Verify both Android phone and TV release builds. Evaluate alternate decoders, remux and transcoding against demonstrated failures.
 

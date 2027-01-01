@@ -79,7 +79,7 @@ func readStates(db *sql.DB) (map[string]state, error) {
 
 func stateAPI(mux *http.ServeMux, db *sql.DB) {
 	mux.HandleFunc("GET /api/v1/state", func(w http.ResponseWriter, r *http.Request) {
-		m, e := readStates(db)
+		m, e := requestStates(db, r)
 		if e != nil {
 			w.WriteHeader(500)
 			return
@@ -104,13 +104,29 @@ func stateAPI(mux *http.ServeMux, db *sql.DB) {
 		}
 		var res sql.Result
 		var err error
-		const scope = " WHERE id=? AND id IN (SELECT id FROM active)"
+		g, guest := guestFrom(r)
+		if guest && v.Action != "clear" && !g.IDs[v.ID] {
+			w.WriteHeader(404)
+			return
+		}
+		update := func(fields string, args ...any) (sql.Result, error) {
+			const scope = " WHERE id=? AND id IN (SELECT id FROM active)"
+			if guest {
+				return db.Exec("UPDATE guest_state SET "+fields+scope+" AND device=?", append(args, g.Device)...)
+			}
+			return db.Exec("UPDATE media SET "+fields+scope, args...)
+		}
 		switch v.Action {
 		case "favorite":
+			if guest {
+				res, err = db.Exec(`UPDATE guest_state SET favorite=? WHERE device=? AND id IN (
+    SELECT id FROM active WHERE id=? OR work=(SELECT work FROM active WHERE id=?))`, v.Favorite, g.Device, v.ID, v.ID)
+				break
+			}
 			res, err = db.Exec("UPDATE work_favorites SET favorite=? WHERE work=(SELECT work FROM active WHERE id=?)", v.Favorite, v.ID)
 			if err == nil {
 				if n, _ := res.RowsAffected(); n == 0 {
-					res, err = db.Exec("UPDATE media SET favorite=?"+scope, v.Favorite, v.ID)
+					res, err = update("favorite=?", v.Favorite, v.ID)
 				}
 			}
 		case "rating", "rating-only", "reason-only":
@@ -119,7 +135,7 @@ func stateAPI(mux *http.ServeMux, db *sql.DB) {
 				return
 			}
 			if v.Action == "rating-only" {
-				res, err = db.Exec("UPDATE media SET rating=?"+scope, v.Rating, v.ID)
+				res, err = update("rating=?", v.Rating, v.ID)
 				break
 			}
 			switch v.Reason {
@@ -129,17 +145,21 @@ func stateAPI(mux *http.ServeMux, db *sql.DB) {
 				return
 			}
 			if v.Action == "reason-only" {
-				res, err = db.Exec("UPDATE media SET reason=?"+scope, v.Reason, v.ID)
+				res, err = update("reason=?", v.Reason, v.ID)
 				break
 			}
-			res, err = db.Exec("UPDATE media SET rating=?,reason=?"+scope, v.Rating, v.Reason, v.ID)
+			res, err = update("rating=?,reason=?", v.Rating, v.Reason, v.ID)
 		case "progress":
 			if v.T < 0 || v.T > 604800 || (v.D != 0 && v.D < v.T) || v.D > 604800 {
 				w.WriteHeader(400)
 				return
 			}
-			res, err = db.Exec("UPDATE media SET position=?,duration=?,updated=?"+scope, v.T, v.D, time.Now().UnixMilli(), v.ID)
+			res, err = update("position=?,duration=?,updated=?", v.T, v.D, time.Now().UnixMilli(), v.ID)
 		case "clear":
+			if guest {
+				res, err = db.Exec("UPDATE guest_state SET position=0,duration=0,updated=0 WHERE device=?", g.Device)
+				break
+			}
 			res, err = db.Exec("UPDATE media SET position=0,duration=0,updated=0 WHERE id IN (SELECT id FROM active)")
 		default:
 			w.WriteHeader(400)
