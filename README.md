@@ -275,6 +275,13 @@ directory on a filesystem supporting hard links. Only Luma should write it.
 The loopback operator confirms the exact target and family visibility separately.
 Luma checks the decision again after copying and publishes the complete private
 copy without replacing a path. The staging original remains independent.
+For newly confirmed imports, private shortlist ranking can use the original
+candidate's cast, genres and plot to fill missing fields when learning from
+ratings. This leaves library metadata unchanged. The link requires the same
+local ID, byte length and modification time. These checks cannot distinguish
+a replacement that preserves all three. Earlier imports are never inferred
+from filenames alone.
+
 Previously indexed names and completed imports block replay. After an interruption,
 check the destination and rescan before retrying. If publishing succeeded but
 the database commit failed, the destination is authoritative. With Luma stopped,

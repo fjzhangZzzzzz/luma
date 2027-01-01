@@ -89,6 +89,10 @@ func local(root *os.Root, recursive bool) ([]item, error) {
 			http.ServeContent(w, r, name, info.ModTime(), file)
 		}})
 		describe(root, &out[len(out)-1], rel)
+		out[len(out)-1].details.matchesImport = func(size, modified int64) bool {
+			st, err := root.Lstat(rel)
+			return err == nil && st.Mode().IsRegular() && st.Size() == size && st.ModTime().UnixNano() == modified
+		}
 		return nil
 	})
 	if err != nil {
