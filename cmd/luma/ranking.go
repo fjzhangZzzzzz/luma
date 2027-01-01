@@ -307,7 +307,14 @@ type shortlistVersion struct {
 	Reason    string `json:"reason"`
 }
 
+type reviewSummary struct {
+	Actors  []string         `json:"actors,omitempty"`
+	Genres  []string         `json:"genres,omitempty"`
+	Ratings candidateRatings `json:"ratings,omitempty"`
+}
+
 type shortlistEntry struct {
+	Summary    *reviewSummary    `json:"summary,omitempty"`
 	Version    *shortlistVersion `json:"version,omitempty"`
 	ID         int64             `json:"id"`
 	Score      float64           `json:"score"`
@@ -326,6 +333,7 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string, private bool)
 	}
 	cast := map[int64]string{}
 	ratings := map[int64]float64{}
+	summaries := map[int64]*reviewSummary{}
 	tx, e := db.Begin()
 	if e != nil {
 		return nil, e
@@ -381,6 +389,9 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string, private bool)
 				break
 			}
 		}
+		if private {
+			summaries[q.ID] = &reviewSummary{Actors: features.Actors, Genres: features.Genres, Ratings: features.Ratings}
+		}
 		ratings[q.ID] = ratingTieBreak(features.Ratings)
 		review[id] = q.ID
 		tiers[q.ID] = q.Suggestion
@@ -419,7 +430,7 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string, private bool)
 		if ratings[id] != 0 {
 			row.Why = append(row.Why, "同分参考评分及评价人数")
 		}
-		result = append(result, shortlistEntry{ID: id, Score: row.Score, Why: row.Why, Suggestion: tiers[id], Version: matches[id]})
+		result = append(result, shortlistEntry{Summary: summaries[id], ID: id, Score: row.Score, Why: row.Why, Suggestion: tiers[id], Version: matches[id]})
 	}
 	priority := map[string]int{"approve": 2, "review": 1, "archive": 0}
 	sort.Slice(result, func(i, j int) bool {
