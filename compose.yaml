@@ -1,0 +1,25 @@
+services:
+  luma:
+    build:
+      context: .
+    ports:
+      - "127.0.0.1:18096:18096"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
+    volumes:
+      - type: bind
+        source: ${LUMA_MEDIA_DIR:?Set LUMA_MEDIA_DIR to a dedicated local video directory}
+        target: /media
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: state
+        target: /state
+volumes:
+  state: {}

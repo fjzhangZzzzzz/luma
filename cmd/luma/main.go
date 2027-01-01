@@ -141,6 +141,10 @@ var unavailable = errors.New("OpenList unavailable or invalid response")
 var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func remote(base, dir, token string) ([]item, error) {
+	return remotePage(base, dir, token, nil)
+}
+
+func remotePage(base, dir, token string, onDir func(string) error) ([]item, error) {
 	u, e := url.Parse(base)
 	if e != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "127.0.0.1")) || !strings.HasPrefix(dir, "/") || path.Clean(dir) != dir {
 		return nil, unavailable
@@ -183,6 +187,11 @@ func remote(base, dir, token string) ([]item, error) {
 				return nil, unavailable
 			}
 			seen[f.Name] = true
+			if f.Dir && onDir != nil {
+				if err := onDir(f.Name); err != nil {
+					return nil, err
+				}
+			}
 			if f.Dir || !video(f.Name) {
 				continue
 			}
@@ -242,7 +251,12 @@ func main() {
 	nfo := flag.String("nfo", "", "standalone directory of metadata-only NFO files")
 	art := flag.String("art", "", "optional artwork folder for NFO preview")
 	recursive := flag.Bool("recursive", false, "include non-hidden subdirectories under -local")
+	remoteRecursive := flag.Bool("openlist-recursive", false, "include nested OpenList folders")
+	containerHTTP := flag.Bool("container-http", false, "listen on all container interfaces; publish only on host loopback")
 	flag.Parse()
+	if *remoteRecursive && *base == "" {
+		log.Fatal("-openlist-recursive requires -openlist")
+	}
 	if *recursive && *folder == "" {
 		log.Fatal("-recursive requires -local")
 	}
@@ -295,7 +309,11 @@ func main() {
 		}
 	}
 	if *base != "" {
-		more, e := remote(*base, *dir, os.Getenv("LUMA_OPENLIST_TOKEN"))
+		list := remote
+		if *remoteRecursive {
+			list = remoteTree
+		}
+		more, e := list(*base, *dir, os.Getenv("LUMA_OPENLIST_TOKEN"))
 		if e != nil {
 			log.Fatal(e)
 		}
@@ -329,6 +347,10 @@ func main() {
 		handler = pair.web(handler)
 	}
 	log.Print("http://127.0.0.1:18096")
-	s := http.Server{Addr: "127.0.0.1:18096", Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	addr := "127.0.0.1:18096"
+	if *containerHTTP {
+		addr = "0.0.0.0:18096"
+	}
+	s := http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(s.ListenAndServe())
 }

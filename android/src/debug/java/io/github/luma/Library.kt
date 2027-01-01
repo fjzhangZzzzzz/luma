@@ -54,12 +54,15 @@ class Library : Activity() {
         } finally { c.disconnect() }
     }
 
-    private fun work(task: () -> Unit) {
+    private fun work(onFailure: (() -> Unit)? = null, task: () -> Unit) {
         val ticket = epoch
         worker.execute {
             try { task() } catch (_: Exception) {
                 runOnUiThread {
-                    if (ticket == epoch && !isDestroyed) note.text = "连接或保存失败，请检查服务后重新连接"
+                    if (ticket == epoch && !isDestroyed) {
+                        if (onFailure != null) onFailure()
+                        else note.text = "请求失败，请检查服务连接或重新配对"
+                    }
                 }
             }
         }
@@ -126,26 +129,63 @@ class Library : Activity() {
             val states = JSONObject(request("/api/v1/state"))
             runOnUiThread {
                 if (ticket != epoch || isDestroyed) return@runOnUiThread
-                note.text = "Luma · 媒体库 · ${rows.length()} 部"
+                val hint = "Luma · ${rows.length()} 部 · 再按已选评价可撤销"
+                note.text = hint
+                val restore = playing
+                playing = ""
                 for (i in 0 until rows.length()) {
                     val x = rows.getJSONObject(i)
                     val id = x.getString("id")
                     val s = states.optJSONObject(id) ?: continue
                     val title = x.optString("title", x.getString("name"))
                     val pos = s.optDouble("t", 0.0)
-                    val fav = s.optBoolean("favorite")
+                    var fav = s.optBoolean("favorite")
+                    var rating = s.optString("rating")
+                    var saving = false
                     val row = LinearLayout(this)
-                    row.addView(button((if (pos > 0) "续播 ${pos.toInt()}s · " else "播放 · ") + title) {
+                    val start = button((if (pos > 0) "续播 ${pos.toInt()}s · " else "播放 · ") + title) {
                         play(id, title, (pos * 1000).toLong())
-                    }, LinearLayout.LayoutParams(0, -2, 1f))
-                    row.addView(button(if (fav) "★ 已收藏" else "☆ 收藏") {
-                        row.getChildAt(1).isEnabled = false
-                        work {
-                            request("/api/v1/state", JSONObject().put("id", id).put("action", "favorite").put("favorite", !fav))
-                            runOnUiThread { if (ticket == epoch && player == null) refresh() }
+                    }
+                    row.addView(start, LinearLayout.LayoutParams(0, -2, 1f))
+                    val favorite = Button(this)
+                    val like = Button(this)
+                    val dislike = Button(this)
+                    fun render() {
+                        favorite.text = if (fav) "★ 已收藏" else "☆ 收藏"
+                        like.text = if (rating == "like") "✓ 喜欢" else "喜欢"
+                        dislike.text = if (rating == "dislike") "✓ 不喜欢" else "不喜欢"
+                    }
+                    fun update(action: String, choice: String = "") {
+                        if (saving) return
+                        val next = if (choice == rating) "" else choice
+                        val body = JSONObject().put("id", id).put("action", action)
+                        if (action == "favorite") body.put("favorite", !fav)
+                        else body.put("rating", next)
+                        saving = true
+                        note.text = "正在保存 · $title"
+                        work(onFailure = {
+                            saving = false
+                            note.text = "保存未确认，请刷新媒体库后重试 · $title"
+                        }) {
+                            request("/api/v1/state", body)
+                            runOnUiThread saved@{
+                                if (ticket != epoch || isDestroyed) return@saved
+                                saving = false
+                                if (action == "favorite") fav = !fav else rating = next
+                                render()
+                                note.text = hint
+                            }
                         }
-                    })
+                    }
+                    favorite.setOnClickListener { update("favorite") }
+                    like.setOnClickListener { update("rating-only", "like") }
+                    dislike.setOnClickListener { update("rating-only", "dislike") }
+                    render()
+                    row.addView(favorite)
+                    row.addView(like)
+                    row.addView(dislike)
                     list.addView(row)
+                    if (id == restore) start.requestFocus()
                 }
             }
         }
@@ -167,7 +207,7 @@ class Library : Activity() {
         screen.requestFocus()
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                note.text = error.errorCodeName
+                note.text = "播放失败，按返回键回到媒体库 · ${error.errorCodeName}"
             }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY && !p.isCurrentMediaItemSeekable && pos > 0) {

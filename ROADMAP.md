@@ -2,9 +2,16 @@
 
 The first usable release should let someone find a title, play it, switch devices, rate it and see how that feedback changes later recommendations. Keep the Jellyfin Web visual baseline. Prioritize changes that unblock this workflow over cosmetic refinements.
 
+## Production milestones
+
+1. **Read-only pilot**. Use a dedicated ordinary movie folder. Verify discovery, seek, subtitles, TV feedback and desktop resume after restart. Keep Jellyfin available throughout. Disable the pilot on a wrong match or an access leak.
+2. **Household rollout**. Require authenticated access, device revocation and profile isolation before LAN exposure. Exercise a signed client without ADB, a database restore and a rollback. Add episodic content after identity tests pass.
+3. **Personalization**. Compare recommendations before and after feedback. Separate playback defects from taste. Keep private libraries disabled until isolation is verified across search, artwork, logs and recommendations.
+4. **Automation**. Start with reviewable suggestions. Validate duplicate handling, retry safety and an audit trail before enabling any provider writes. Ship reproducible release artifacts and upgrade instructions.
+
 ## 1. A playable library
 
-**Today** · The local adapter streams files and reads adjacent metadata. Recursive scanning is opt-in. OpenList lists one folder at startup and uses the supplied links. The metadata-only preview has separate IDs and cannot play anything. SQLite keys are derived from the source and path.
+**Today** · The local adapter streams files and reads adjacent metadata. Recursive scanning is opt-in. OpenList can also scan nested folders on request at startup. Playback uses the supplied links. The metadata-only preview has separate IDs and cannot play anything. SQLite keys are derived from the source and path.
 
 **Next** · Separate titles, episodes and file versions. Record stable external identifiers when available, with manual review for ambiguous matches. Support repeatable imports, refreshing expired links, rescans and explicit version selection. Start with local media and OpenList. Keep direct 115 integration optional until independent application authorization is available.
 
