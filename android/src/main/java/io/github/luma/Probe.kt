@@ -40,9 +40,19 @@ class Probe : Activity() {
                 }
             }
         }
+        val sample = Button(this).apply {
+            text = "播放测试样片 · 720p H.264 · 12 秒无声"
+            setOnClickListener {
+                val uri = Uri.parse("asset:///Luma-720p.mp4")
+                media = uri
+                position = 0
+                play(uri)
+            }
+        }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 64, 32, 48)
+            if (assets.list("")?.contains("Luma-720p.mp4") == true) addView(sample)
             addView(choose)
             addView(report)
             addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))

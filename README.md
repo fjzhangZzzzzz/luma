@@ -33,3 +33,9 @@ Optionally append `-openlist https://storage.example -dir /demo`. Set LUMA_OPENL
 Build with JDK 17, Gradle 8.13 and Android SDK 36 using `gradle -p android assembleDebug`. The phone and TV debug APK uses Media3 and the system document picker. A picker is required. No server connection is needed.
 
 Select a local test clip. Record device model, codec, resolution, first-frame time, whether audio plays, seek behavior and any displayed error code. Test the same clip on each device. Keep filenames and private content out of reports. A successful build does not establish device compatibility.
+
+For TVs without a document picker, generate a synthetic clip before building. Create the android/src/debug/assets directory first. The optional sample is bundled only with debug builds and stays out of Git.
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=24 -t 12 -an -c:v libx264 -crf 27 -g 24 -movflags frag_keyframe+empty_moov+default_base_moof android/src/debug/assets/Luma-720p.mp4
+```
