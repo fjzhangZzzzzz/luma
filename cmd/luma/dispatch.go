@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"time"
@@ -22,6 +23,12 @@ type dispatchRequest struct {
 	Confirm bool  `json:"confirm"`
 }
 
+var receiptPattern = regexp.MustCompile(`^[A-Z2-7]{26,128}$`)
+
+func localDispatch(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	return err == nil && net.ParseIP(host).IsLoopback() && r.Host == "127.0.0.1:18096" && len(r.Header.Values("Sec-Fetch-Site")) <= 1 && r.Header.Get("Sec-Fetch-Site") != "cross-site"
+}
 func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) error {
 	enabled := endpoint != "" || key != ""
 	if enabled {
@@ -43,7 +50,7 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 	}
 	mux.HandleFunc("GET /api/v1/dispatch", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		rows, e := db.QueryContext(r.Context(), "SELECT candidate,source_id,target,status,at FROM dispatch_outbox ORDER BY at DESC")
+		rows, e := db.QueryContext(r.Context(), "SELECT candidate,source_id,target,status,at, EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=dispatch_outbox.candidate AND e.action='dispatch-reconciled') FROM dispatch_outbox ORDER BY at DESC")
 		if e != nil {
 			w.WriteHeader(500)
 			return
@@ -51,6 +58,8 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 		defer rows.Close()
 		type record struct {
 			acquisitionMatch
+			CanReconcile bool `json:"canReconcile,omitempty"`
+			Reconciled   bool `json:"reconciled,omitempty"`
 			dispatchPayload
 			ID     int64  `json:"id"`
 			Status string `json:"status"`
@@ -59,10 +68,11 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 		result := []record{}
 		for rows.Next() {
 			var v record
-			if e = rows.Scan(&v.ID, &v.SourceID, &v.Target, &v.Status, &v.At); e != nil {
+			if e = rows.Scan(&v.ID, &v.SourceID, &v.Target, &v.Status, &v.At, &v.Reconciled); e != nil {
 				w.WriteHeader(500)
 				return
 			}
+			v.CanReconcile = enabled && v.Status == "unknown" && localDispatch(r)
 			result = append(result, v)
 		}
 		if rows.Err() != nil {
@@ -85,6 +95,50 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 	if !enabled {
 		return nil
 	}
+	mux.HandleFunc("POST /api/v1/dispatch/reconcile", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !localDispatch(r) || len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != "http://127.0.0.1:18096" || len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Type") != "application/json" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+			w.WriteHeader(403)
+			return
+		}
+		var v dispatchRequest
+		var receipt string
+		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
+		fields := map[string]any{"id": &v.ID, "sourceId": &v.SourceID, "target": &v.Target, "receipt": &receipt, "confirm": &v.Confirm}
+		if !advisorObject(d, fields) || len(fields) != 0 || d.Decode(new(any)) != io.EOF || !v.Confirm || v.ID < 1 || !sourceIDPattern.MatchString(v.SourceID) || v.Target == "" || !receiptPattern.MatchString(receipt) {
+			w.WriteHeader(400)
+			return
+		}
+		tx, err := db.BeginTx(r.Context(), nil)
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		defer tx.Rollback()
+		now := time.Now()
+		// Leave the outbound request its full timeout before allowing operator confirmation.
+		result, err := tx.Exec(`UPDATE dispatch_outbox SET status='accepted',at=?
+ WHERE candidate=? AND source_id=? AND target=? AND request_id=? AND status='unknown' AND at<=?
+ AND EXISTS(SELECT 1 FROM candidates WHERE id=? AND status='approved')`, now.UnixMilli(), v.ID, v.SourceID, v.Target, receipt, now.Add(-30*time.Second).UnixMilli(), v.ID)
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		if n, _ := result.RowsAffected(); n != 1 {
+			w.WriteHeader(409)
+			return
+		}
+		result, err = tx.Exec("INSERT INTO candidate_events(candidate,action,status,at) VALUES(?,'dispatch-reconciled','approved',?)", v.ID, now.UnixMilli())
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		if n, _ := result.RowsAffected(); n != 1 || tx.Commit() != nil {
+			w.WriteHeader(500)
+			return
+		}
+		w.WriteHeader(204)
+	})
 	mux.HandleFunc("POST /api/v1/dispatch", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Header.Get("Content-Type") != "application/json" || len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != "http://127.0.0.1:18096" {
