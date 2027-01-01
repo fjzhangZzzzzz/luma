@@ -19,7 +19,7 @@ The first usable release should let someone find a title, play it, switch device
 
 ## 2. Everyday clients and private access
 
-**Today** · Loopback administration pairs up to eight devices with either family access or an independent guest list and history. Android supports phone and TV with saved sessions and audio/subtitle controls. An optional authenticated TLS web listener is separate from the device API. The optional FFmpeg compatibility stream can resume from a saved position on seekable sources.
+**Today** · Loopback administration pairs up to eight devices with either family access or an independent guest list and history. Android supports phone and TV with saved sessions and audio/subtitle controls. An optional authenticated TLS web listener is separate from the device API. Web supports local UTF-8 SRT and WebVTT, including timing corrections. Compatibility playback can resume or jump beyond the buffer on seekable sources.
 
 **Next** · Authenticate the host UI before supporting LAN access. Add trusted transport, persistent revocable device sessions, per-profile library boundaries and private search, recommendation and artwork results. Bring audio and subtitle controls into the actual player. Verify both Android phone and TV release builds. Evaluate alternate decoders, remux and transcoding against demonstrated failures.
 
@@ -29,15 +29,15 @@ The first usable release should let someone find a title, play it, switch device
 
 **Today** · Web and Android share server rankings based on actor, genre and explicit story feedback, with local fallbacks. Plot translation is opt-in and cached. The latest rating and reason are persisted. The preview and playback databases remain separate.
 
-**Next** · Store explicit feedback separately from inferred signals and technical issues. Add opt-in translation and structured metadata enrichment with source, model, cost limits and cache invalidation. Keep raw descriptions and source-specific scores and vote counts. Keep the library usable offline.
+**Next** · Store explicit feedback separately from inferred signals and technical issues. Add opt-in translation and structured metadata enrichment with source, model, cost limits and cache invalidation. Review now preserves raw descriptions, source scores and vote counts alongside confirmed candidate translations. Keep the library usable offline.
 
 **Acceptance** · The same profile sees consistent reasons across clients. A subtitle complaint never penalizes cast or genre. Correcting a vote changes the next ranking. Measure likes per rated suggestion, recurring dismissals and discovery of new titles. Report sample sizes.
 
 ## 4. Discovery and acquisition
 
-**Today** · Optional local or HTTPS feeds populate a review queue. Quality rules and declared versions produce a proposed selection and filename. Approval and undo are audited. Optional candidate advice is review-only. No provider download or file mutation runs automatically.
+**Today** · Optional local or HTTPS feeds populate a review queue with explainable local ranking before acquisition. Quality rules and declared versions produce a proposed selection and filename. Approval and undo are audited. Optional candidate advice is review-only. No provider download or file mutation runs automatically.
 
-**Next** · Add permitted catalog providers, candidates without files, explainable shortlists, authorized acquisition, preview storage and explicit keep, archive or upgrade actions. Treat the agent as a planner with scoped tools. Enforce quotas, deduplication, approval boundaries and a durable operation history outside the model.
+**Next** · Add permitted catalog providers, authorized acquisition, preview storage and explicit keep, archive or upgrade actions. Treat the agent as a planner with scoped tools. Enforce quotas, deduplication, approval boundaries and a durable operation history outside the model.
 
 **Acceptance** · A candidate can reach preview and feedback without a second UI. A duplicate job, failed provider or restart cannot overwrite a file or repeat an acquisition. A rejected candidate stays out of ordinary recommendations unless explicitly reconsidered.
 
@@ -45,6 +45,6 @@ The first usable release should let someone find a title, play it, switch device
 
 **Today** · Source builds include a release Android client and offline server archive tooling. The restoration drill checks indexing, playback state, ratings and revoked access. Distribution inventory is tracked separately.
 
-**Next** · Automate clean-build checks, verify upgrades across releases and guide first-time setup. Exercise restore on each target architecture.
+**Next** · Extend Linux clean-build verification and the native setup and upgrade drills to additional platforms. Exercise restore on each target architecture.
 
 **Acceptance** · A new installation can be configured without private infrastructure. Upgrade and restore preserve library mappings, permissions and feedback. Test recovery with no external model available.
