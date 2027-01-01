@@ -66,7 +66,8 @@ const canImport = `SELECT 1 FROM dispatch_outbox d JOIN candidates c ON c.id=d.c
  AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=d.candidate AND e.action='staged-import')`
 
 func (v stagedCopy) publish(ctx context.Context, db *sql.DB, stage, library *os.Root, maxBytes int64) int {
-	args := []any{v.id, v.target, v.media, v.version, identify("Local", library.Name(), v.target)}
+	mediaID := identify("Local", library.Name(), v.target)
+	args := []any{v.id, v.target, v.media, v.version, mediaID}
 	var one int
 	if err := db.QueryRowContext(ctx, canImport, args...).Scan(&one); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -129,6 +130,13 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, stage, library *os.
 	}
 	if n, e := result.RowsAffected(); e != nil || n != 1 {
 		return 409
+	}
+	stamp, err := library.Lstat(tmp)
+	if err != nil || !stamp.Mode().IsRegular() || stamp.Size() != info.Size() {
+		return 500
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO import_evidence(media_id,candidate,bytes,modified) VALUES(?,?,?,?)`, mediaID, v.id, stamp.Size(), stamp.ModTime().UnixNano()); err != nil {
+		return 500
 	}
 	current, key := stagedInfo(stage, v.target)
 	if current == nil || key != v.media || !os.SameFile(info, current) || ctx.Err() != nil {

@@ -138,6 +138,45 @@ func TestStagingImport(t *testing.T) {
 				}
 				if scenario == "success" {
 					write(stage, "changed")
+					items, err := local(library, false)
+					if err != nil || len(items) != 1 {
+						t.Fatal(err)
+					}
+					if err = indexLibrary(db, items); err != nil {
+						t.Fatal(err)
+					}
+					if _, err = db.Exec(`INSERT INTO candidate_features VALUES(1,'{"actors":["Sample"],"genres":["Space"],"plot":"orbital rescue"}')`); err != nil {
+						t.Fatal(err)
+					}
+					if err = importFeed(db, []byte(`[{"code":"TEST-2","title":"Next","height":1080,"actors":["Sample"],"genres":["Space"],"plot":"orbital rescue"}]`)); err != nil {
+						t.Fatal(err)
+					}
+					rank := func(private bool, rating, reason string, want int) {
+						t.Helper()
+						if _, err = db.Exec("UPDATE media SET rating=?,reason=? WHERE id=?", rating, reason, items[0].ID); err != nil {
+							t.Fatal(err)
+						}
+						rows, e := rankedShortlist(db, items, nil, private)
+						if e != nil || len(rows) != 1 || want == 0 && rows[0].Score != 0 || want != 0 && rows[0].Score*float64(want) <= 0 {
+							t.Fatalf("%s %s: %+v %v", rating, reason, rows, e)
+						}
+					}
+					for _, reason := range []string{"cast", "theme", "story"} {
+						rank(true, "like", reason, 1)
+						rank(true, "dislike", reason, -1)
+						rank(false, "like", reason, 0)
+					}
+					rank(true, "dislike", "quality", 0)
+					rank(true, "", "", 0)
+					if len(items[0].details.Actors) != 0 {
+						t.Fatal("review features leaked")
+					}
+					items[0].details.Actors = []string{"Other"}
+					rank(true, "like", "cast", 0)
+					items[0].details.Actors = nil
+					write(library, "replacement")
+					rank(true, "like", "cast", 0)
+					write(library, "abcdef")
 					check(library, "abcdef")
 				}
 				if err := library.Remove(target); err != nil {

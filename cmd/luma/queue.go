@@ -75,6 +75,9 @@ func initQueue(db *sql.DB) error {
  INSERT OR IGNORE INTO review_actors VALUES(1,0,'[]');
  CREATE TABLE IF NOT EXISTS candidate_features(
  candidate INTEGER PRIMARY KEY REFERENCES candidates(id),features TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS import_evidence(
+ media_id TEXT PRIMARY KEY,candidate INTEGER NOT NULL UNIQUE REFERENCES candidates(id),
+ bytes INTEGER NOT NULL,modified INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS rating_matches(
  candidate INTEGER PRIMARY KEY REFERENCES candidates(id),reason TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS candidate_events(

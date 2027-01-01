@@ -257,7 +257,7 @@ func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
 			}
 			favorites = prefs.Actors
 		}
-		rows, e := rankedShortlist(db, items, favorites)
+		rows, e := rankedShortlist(db, items, favorites, privateReview(r))
 		if e != nil {
 			w.WriteHeader(500)
 			return
@@ -316,10 +316,10 @@ type shortlistEntry struct {
 }
 
 func candidateShortlist(db *sql.DB, items []item) ([]shortlistEntry, error) {
-	return rankedShortlist(db, items, nil)
+	return rankedShortlist(db, items, nil, false)
 }
 
-func rankedShortlist(db *sql.DB, items []item, favorites []string) ([]shortlistEntry, error) {
+func rankedShortlist(db *sql.DB, items []item, favorites []string, private bool) ([]shortlistEntry, error) {
 	preferred := map[string]bool{}
 	for _, name := range favorites {
 		preferred[strings.ToLower(name)] = true
@@ -339,6 +339,12 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string) ([]shortlistE
 	for _, p := range plans {
 		matches[p.ID] = &shortlistVersion{p.Height, p.Subtitles, p.Blocked, p.Reason}
 	}
+	all := append([]item(nil), items...)
+	if private {
+		if err := fillImportEvidence(tx, all); err != nil {
+			return nil, err
+		}
+	}
 	rows, e := tx.Query(`SELECT c.id,c.height,c.classic,c.qualified,coalesce(f.features,'{}')
  FROM candidates c LEFT JOIN candidate_features f ON f.candidate=c.id WHERE c.status='pending' ORDER BY c.id`)
 	if e != nil {
@@ -347,7 +353,7 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string) ([]shortlistE
 	defer rows.Close()
 	review := map[string]int64{}
 	tiers := map[int64]string{}
-	all := append([]item(nil), items...)
+
 	for rows.Next() {
 		var q queueItem
 		var encoded string
@@ -430,4 +436,46 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string) ([]shortlistE
 		return a.ID > b.ID
 	})
 	return result, nil
+}
+
+// Only mutate a private ranking copy. Never publish review metadata to the library.
+func fillImportEvidence(tx *sql.Tx, items []item) error {
+	rows, err := tx.Query(`SELECT i.media_id,i.bytes,i.modified,f.features FROM import_evidence i
+ JOIN candidate_features f ON f.candidate=i.candidate
+ JOIN candidates c ON c.id=i.candidate WHERE c.status='approved'`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	local := map[string]*metadata{}
+	for i := range items {
+		if items[i].details.matchesImport != nil {
+			local[items[i].ID] = &items[i].details
+		}
+	}
+	for rows.Next() {
+		var id, raw string
+		var size, modified int64
+		if err := rows.Scan(&id, &size, &modified, &raw); err != nil {
+			return err
+		}
+		m := local[id]
+		if m == nil || !m.matchesImport(size, modified) {
+			continue
+		}
+		var f candidateFeatures
+		if err := json.Unmarshal([]byte(raw), &f); err != nil {
+			return err
+		}
+		if len(m.Actors) == 0 {
+			m.Actors = f.Actors
+		}
+		if len(m.Genres) == 0 {
+			m.Genres = f.Genres
+		}
+		if m.Plot == "" {
+			m.Plot = f.Plot
+		}
+	}
+	return rows.Err()
 }

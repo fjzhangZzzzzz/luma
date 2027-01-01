@@ -10,18 +10,19 @@ import (
 )
 
 type metadata struct {
-	Series       string `xml:"-" json:"series,omitempty"`
-	Season       int    `xml:"-" json:"season,omitempty"`
-	Episode      int    `xml:"-" json:"episode,omitempty"`
-	OriginalPlot string `xml:"-" json:"originalPlot,omitempty"`
-	Backdrop     string `xml:"-" json:"backdrop,omitempty"`
-	background   http.HandlerFunc
-	Title        string   `xml:"title" json:"title,omitempty"`
-	Plot         string   `xml:"plot" json:"plot,omitempty"`
-	Year         string   `xml:"year" json:"year,omitempty"`
-	Actors       []string `xml:"actor>name" json:"actors,omitempty"`
-	Genres       []string `xml:"genre" json:"genres,omitempty"`
-	Poster       string   `xml:"-" json:"poster,omitempty"`
+	matchesImport func(int64, int64) bool
+	Series        string `xml:"-" json:"series,omitempty"`
+	Season        int    `xml:"-" json:"season,omitempty"`
+	Episode       int    `xml:"-" json:"episode,omitempty"`
+	OriginalPlot  string `xml:"-" json:"originalPlot,omitempty"`
+	Backdrop      string `xml:"-" json:"backdrop,omitempty"`
+	background    http.HandlerFunc
+	Title         string   `xml:"title" json:"title,omitempty"`
+	Plot          string   `xml:"plot" json:"plot,omitempty"`
+	Year          string   `xml:"year" json:"year,omitempty"`
+	Actors        []string `xml:"actor>name" json:"actors,omitempty"`
+	Genres        []string `xml:"genre" json:"genres,omitempty"`
+	Poster        string   `xml:"-" json:"poster,omitempty"`
 }
 
 func sidecar(root *os.Root, name string, max int64) []byte {
