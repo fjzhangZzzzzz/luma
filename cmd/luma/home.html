@@ -79,6 +79,9 @@ dialog{max-width:min(90vw,450px);background:#202329;color:white;border:0;border-
 #advise,#decisions section{border-top:1px solid #ffffff24;padding:14px 0;overflow-wrap:anywhere}
 #advise{margin-top:16px}
 #candidates button{margin:5px 8px 5px 0}
+#reviewFilters{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0;align-items:center}
+#reviewSearch{min-width:0;flex:1 1 190px}
+#reviewCount{font-variant-numeric:tabular-nums}
 #decisions .localRank{color:#98dafa}
 #decisions .modelRank{color:#d3b9ff}
 @media(max-width:530px){#candidate{grid-template-columns:1fr}#candidates{padding:14px}}
@@ -300,6 +303,16 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <form id="advise" hidden><label>本次偏好 <input maxlength="160" name="preference" placeholder="可选，例如偏好剧情片"></label>
 <p class="muted">确认后会向已配置的模型发送最近最多 12 条待审片名、分辨率和本次偏好。本次排序不发送演员、题材、评分或简介。</p>
 <button id="modelRank" type="button">确认发送并排序</button><button type="button" id="localRank" hidden>恢复本地排序</button></form>
+<div id="reviewFilters">
+<select id="reviewStage" aria-label="按审核状态筛选">
+<option value="">全部状态</option><option value="pending">待审核</option><option value="approved">已选入库</option>
+<option value="unknown">待核对回执</option><option value="waiting">等待文件或核对版本</option>
+<option value="preview">待试看决定</option><option value="upgrade">待换源</option>
+<option value="keep">已保留</option><option value="archive">已归档</option>
+</select>
+<input id="reviewSearch" type="search" aria-label="筛选编号或片名" placeholder="筛选编号或片名" maxlength="120">
+<span id="reviewCount" role="status"></span>
+</div>
 <p role="status" id="queueNote"></p><div id="decisions"></div>
 </dialog>
 <dialog id="device" aria-labelledby="deviceTitle">
@@ -654,7 +667,9 @@ function go(key,query=''){
  if(key==='search')$('q').focus()
  if(key==='resume')syncShelf()
 }
-function detail(x,focus){
+let reviewReturn
+function detail(x,focus,candidateId){
+ if(!current)reviewReturn=candidateId
  if(!current){backPos=scrollY;backFocus=focus;history.pushState({detail:true},'','#detail')}
  else leave()
  current=x;msg('');$('watch').hidden=false;$('browse').hidden=true;$('search').hidden=true
@@ -718,6 +733,7 @@ function back(){
  if(!current)return
  leave();$('search').hidden=page!=='search'
  scrollTo(0,backPos);rebuild(backFocus)
+ if(reviewReturn!=null)openReview(reviewReturn)
 }
 history.scrollRestoration='manual'
 window.onpopstate=back
@@ -1002,7 +1018,65 @@ function receiptPanel({id,sourceId,target}){
   input,check,status)
  return panel
 }
-async function queueUpdate(change){
+async function refreshExclusions(){
+ const snapshot=await fetch('/api/v1/library',{cache:'no-store'})
+ if(!snapshot.ok)throw Error()
+ const hidden=new Set((await snapshot.json()).filter(v=>v.recommendationExcluded).map(v=>v.id))
+ for(const x of items)x.recommendationExcluded=hidden.has(x.id)
+ await refreshRanking()
+}
+function decisionPanel(record){
+ const labels={keep:'保留',archive:'逻辑归档',upgrade:'待换源'}
+ const panel=el('div'),status=el('p','muted','试看决定 · '+(labels[record.decision]||'待决定'))
+ status.setAttribute('role','status')
+ panel.append(status,el('p','muted','逻辑归档会让同作品退出推荐，待换源仅作标记。可改选，所有决定均不改动文件、不派发。'))
+ const controls=[]
+ for(const [decision,label] of Object.entries(labels)){
+  const button=btn(label,async()=>{
+   if(button.disabled||!confirm('将 '+record.target+' 标为「'+label+'」？'+(decision==='archive'?'同作品将退出推荐。':'')+'不会改动文件或派发任务。'))return
+   for(const b of controls)b.disabled=true
+   status.textContent='正在保存试看决定…'
+   try{
+    const response=await fetch('/api/v1/dispatch/decision',{
+     method:'POST',headers:{'Content-Type':'application/json'},redirect:'error',
+     body:JSON.stringify({id:record.id,mediaId:record.mediaId,decision,version:record.decisionVersion||0,confirm:true})
+    })
+    if(response.status===409){
+     status.textContent='记录已更新，请重新加载审核列表后再决定。'
+     panel.append(btn('重新加载审核列表',()=>queueUpdate(null,record.id)))
+     return
+    }
+    if(response.status!==204)throw Error()
+   }catch{
+    status.textContent='未能确认试看决定，请重新加载审核列表核对。'
+    panel.append(btn('重新加载审核列表',()=>queueUpdate(null,record.id)))
+    return
+   }
+   status.textContent='决定已保存 · '+label
+   clearAdvice()
+   try{await refreshExclusions()}catch{$('warning').textContent='决定已保存，推荐未能刷新，请重新加载页面。'}
+   if(panel.isConnected&&$('candidates').open)await queueUpdate(null,record.id)
+  })
+  button.disabled=record.decision===decision
+  button.setAttribute('aria-pressed',String(button.disabled))
+  controls.push(button)
+  panel.append(button)
+ }
+ return panel
+}
+function filterReviews(){
+ const stage=$('reviewStage').value
+ const query=$('reviewSearch').value.trim().toLowerCase()
+ let n=0
+ for(const row of $('decisions').children){
+  row.hidden=!!((stage&&row.dataset.stage!==stage)||(query&&!row.dataset.search.includes(query)))
+  if(!row.hidden)n++
+ }
+ $('reviewCount').textContent=n+' 部'
+}
+$('reviewStage').onchange=filterReviews
+$('reviewSearch').oninput=filterReviews
+async function queueUpdate(change,focusId){
  const ticket=++reviewEpoch
  const note=$('queueNote'),root=$('decisions')
  note.textContent='正在处理…'
@@ -1012,13 +1086,7 @@ async function queueUpdate(change){
    if(!r.ok){note.textContent=r.status===409?'编号重复或状态已更新，请重新打开。':'请检查编号和画质信息。';return}
    clearAdvice()
    if(change.action==='add')$('candidate').reset()
-   if(change.action==='archive'||change.action==='undo'){
-    const snapshot=await fetch('/api/v1/library')
-    if(!snapshot.ok)throw Error()
-    const hidden=new Set((await snapshot.json()).filter(v=>v.recommendationExcluded).map(v=>v.id))
-    for(const x of items)x.recommendationExcluded=hidden.has(x.id)
-    await refreshRanking()
-   }
+   if(change.action==='archive'||change.action==='undo')await refreshExclusions()
   }
   const response=await fetch('/api/v1/queue')
   if(!response.ok)throw Error()
@@ -1064,8 +1132,9 @@ async function queueUpdate(change){
      else if(record.mediaId){
       const file=items.find(v=>v.id===record.mediaId&&v.name===record.target&&v.stream)
       row.append(el('p','','片库中有同名文件，请核对内容。'+({like:'已喜欢',dislike:'已不喜欢'}[record.rating]||'')))
-      if(file)row.append(btn('查看并评价',e=>{$('candidates').close();detail(file,$('inbox'))}))
+      if(file)row.append(btn('查看并评价',()=>{$('candidates').close();detail(file,$('inbox'),record.id)}))
       else row.append(btn('刷新片库',()=>location.reload()))
+      if(record.canDecide===true)row.append(decisionPanel(record))
      }else row.append(el('p','','片库中尚未找到目标文件'))
     }
    }else if(dispatchEnabled&&plan&&!plan.blocked){
@@ -1083,7 +1152,20 @@ async function queueUpdate(change){
    if(!sent.has(x.id))for(const action of x.status==='pending'?['approve','archive']:['undo']){
     row.append(btn({approve:'选入库',archive:'选归档',undo:'撤销'}[action],()=>queueUpdate({action,id:x.id}),''))
    }
+   const delivery=sent.get(x.id)
+   row.dataset.stage=!delivery?(x.status==='archived'?'archive':x.status):
+    delivery.status==='unknown'?'unknown':!delivery.mediaId?'waiting':delivery.decision||'preview'
+   row.dataset.search=[x.code,x.title].join(' ').toLowerCase()
    root.append(row)
+  }
+  filterReviews()
+  if(focusId!=null){
+   const row=root.children[rows.findIndex(x=>x.id===focusId)]
+   if(row&&!row.hidden){
+    row.tabIndex=-1
+    row.focus({preventScroll:true})
+    row.scrollIntoView({block:'center'})
+   }
   }
  }catch{note.textContent='未能确认结果，请重新打开核对。'}
 }
@@ -1091,7 +1173,13 @@ $('candidates').onclose=()=>{
  clearAdvice();reviewEpoch++
  for(const input of $('decisions').querySelectorAll('[name=receipt]'))input.value=''
 }
-$('inbox').onclick=()=>{clearAdvice();$('decisions').replaceChildren();$('candidates').showModal();queueUpdate()}
+function openReview(focusId){
+ if(focusId==null){$('reviewStage').value='';$('reviewSearch').value=''}
+ $('reviewCount').textContent=''
+ clearAdvice();$('decisions').replaceChildren();$('candidates').showModal()
+ queue.then(()=>{if($('candidates').open)queueUpdate(null,focusId)})
+}
+$('inbox').onclick=()=>openReview()
 $('rescan').onclick=async()=>{
  const button=$('rescan'),status=$('rescanStatus')
  if(button.hidden||button.disabled||current||!$('candidates').open)return

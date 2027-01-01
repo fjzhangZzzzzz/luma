@@ -139,6 +139,19 @@ For optional review on the loopback Web UI, set `-advisor-url` to a local chat c
 
 Each confirmed request can disclose up to 12 pending titles, their resolution, positional indexes and your preference text to the configured provider. Titles may identify your interests. The server caches results in SQLite and limits new requests to six per hour. Advice cannot approve, download or rename media. Review the queue manually before dispatch.
 
+### After preview
+
+On the loopback review page, filter the queue by stage, code or title. When an
+accepted target matches exactly one playable file, verify its content in the
+player and return to the original candidate. Keep, archive and mark for upgrade
+are reversible local decisions. Archive excludes that media ID and other
+versions with the same work ID from recommendations. It leaves search and
+playback available. Upgrade records a request for a better copy. Neither
+action moves files, contacts the receiver, changes ratings or reopens dispatch.
+Changing a decision requires the latest review version. A different file ID
+with the same name needs a fresh decision. Replacing a file at the same path
+retains its ID.
+
 ### Reviewing evidence
 
 In the loopback review dialog, expand a candidate to inspect its cast, genres,
