@@ -42,23 +42,46 @@ func indexLibrary(db *sql.DB, items []item) error {
  position REAL NOT NULL DEFAULT 0,duration REAL NOT NULL DEFAULT 0,updated INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS work_favorites(work TEXT PRIMARY KEY, favorite INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS media_works(id TEXT PRIMARY KEY, work TEXT NOT NULL);
- CREATE TEMP TABLE IF NOT EXISTS active(id TEXT PRIMARY KEY, work TEXT); DELETE FROM temp.active;`)
+ CREATE TEMP TABLE IF NOT EXISTS active(id TEXT PRIMARY KEY, work TEXT); DELETE FROM temp.active;
+ CREATE TEMP TABLE IF NOT EXISTS upgraded_works(id TEXT PRIMARY KEY,legacy TEXT NOT NULL);
+ DELETE FROM temp.upgraded_works;`)
 	if err != nil {
 		return err
 	}
 	for _, x := range items {
-		if _, err = tx.Exec("INSERT INTO active VALUES(?,NULLIF(?,''))", x.ID, workID(x.details)); err != nil {
+		work := workID(x.details)
+		if work != "" && len(x.details.Identifiers) > 0 {
+			if old := synopsisID(x.details); old != "" && old != work {
+				if _, err = tx.Exec("INSERT INTO upgraded_works VALUES(?,?)", x.ID, old); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err = tx.Exec("INSERT INTO active VALUES(?,NULLIF(?,''))", x.ID, work); err != nil {
 			return err
 		}
 		if _, err = tx.Exec("INSERT INTO media(id,name,source) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,source=excluded.source", x.ID, x.Name, x.Source); err != nil {
 			return err
 		}
 	}
-	if _, err = tx.Exec(`INSERT INTO media_works SELECT id,coalesce(work,'') FROM active WHERE true
- ON CONFLICT(id) DO UPDATE SET work=excluded.work WHERE media_works.work!=excluded.work`); err != nil {
+	// Carry a previous shared favorite only when the same file still matches
+	// its original synopsis group and that group resolves to one work.
+	if _, err = tx.Exec(`WITH unambiguous AS (
+ SELECT legacy FROM upgraded_works JOIN active USING(id)
+ GROUP BY legacy HAVING COUNT(DISTINCT work)=1)
+ INSERT OR IGNORE INTO work_favorites
+ SELECT a.work,MAX(CASE WHEN COALESCE(h.work,'')='' THEN m.favorite
+ WHEN h.work=u.legacy AND u.legacy IN (SELECT legacy FROM unambiguous) THEN COALESCE(w.favorite,0)
+ ELSE 0 END)
+ FROM active a JOIN media m ON m.id=a.id
+ LEFT JOIN media_works h ON h.id=a.id
+ LEFT JOIN upgraded_works u ON u.id=a.id
+ LEFT JOIN work_favorites w ON w.work=h.work
+ WHERE a.work IS NOT NULL GROUP BY a.work`); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`INSERT OR IGNORE INTO work_favorites SELECT work,MAX(favorite) FROM media JOIN active USING(id) WHERE work IS NOT NULL GROUP BY work`); err != nil {
+	if _, err = tx.Exec(`INSERT INTO media_works SELECT id,coalesce(work,'') FROM active WHERE true
+ ON CONFLICT(id) DO UPDATE SET work=excluded.work WHERE media_works.work!=excluded.work`); err != nil {
 		return err
 	}
 	return tx.Commit()

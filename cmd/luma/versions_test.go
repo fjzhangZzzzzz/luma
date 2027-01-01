@@ -1,8 +1,11 @@
 package main
 
 import (
+	"encoding/json"
+	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -94,5 +97,114 @@ func TestVersionRanking(t *testing.T) {
 		if workID(v) != "" {
 			t.Fatal("ambiguous match")
 		}
+	}
+}
+
+func TestSidecarMovieIdentity(t *testing.T) {
+	const fields = "<title>North</title><year>2020</year><plot>One night above the clouds.</plot>"
+	const imdb = `<uniqueid type="imdb">tt1234567</uniqueid>`
+	const tmdb = `<uniqueid type="tmdb">12345</uniqueid>`
+	parse := func(root, body string) metadata {
+		t.Helper()
+		var m metadata
+		if err := xml.Unmarshal([]byte("<"+root+">"+body+"</"+root+">"), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	film := parse("movie", fields+tmdb+imdb)
+	key := workID(film)
+	if key == "" || key != workID(parse("movie", imdb)) || key == workID(parse("movie", fields+tmdb)) || workID(parse("movie", tmdb)) == "" {
+		t.Fatal("unstable provider priority")
+	}
+	if raw, e := json.Marshal(film); e != nil || strings.Contains(string(raw), "12345") || strings.Contains(string(raw), "XMLName") {
+		t.Fatalf("identifier disclosure: %s", raw)
+	}
+	for _, m := range []metadata{parse("episodedetails", fields+imdb), parse("movie", fields+imdb+strings.Replace(imdb, "123", "234", 1)), parse("movie", fields+strings.Replace(tmdb, "12345", "invalid", 1))} {
+		if workID(m) != "" {
+			t.Fatal("ambiguous identity")
+		}
+	}
+	dir := t.TempDir()
+	root, e := os.OpenRoot(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	write := func(stem, body string) {
+		t.Helper()
+		for ext, data := range map[string]string{".mkv": "test", ".nfo": "<movie>" + body + "</movie>"} {
+			if err := os.WriteFile(filepath.Join(dir, stem+ext), []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	scan := func() []item {
+		t.Helper()
+		items, err := local(root, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return items
+	}
+	write("a", fields)
+	before := scan()
+	db, e := openStore(filepath.Join(t.TempDir(), "state.sqlite"), before)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	if _, e = db.Exec("UPDATE work_favorites SET favorite=1; UPDATE media SET position=42,rating='like'"); e != nil {
+		t.Fatal(e)
+	}
+	check := func(items []item) {
+		t.Helper()
+		if err := indexLibrary(db, items); err != nil {
+			t.Fatal(err)
+		}
+		states, err := readStates(db)
+		if err != nil || len(states) != len(items) {
+			t.Fatal(states, err)
+		}
+		for _, x := range items {
+			s := states[x.ID]
+			if !s.Favorite || x.ID != before[0].ID && (s.T != 0 || s.Rating != "") {
+				t.Fatal(x.Name, s)
+			}
+		}
+	}
+	write("a", fields+imdb)
+	write("b", "<title>Another cut</title>"+imdb)
+	check(scan())
+	for _, ext := range []string{".mkv", ".nfo"} {
+		if err := os.Rename(filepath.Join(dir, "a"+ext), filepath.Join(dir, "c"+ext)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("c", "<title>Renamed</title>"+imdb)
+	check(scan())
+}
+
+func TestSplitSynopsisDoesNotSpreadFavorite(t *testing.T) {
+	m := metadata{XMLName: xml.Name{Local: "movie"}, Title: "Clouds", Year: "2020", Plot: "One night above the clouds."}
+	items := []item{{ID: "a", details: m}, {ID: "b", details: m}}
+	db, e := openStore(filepath.Join(t.TempDir(), "test.sqlite"), items)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	// The old per-file favorite predates shared favorites and may be stale.
+	if _, e = db.Exec("UPDATE media SET favorite=1 WHERE id='a'; UPDATE work_favorites SET favorite=1"); e != nil {
+		t.Fatal(e)
+	}
+	for i, id := range []string{"123", "456"} {
+		items[i].details.Identifiers = []nfoIdentifier{{Provider: "tmdb", Value: id}}
+	}
+	if e = indexLibrary(db, items); e != nil {
+		t.Fatal(e)
+	}
+	states, e := readStates(db)
+	if e != nil || len(states) != 2 || states["a"].Favorite || states["b"].Favorite {
+		t.Fatal(states, e)
 	}
 }

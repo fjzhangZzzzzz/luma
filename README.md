@@ -336,7 +336,9 @@ backups, which can contain both.
 
 ## Version matching
 
-For movies with an identical trimmed title, four-digit release year and original synopsis of at least 20 characters, the library returns a shared `workId`. This is a metadata heuristic. Correct a mistaken match in the source metadata and rescan. Episodes and incomplete records keep independent identities. A change to the original synopsis can break a match.
+Local and STRM movie sidecars can identify a work with a direct `<uniqueid type="imdb">tt1234567</uniqueid>` or `<uniqueid type="tmdb">12345</uniqueid>` child of `<movie>`. Use the same provider on every cut. IMDb takes precedence when both are present. The API exposes a hash for grouping. No provider lookup occurs. Malformed recognized identifiers, conflicting values for one provider and episode sidecars disable grouping. Correct the NFO and rescan. When adding identifiers to an existing library, rescan before renaming or editing synopses so an unambiguous prior group can transfer its favorite.
+
+For movies without a recognized identifier and with an identical trimmed title, four-digit release year and original synopsis of at least 20 characters, the library returns a shared `workId`. This is a metadata heuristic. Correct a mistaken match in the source metadata and rescan. Episodes and incomplete records keep independent identities. A change to the original synopsis can break a match.
 
 Use the version buttons on Web or Android to choose a file. Playback positions, ratings and technical complaints remain file-specific. A favorite applies to all matches and survives a rename if the same metadata is available. On first import an existing favorite on any matching file initializes the shared favorite. Central ranking counts each work once and ignores conflicting taste votes. A different cut never inherits another file's timestamp. Keep a matching SQLite backup before upgrading, since older servers cannot read shared favorites.
 

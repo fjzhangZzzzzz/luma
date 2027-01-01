@@ -10,12 +10,48 @@ import (
 
 var releaseYear = regexp.MustCompile("^[1-9][0-9]{3}$")
 
-// Only group richly described movies. A translated synopsis must not change
+var imdbMovie = regexp.MustCompile(`^tt[0-9]{7,12}$`)
+var tmdbMovie = regexp.MustCompile(`^[1-9][0-9]{0,11}$`)
+
+// Prefer a movie's explicit IMDb identity, then TMDB. Conflicting or malformed
+// recognized IDs require correction in the sidecar before sharing favorites.
+func movieIdentity(m metadata) (string, bool) {
+	if m.XMLName.Local != "movie" {
+		return "", false
+	}
+	ids := map[string]string{}
+	for _, v := range m.Identifiers {
+		provider := strings.ToLower(strings.TrimSpace(v.Provider))
+		value := strings.TrimSpace(v.Value)
+		if provider != "imdb" && provider != "tmdb" {
+			continue
+		}
+		if provider == "imdb" && !imdbMovie.MatchString(value) || provider == "tmdb" && !tmdbMovie.MatchString(value) || ids[provider] != "" && ids[provider] != value {
+			return "", true
+		}
+		ids[provider] = value
+	}
+	for _, provider := range []string{"imdb", "tmdb"} {
+		if id := ids[provider]; id != "" {
+			return fmt.Sprintf("%x", sha256.Sum256([]byte("movie:"+provider+":"+id))), true
+		}
+	}
+	return "", false
+}
+
+// A translated synopsis must not change
 // the grouping. File IDs remain the sole keys for streams and progress.
 func workID(m metadata) string {
-	if m.Series != "" || m.Season != 0 || m.Episode != 0 {
+	if m.XMLName.Local != "" && m.XMLName.Local != "movie" || m.Series != "" || m.Season != 0 || m.Episode != 0 {
 		return ""
 	}
+	if id, explicit := movieIdentity(m); explicit {
+		return id
+	}
+	return synopsisID(m)
+}
+
+func synopsisID(m metadata) string {
 	title, year, plot := strings.TrimSpace(m.Title), strings.TrimSpace(m.Year), strings.TrimSpace(m.Plot)
 	if m.OriginalPlot != "" {
 		plot = strings.TrimSpace(m.OriginalPlot)
