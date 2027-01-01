@@ -56,6 +56,19 @@ progress{position:absolute;bottom:0;width:100%;height:6px;accent-color:var(--blu
 .bar{justify-content:space-between;flex-wrap:wrap;margin:18px 0}
 video{width:100%;max-height:74vh;background:black}
 dialog{max-width:min(90vw,450px);background:#202329;color:white;border:0;border-radius:12px}
+#device{width:min(92vw,580px);max-width:92vw;padding:20px 24px;max-height:90dvh}
+#device h2,#device p{margin:0 0 12px}
+#device fieldset{border:0;padding:0;margin:0;min-width:0}
+#device select{width:100%;margin:6px 0 10px}
+#device :disabled{cursor:not-allowed;opacity:.55}
+#device input[type=checkbox]{width:18px;height:18px;flex:none;cursor:pointer;accent-color:var(--blue)}
+#guestList{max-height:min(30dvh,300px);overflow:auto;overscroll-behavior:contain;padding:5px 0}
+#guestList label{display:flex;gap:10px;align-items:center;cursor:pointer;padding:8px 5px;border-bottom:1px solid #ffffff18}
+#guestList label:has(:checked){background:#007fab30}
+#guestList span,#guestList small{display:block;overflow-wrap:anywhere}
+#guestCount{flex:1}
+#linkedDevices>div{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#device #result{color:#96d4eb}
 dialog button{margin:12px 4px}dialog::backdrop{background:#000a}
 #toast,#warning:not(:empty){position:fixed;z-index:20;bottom:22px;left:50%;transform:translateX(-50%);background:#eef6ff;color:#132336;border-radius:8px;padding:12px 18px;box-shadow:0 6px 30px #0006;white-space:nowrap}
 #toast{max-width:96vw}#quick{max-width:280px;white-space:normal}#quick button{padding:9px 0}#toast button{margin-left:12px;color:#006298;font-weight:bold}
@@ -203,12 +216,26 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <p>发送至已配置的模型：最多 12 条待审片名、版本特征和本次偏好。仅生成建议。</p><button>确认发送并排序</button></form>
 <p role="status" id="queueNote"></p><div id="decisions"></div>
 </dialog>
-<dialog id="device"><form method="dialog"><h2>连接设备</h2>
-<p>输入手机或电视上的六位码。最多连接 8 台设备，有效期 30 天。</p>
-<input id="code" inputmode="numeric" maxlength="6" placeholder="设备配对码">
+<dialog id="device" aria-labelledby="deviceTitle">
+<button type="button" style="float:right" id="closeDevice">关闭</button>
+<h2 id="deviceTitle">连接设备</h2>
+<p class="muted">输入手机或电视上的六位码。最多连接 8 台设备，有效期 30 天。</p>
+<fieldset id="pairFields">
+<label id="scopeLabel" hidden>访问范围
+<select id="pairScope"><option value="family">家庭设备 · 共享整个家庭资料</option><option value="selected">访客设备 · 独立片单</option></select>
+</label>
+<p id="scopeHint"></p>
+<div id="guestPicker" hidden>
+<input type="search" id="guestSearch" placeholder="搜索片名、剧集或文件名" aria-label="搜索可播放文件">
+<div class="flex"><span id="guestCount" role="status"></span><button id="guestReview" type="button" aria-pressed="false">只看已选</button><button id="guestClear" type="button">清空</button></div>
+<div id="guestList" role="group" aria-label="可播放文件"></div>
+</div>
+<input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="设备配对码" aria-label="设备六位配对码">
 <button id="link" type="button">允许访问</button>
+</fieldset>
+<p id="result" role="status"></p>
 <div id="linkedDevices"></div><button id="unlink" type="button">断开全部设备</button>
-<button>关闭</button><p id="result" role="status"></p></form></dialog>
+</dialog>
 </main>
 <script src="/recommend.js"></script>
 <script>
@@ -697,6 +724,58 @@ $('candidate').onsubmit=e=>{
  const f=new FormData(e.target)
  queueUpdate({action:'add',code:f.get('code'),title:f.get('title'),height:Number(f.get('height')),classic:f.has('classic'),qualified:f.has('qualified'),story:f.has('story'),subtitles:f.has('subtitles')})
 }
+let guestEnabled=false
+const guestIds=new Set()
+function guestFiles(rows){
+ return new Map(rows.filter(x=>/^[a-f0-9]{64}$/.test(x.id)&&x.stream==='/api/v1/media/'+x.id).map(x=>[x.id,x]))
+}
+function guestCount(){
+ const n=guestIds.size
+ $('guestCount').textContent='已选 '+n+' / 100'
+ $('guestClear').disabled=!n
+ $('link').disabled=$('pairScope').value==='selected'&&(!guestEnabled||n<1||n>100)
+ for(const input of $('guestList').querySelectorAll('input'))input.disabled=!input.checked&&n>=100
+}
+function renderGuestFiles(){
+ const root=$('guestList'),q=$('guestSearch').value.trim().toLowerCase(),review=$('guestReview').getAttribute('aria-pressed')==='true'
+ root.replaceChildren()
+ for(const [id,x] of guestFiles(items)){
+  if(review&&!guestIds.has(id))continue
+  if(![title(x),x.name,source(x)].join(' ').toLowerCase().includes(q))continue
+  const label=el('label'),check=el('input'),caption=el('span','',title(x))
+  check.type='checkbox';check.checked=guestIds.has(id)
+  check.onchange=()=>{
+   if(check.checked&&guestIds.size<100)guestIds.add(id)
+   else{check.checked=false;guestIds.delete(id)}
+   if(review)renderGuestFiles();else guestCount()
+  }
+  caption.append(el('small','muted',[source(x),x.name].filter(Boolean).join(' · ')))
+  label.append(check,caption);root.append(label)
+ }
+ if(!root.childElementCount)root.append(el('p','muted',review?'没有匹配的已选文件':'没有匹配的可播放文件'))
+ guestCount()
+}
+function resetGuestFiles(){
+ guestIds.clear();$('guestSearch').value='';$('guestReview').setAttribute('aria-pressed','false')
+ $('guestList').replaceChildren()
+}
+function pairingScope(){
+ const guest=$('pairScope').value==='selected'
+ $('guestPicker').hidden=!guest||!guestEnabled
+ $('scopeHint').textContent=guest?'仅允许访问勾选的 1 至 100 个文件。不同版本和每集需分别选择。访客使用独立的进度、收藏和评价。':'可访问整个媒体库，共享家庭的播放进度、收藏和评价。'
+ $('link').textContent=guest?'连接访客片单':'连接并共享全部家庭资料'
+ $('result').textContent=''
+ if(guest&&guestEnabled)renderGuestFiles();else guestCount()
+}
+$('pairScope').onchange=pairingScope
+$('guestSearch').oninput=renderGuestFiles
+$('guestReview').onclick=()=>{
+ $('guestReview').setAttribute('aria-pressed',String($('guestReview').getAttribute('aria-pressed')!=='true'))
+ $('guestSearch').value='';renderGuestFiles()
+}
+$('guestClear').onclick=()=>{resetGuestFiles();renderGuestFiles()}
+$('closeDevice').onclick=()=>$('device').close()
+$('device').onclose=()=>{resetGuestFiles();$('code').value=''}
 async function devices(){
  const root=$('linkedDevices');root.replaceChildren()
  try{
@@ -704,31 +783,61 @@ async function devices(){
   if(!response.ok)throw Error()
   for(const entry of await response.json()||[]){
    const row=el('div','')
-   row.append(el('span','','设备 '+entry.id+' · '+new Date(entry.expires).toLocaleDateString()+' 到期'),btn('断开',async()=>{
+   const scope=entry.restricted===true?'访客片单 · '+(entry.count??0)+' 个文件':'家庭设备 · 共享全部'
+   const disconnect=btn('断开',async()=>{
     try{
      const res=await fetch('/api/v1/device',{method:'POST',headers:{'X-Luma-Device':'disconnect:'+entry.id}})
      if(!res.ok)throw Error()
      await devices()
     }catch{$('result').textContent='断开失败，请重试'}
-   }))
+   })
+   disconnect.type='button'
+   row.append(el('span','','设备 '+entry.id+' · '+scope+' · '+new Date(entry.expires).toLocaleDateString()+' 到期'),disconnect)
    root.append(row)
   }
  }catch{root.textContent='设备服务未启用'}
 }
-$('pair').onclick=()=>{devices();$('code').value='';$('result').textContent='';$('device').showModal()}
+$('pair').onclick=()=>{
+ devices();resetGuestFiles();$('code').value=''
+ $('scopeLabel').hidden=!guestEnabled;$('pairScope').value='family'
+ pairingScope();$('device').showModal()
+}
 for(const id of ['link','unlink'])$(id).onclick=async()=>{
- const code=id==='link'?$('code').value.trim():'disconnect'
- if(id==='link'&&!/^[0-9]{6}$/.test(code)){$('result').textContent='请输入六位数字';return}
+ const link=id==='link',code=link?$('code').value.trim():'disconnect'
+ const scope=$('pairScope').value,guest=link&&scope==='selected'
+ if(link&&!/^[0-9]{6}$/.test(code)){$('result').textContent='请输入六位数字';return}
+ if(link&&scope!=='family'&&!guest){$('result').textContent='请选择访问范围';return}
+ const options={method:'POST',headers:{'X-Luma-Device':code}}
+ const ids=[...guestIds]
+ if(guest&&(!guestEnabled||ids.length<1||ids.length>100)){
+  $('result').textContent='请明确选择 1 至 100 个可播放文件';return
+ }
+ $('pairFields').disabled=true;$('unlink').disabled=true
  try{
-  const r=await fetch('/api/v1/device',{method:'POST',headers:{'X-Luma-Device':code}})
-  $('result').textContent=r.ok?(id==='link'?'设备已连接':'已断开'):(r.status===409?'已达设备上限，请先断开旧设备':r.status===403?'配对码无效或已过期':'请用 -tv 参数启动服务')
-  if(r.ok)await devices()
-  $('code').value=''
- }catch{$('result').textContent='连接失败'}
+  if(guest){
+   // Recheck the capability and playable IDs before sending a code to a possibly restarted server.
+   const snapshot=await fetch('/api/v1/library',{cache:'no-store'})
+   if(!snapshot.ok||snapshot.headers.get('X-Luma-Guest')!=='1'){
+    $('result').textContent='无法确认访客片单支持，未配对。请刷新页面后重试。';return
+   }
+   const files=guestFiles(await snapshot.json())
+   if(!$('device').open||ids.some(key=>!files.has(key)||!guestIds.has(key))){
+    $('result').textContent='片单已变化，未配对。请刷新后重新选择。';return
+   }
+   options.headers['X-Luma-Scope']='selected'
+   options.headers['Content-Type']='application/json'
+   options.body=JSON.stringify({ids})
+  }
+  const r=await fetch('/api/v1/device',options)
+  $('result').textContent=r.ok?(guest?'访客设备已连接 · '+ids.length+' 个文件':link?'家庭设备已连接':'已断开'):(r.status===409?'已达设备上限，请先断开旧设备':r.status===403?'配对码无效或已过期':r.status===400?'配对信息或文件范围无效，请重新核对':'设备服务不可用，请核对连接状态')
+  if(r.ok){$('code').value='';await devices()}
+ }catch{$('result').textContent='未能确认结果，请核对已连接设备后重试'}
+ finally{$('pairFields').disabled=false;$('unlink').disabled=false}
 }
 async function load(){
  const [rows,states]=await Promise.all(['/api/v1/library','/api/v1/state'].map(async url=>{
   const r=await fetch(url);if(!r.ok)throw Error()
+  if(url==='/api/v1/library')guestEnabled=r.headers.get('X-Luma-Guest')==='1'
   if(url==='/api/v1/library')$('advise').hidden=r.headers.get('X-Luma-Advisor')!=='1'
   if(url==='/api/v1/library')dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
   if(url==='/api/v1/library')compatible=r.headers.get('X-Luma-Compatible')==='1'

@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +19,51 @@ import (
 )
 
 const maxDevices = 8
+
+var selectedMediaID = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// A selected token never authenticates as an owner if its scope is missing.
+// Existing owner digests retain their original representation.
+func selectedDigest(digest [32]byte) [32]byte {
+	return sha256.Sum256(append([]byte("luma-selected-v1\x00"), digest[:]...))
+}
+
+func selectedIDs(ids []string) map[string]bool {
+	if len(ids) == 0 || len(ids) > 100 {
+		return nil
+	}
+	result := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !selectedMediaID.MatchString(id) || result[id] {
+			return nil
+		}
+		result[id] = true
+	}
+	return result
+}
+
+func requestedScope(w http.ResponseWriter, r *http.Request) ([]string, bool) {
+	scope := r.Header.Values("X-Luma-Scope")
+	if len(scope) == 0 {
+		// Never promote a selected request to owner if an intermediary drops the header.
+		return nil, r.ContentLength == 0 && len(r.TransferEncoding) == 0
+	}
+	if len(scope) != 1 || scope[0] != "selected" || len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Type") != "application/json" {
+		return nil, false
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	var ids []string
+	start, e := d.Token()
+	if e != nil || start != json.Delim('{') {
+		return nil, false
+	}
+	field, e := d.Token()
+	if e != nil || field != "ids" || d.Decode(&ids) != nil || selectedIDs(ids) == nil {
+		return nil, false
+	}
+	end, e := d.Token()
+	return ids, e == nil && end == json.Delim('}') && d.Decode(new(any)) == io.EOF
+}
 
 // Keep existing credentials valid across the single-device schema upgrade.
 // AUTOINCREMENT prevents stale browser tabs from revoking a newly paired device.
@@ -28,6 +76,20 @@ func loadPairing(db *sql.DB) (*pairing, error) {
 	if _, e = tx.Exec(`CREATE TABLE IF NOT EXISTS linked_devices(
  id INTEGER PRIMARY KEY AUTOINCREMENT,digest BLOB UNIQUE NOT NULL CHECK(length(digest)=32),
  expires INTEGER NOT NULL)`); e != nil {
+		return nil, e
+	}
+	if _, e = tx.Exec(`CREATE TABLE IF NOT EXISTS device_scopes(device INTEGER PRIMARY KEY,ids TEXT NOT NULL)`); e != nil {
+		return nil, e
+	}
+	if e = initGuestState(tx); e != nil {
+		return nil, e
+	}
+	// Revoke credentials and their private data atomically, including expiry pruning.
+	if _, e = tx.Exec(`CREATE TRIGGER IF NOT EXISTS remove_device_scope BEFORE DELETE ON linked_devices
+ BEGIN
+ DELETE FROM guest_state WHERE device=OLD.id;
+ DELETE FROM device_scopes WHERE device=OLD.id;
+ END`); e != nil {
 		return nil, e
 	}
 	var legacy bool
@@ -71,22 +133,34 @@ func (p *pairing) prune() {
 }
 
 func (p *pairing) list(w http.ResponseWriter) {
-	rows, e := p.db.Query("SELECT id,expires FROM linked_devices WHERE expires>? ORDER BY id", time.Now().Unix())
+	rows, e := p.db.Query("SELECT d.id,d.expires,s.ids FROM linked_devices d LEFT JOIN device_scopes s ON s.device=d.id WHERE d.expires>? ORDER BY d.id", time.Now().Unix())
 	if e != nil {
 		w.WriteHeader(500)
 		return
 	}
 	defer rows.Close()
 	type linked struct {
-		ID      int64 `json:"id"`
-		Expires int64 `json:"expires"`
+		ID         int64 `json:"id"`
+		Expires    int64 `json:"expires"`
+		Restricted bool  `json:"restricted,omitempty"`
+		Count      int   `json:"count,omitempty"`
 	}
 	result := []linked{}
 	for rows.Next() {
 		var v linked
-		if rows.Scan(&v.ID, &v.Expires) != nil {
+		var scope sql.NullString
+		if rows.Scan(&v.ID, &v.Expires, &scope) != nil {
 			w.WriteHeader(500)
 			return
+		}
+		if scope.Valid {
+			var ids []string
+			if json.Unmarshal([]byte(scope.String), &ids) != nil || selectedIDs(ids) == nil {
+				w.WriteHeader(500)
+				return
+			}
+			v.Restricted = true
+			v.Count = len(ids)
 		}
 		v.Expires *= 1000
 		result = append(result, v)
@@ -116,8 +190,13 @@ func (p *pairing) web(next http.Handler) http.Handler {
 			return
 		}
 		code := r.Header.Get("X-Luma-Device")
-		if r.Method != "POST" || origin == "" || code == "" {
+		if r.Method != "POST" || origin == "" || code == "" || len(r.Header.Values("Origin")) != 1 || len(r.Header.Values("X-Luma-Device")) != 1 {
 			w.WriteHeader(403)
+			return
+		}
+		ids, valid := requestedScope(w, r)
+		if !valid || (ids != nil && strings.HasPrefix(code, "disconnect")) {
+			w.WriteHeader(400)
 			return
 		}
 		p.Lock()
@@ -167,7 +246,11 @@ func (p *pairing) web(next http.Handler) http.Handler {
 			w.WriteHeader(500)
 			return
 		}
-		res, e := tx.Exec("INSERT INTO linked_devices(digest,expires) SELECT ?,? WHERE (SELECT count(*) FROM linked_devices)<?", pending.digest[:], now.Add(30*24*time.Hour).Unix(), maxDevices)
+		digest := pending.digest
+		if ids != nil {
+			digest = selectedDigest(digest)
+		}
+		res, e := tx.Exec("INSERT INTO linked_devices(digest,expires) SELECT ?,? WHERE (SELECT count(*) FROM linked_devices)<?", digest[:], now.Add(30*24*time.Hour).Unix(), maxDevices)
 		if e != nil {
 			w.WriteHeader(500)
 			return
@@ -175,6 +258,33 @@ func (p *pairing) web(next http.Handler) http.Handler {
 		if n, _ := res.RowsAffected(); n == 0 {
 			w.WriteHeader(409)
 			return
+		}
+		if ids != nil {
+			id, e := res.LastInsertId()
+			if e != nil {
+				w.WriteHeader(500)
+				return
+			}
+			raw, _ := json.Marshal(ids)
+			var active int
+			if tx.QueryRow("SELECT count(*) FROM active WHERE id IN (SELECT value FROM json_each(?))", string(raw)).Scan(&active) != nil {
+				w.WriteHeader(500)
+				return
+			}
+			if active != len(ids) {
+				w.WriteHeader(400)
+				return
+			}
+			if _, e = tx.Exec("INSERT INTO device_scopes(device,ids) VALUES(?,?)", id, string(raw)); e != nil {
+				w.WriteHeader(500)
+				return
+			}
+			for _, mediaID := range ids {
+				if _, e = tx.Exec("INSERT INTO guest_state(device,id) VALUES(?,?)", id, mediaID); e != nil {
+					w.WriteHeader(500)
+					return
+				}
+			}
 		}
 		if tx.Commit() != nil {
 			w.WriteHeader(500)
@@ -228,14 +338,34 @@ func (p *pairing) device(next http.Handler) http.Handler {
 			return
 		}
 		digest := sha256.Sum256([]byte(token))
-		var ok bool
-		if p.db.QueryRow("SELECT EXISTS(SELECT 1 FROM linked_devices WHERE digest=? AND expires>?)", digest[:], time.Now().Unix()).Scan(&ok) != nil {
+		restricted := selectedDigest(digest)
+		var id int64
+		var scope sql.NullString
+		// Fetch identity and permissions in one snapshot. A revoked scope must
+		// never turn a successful lookup into an unrestricted request.
+		e := p.db.QueryRow(`SELECT d.id,s.ids FROM linked_devices d LEFT JOIN device_scopes s ON s.device=d.id
+ WHERE d.expires>? AND ((d.digest=? AND s.device IS NULL) OR (d.digest=? AND s.device IS NOT NULL))`,
+			time.Now().Unix(), digest[:], restricted[:]).Scan(&id, &scope)
+		if e == sql.ErrNoRows {
+			w.WriteHeader(401)
+			return
+		}
+		if e != nil {
 			w.WriteHeader(500)
 			return
 		}
-		if !ok {
-			w.WriteHeader(401)
-			return
+		if scope.Valid {
+			var list []string
+			if json.Unmarshal([]byte(scope.String), &list) != nil {
+				w.WriteHeader(403)
+				return
+			}
+			ids := selectedIDs(list)
+			if ids == nil {
+				w.WriteHeader(403)
+				return
+			}
+			r = r.WithContext(context.WithValue(r.Context(), guestKey{}, guestAccess{Device: id, IDs: ids}))
 		}
 		if r.URL.Path == "/api/v1/linked" {
 			w.WriteHeader(204)

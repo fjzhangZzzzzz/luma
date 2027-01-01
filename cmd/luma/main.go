@@ -145,6 +145,17 @@ func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey stri
 			w.Header().Set("X-Luma-Compatible", "1")
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		if g, ok := guestFrom(r); ok {
+			selected := make([]entry, 0, len(g.IDs))
+			for _, v := range catalog {
+				if g.IDs[v.ID] {
+					selected = append(selected, v)
+				}
+			}
+			json.NewEncoder(w).Encode(selected)
+			return
+		}
+		w.Header().Set("X-Luma-Guest", "1")
 		hidden, err := recommendationExclusions(db, items)
 		if err != nil {
 			w.WriteHeader(500)
@@ -168,6 +179,10 @@ func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey stri
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if g, ok := guestFrom(r); ok && !g.permits(r.URL.Path) {
+			w.WriteHeader(404)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 }

@@ -3,6 +3,7 @@ import argparse
 from contextlib import closing
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import platform
@@ -65,10 +66,19 @@ def index(binary, media, db):
         return rows[0][0]
 
 
+# Delete guest data explicitly, including orphan rows left without a device.
+# A legacy snapshot may contain only a subset of these tables.
+PAIRING_TABLES = ("guest_state", "device_scopes", "linked_devices", "paired_device")
+
+
 def pairing_tables(conn):
-    return [row[0] for row in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('linked_devices','paired_device')"
-    )]
+    present = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    return [table for table in PAIRING_TABLES if table in present]
+
+
+def pairing_counts(conn):
+    return {table: conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+            for table in pairing_tables(conn)}
 
 
 def clear_pairings(conn):
@@ -76,6 +86,8 @@ def clear_pairings(conn):
     with conn:
         for table in pairing_tables(conn):
             conn.execute(f"DELETE FROM {table}")
+        if any(pairing_counts(conn).values()):
+            raise RuntimeError("Device or guest data survived cleanup")
 
 
 def unpack_native(out, target, directory):
@@ -133,12 +145,24 @@ def drill(out, previous=None):
             src.execute("CREATE TABLE IF NOT EXISTS paired_device(id INTEGER PRIMARY KEY CHECK(id=1),"
                         "digest BLOB NOT NULL, expires INTEGER NOT NULL)")
             src.execute("INSERT INTO paired_device VALUES(1,zeroblob(32),4102444800)")
+            src.execute("CREATE TABLE IF NOT EXISTS device_scopes(device INTEGER PRIMARY KEY,ids TEXT NOT NULL)")
+            src.execute("CREATE TABLE IF NOT EXISTS guest_state("
+                        "device INTEGER NOT NULL,id TEXT NOT NULL,favorite INTEGER NOT NULL DEFAULT 0,"
+                        "rating TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT '',"
+                        "position REAL NOT NULL DEFAULT 0,duration REAL NOT NULL DEFAULT 0,"
+                        "updated INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(device,id))")
+            # Device 2 has a guest grant. Device 99 simulates stale orphan data.
+            for device in (2, 99):
+                src.execute("INSERT INTO device_scopes(device,ids) VALUES(?,?)",
+                            (device, json.dumps([stable_id])))
+                src.execute("INSERT INTO guest_state(device,id,rating,position,duration) "
+                            "VALUES(?,?,'dislike',45,90)", (device, stable_id))
             src.commit()
             src.backup(backup)
         before = digest(snapshot)
         with closing(sqlite3.connect(snapshot)) as backup, closing(sqlite3.connect(restored)) as dst:
-            if [backup.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-                    for table in ("linked_devices", "paired_device")] != [2, 1]:
+            if pairing_counts(backup) != {"guest_state": 2, "device_scopes": 2,
+                                          "linked_devices": 2, "paired_device": 1}:
                 raise RuntimeError("Incomplete synthetic pairing fixture")
             backup.backup(dst)
             clear_pairings(dst)
@@ -152,16 +176,15 @@ def drill(out, previous=None):
         with closing(sqlite3.connect(restored)) as conn:
             if conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                 raise RuntimeError("SQLite integrity check failed after reindexing")
-            if any(conn.execute(f"SELECT count(*) FROM {table}").fetchone() != (0,)
-                   for table in pairing_tables(conn)):
-                raise RuntimeError("Restored device pairing survived")
+            if any(pairing_counts(conn).values()):
+                raise RuntimeError("Restored device or guest data survived reindexing")
             rows = conn.execute("SELECT favorite,rating,reason,position,duration FROM media").fetchall()
             if rows != [(1, "like", "story", 12, 90)]:
                 raise RuntimeError("Feedback or playback position lost")
         if digest(snapshot) != before:
             raise RuntimeError("Pre-upgrade snapshot changed")
     print("PASS", target, "upgrade" if previous is not None else "recovery",
-          "SQLite restore, pairing cleanup, reindex and feedback retention")
+          "SQLite restore, pairing and guest cleanup, reindex and owner feedback retention")
 
 
 if __name__ == "__main__":

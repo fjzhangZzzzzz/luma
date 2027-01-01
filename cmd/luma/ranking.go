@@ -222,12 +222,22 @@ func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		states, e := readStates(db)
+		states, e := requestStates(db, r)
 		if e != nil {
 			w.WriteHeader(500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if g, ok := guestFrom(r); ok {
+			selected := make([]item, 0, len(g.IDs))
+			for _, v := range items {
+				if g.IDs[v.ID] {
+					selected = append(selected, v)
+				}
+			}
+			json.NewEncoder(w).Encode(groupRanking(selected)(states))
+			return
+		}
 		hidden, e := recommendationExclusions(db, items)
 		if e != nil {
 			w.WriteHeader(500)

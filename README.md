@@ -123,3 +123,9 @@ Each confirmed request can disclose up to 12 pending titles, their resolution, p
 For movies with an identical trimmed title, four-digit release year and original synopsis of at least 20 characters, the library returns a shared `workId`. This is a metadata heuristic. Correct a mistaken match in the source metadata and rescan. Episodes and incomplete records keep independent identities. A change to the original synopsis can break a match.
 
 Use the version buttons on Web or Android to choose a file. Playback positions, ratings and technical complaints remain file-specific. A favorite applies to all matches and survives a rename if the same metadata is available. On first import an existing favorite on any matching file initializes the shared favorite. Central ranking counts each work once and ignores conflicting taste votes. A different cut never inherits another file's timestamp. Keep a matching SQLite backup before upgrading, since older servers cannot read shared favorites.
+
+## Guest devices
+
+Open pairing on the loopback Web interface. Family pairing shares the entire owner library, history and feedback. For a guest, choose the restricted list **before confirming** the six-digit code. Select 1 to 100 playable files and review the count. Each version is a separate grant. Existing devices keep their current access. To change a grant, disconnect that device and pair it again.
+
+Guest progress, ratings, favorites and recommendations belong to that device. The server filters file and image requests as well as the catalog. Grants follow file IDs, so replacing content at the same path can make the replacement available. Revoke access before reusing a shared path. Removing the pairing deletes its guest state. Revocation blocks new requests, but cannot recall data already delivered or stop every in-flight response. For recovery, follow [the offline checklist](docs/release.md).
