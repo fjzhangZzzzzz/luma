@@ -1,5 +1,6 @@
 package io.github.luma
 
+import org.json.JSONArray
 import java.text.Collator
 import java.util.Locale
 import kotlin.math.sqrt
@@ -59,5 +60,30 @@ internal fun suggestions(items: List<PreferenceItem>): List<Suggestion> {
     }.sortedWith { a, b ->
         val rank = b.score.compareTo(a.score)
         if (rank != 0) rank else collator.compare(a.title, b.title)
+    }
+}
+
+// An empty response is authoritative. Failure of this optional endpoint must not invalidate
+// a successful state write, interrupt playback, or expose titles outside the active library.
+internal fun recommendations(profile: Map<String, PreferenceItem>, fetch: () -> String): List<Suggestion> {
+    return try {
+        val rows = JSONArray(fetch())
+        require(rows.length() <= 12)
+        val seen = mutableSetOf<String>()
+        buildList {
+            for (index in 0 until rows.length()) {
+                val row = rows.getJSONObject(index)
+                val id = row.getString("id")
+                val item = profile[id] ?: continue
+                if (item.favorite || item.rating.isNotEmpty() || !seen.add(id)) continue
+                val score = row.getDouble("score")
+                require(score.isFinite())
+                val why = row.getJSONArray("why")
+                val reasons = List(why.length()) { why.getString(it).trim() }.filter { it.isNotEmpty() }
+                add(Suggestion(id, item.title, score, reasons))
+            }
+        }
+    } catch (_: Exception) {
+        suggestions(profile.values.toList())
     }
 }

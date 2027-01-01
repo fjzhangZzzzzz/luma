@@ -98,6 +98,7 @@ func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey stri
 	registerTranscode(mux, items, ffmpeg)
 	if db != nil {
 		stateAPI(mux, db)
+		registerRanking(mux, items, db)
 		registerPlanner(mux, db)
 		if err := registerDispatch(mux, db, dispatchURL, dispatchKey); err != nil {
 			panic("Invalid dispatch configuration")
@@ -330,6 +331,9 @@ func main() {
 	mobileCert := flag.String("device-cert", "", "device TLS server certificate")
 	mobileKey := flag.String("device-key", "", "device TLS server private key")
 	dispatchURL := flag.String("dispatch-url", "", "optional approved-plan webhook with explicit second confirmation")
+	advisorURL := flag.String("advisor-url", "", "optional candidate advisor chat completions endpoint")
+	advisorModel := flag.String("advisor-model", "", "candidate advisor model")
+	remoteAdvisor := flag.Bool("allow-remote-advisor", false, "allow sending pending candidate metadata to an HTTPS advisor")
 	flag.Parse()
 	dispatchKey := ""
 	if *dispatchURL != "" {
@@ -553,6 +557,23 @@ func main() {
 		}
 		go func() { log.Fatal(devices.ListenAndServe()) }()
 		handler = pair.web(handler)
+	}
+	if *advisorURL != "" {
+		if *containerHTTP {
+			log.Fatal("Candidate advisor requires loopback administration")
+		}
+		localMux := http.NewServeMux()
+		if err := registerAdvisor(localMux, db, *advisorURL, *advisorModel, os.Getenv("LUMA_ADVISOR_KEY"), *remoteAdvisor); err != nil {
+			log.Fatal("Invalid candidate advisor settings")
+		}
+		next := handler
+		localMux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/library" {
+				w.Header().Set("X-Luma-Advisor", "1")
+			}
+			next.ServeHTTP(w, r)
+		})
+		handler = localMux
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", *webPort)
 	log.Print("http://" + addr)

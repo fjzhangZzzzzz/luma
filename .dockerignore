@@ -19,6 +19,8 @@ cmd/luma/**
 !cmd/luma/feed.go
 !cmd/luma/discovery.go
 !cmd/luma/dispatch.go
+!cmd/luma/advisor.go
+!cmd/luma/ranking.go
 !cmd/luma/planner.go
 !cmd/luma/translate.go
 !cmd/luma/home.html
