@@ -424,6 +424,7 @@ func main() {
 	strmPrefix := flag.String("strm-prefix", "", "trusted /d/ path ending in / before Movies and TV")
 	ffmpeg := flag.String("ffmpeg", "", "absolute path to a trusted ffmpeg for optional web compatibility playback")
 	catalogRoot := flag.String("catalog", "", "private STRM metadata and artwork directory")
+	coverURL := flag.String("candidate-cover-url", "", "optional trusted JPEG base URL for pending candidate codes")
 	covers := flag.String("candidate-covers", "", "private local review JPEG directory")
 	feeds := flag.String("feeds", "", "private candidate JSON directory imported at startup")
 	versionsURL := flag.String("versions-url", "", "trusted JSON version inventory subscription; alternative to -versions")
@@ -460,6 +461,9 @@ func main() {
 	flag.Var(&rules, "rating-rule", "allow 720p for new feed ratings meeting SOURCE:SCORE:VOTES (repeat per source)")
 	flag.Parse()
 	var coverRoot *os.Root
+	if *coverURL != "" && (!validDiscoveryURL(*coverURL) || *containerHTTP || *indexOnly) {
+		log.Fatal("Invalid private candidate cover source")
+	}
 	if *covers != "" {
 		if *containerHTTP || *indexOnly {
 			log.Fatal("Candidate covers require loopback administration")
@@ -831,8 +835,8 @@ func main() {
 	}
 	if !*containerHTTP {
 		handler = candidateDetails(db, handler, *endpoint, *model, os.Getenv("LUMA_TRANSLATE_KEY"), *candidateLimit)
-		if coverRoot != nil {
-			handler = candidateCovers(db, coverRoot, handler)
+		if coverRoot != nil || *coverURL != "" {
+			handler = candidateCovers(db, coverRoot, *coverURL, handler)
 		}
 		handler = localInsights(handler)
 		if previews != nil {
