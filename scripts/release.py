@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -52,6 +53,66 @@ def build(out, targets):
             manifest.append(f"{digest(archive)}  {archive.name}\n")
             print(archive, flush=True)
     (out / "SHA256SUMS").write_bytes("".join(manifest).encode("ascii"))
+
+
+def server_sources():
+    # Only copy tracked server inputs. Never copy .git, the output tree, local
+    # configuration, or unrelated working files into the build directories.
+    files = subprocess.check_output(
+        ["git", "ls-files", "-z", "--", "go.mod", "go.sum", "LICENSE",
+         "scripts/release.py", "scripts/notices.py", "cmd/luma", "internal"], cwd=ROOT)
+    sources = {}
+    for entry in files.split(b"\0"):
+        if not entry:
+            continue
+        rel = Path(entry.decode("utf8"))
+        if rel.parts[0] in ("cmd", "internal") and (
+                rel.name.endswith("_test.go") or (rel.suffix != ".go" and
+                rel.as_posix() not in ("cmd/luma/home.html", "cmd/luma/recommend.js"))):
+            continue
+        path = ROOT / rel
+        if path.resolve() != path or not path.is_file():
+            raise RuntimeError(f"Not a regular release input: {rel}")
+        sources[rel] = path.read_bytes()
+    return sources
+
+
+def verify_rebuild(first, second, targets):
+    names = [f"luma-{target}.zip" for target in targets]
+    expected = set(names + ["SHA256SUMS"])
+    for out in (first, second):
+        if ({p.name for p in out.iterdir()} != expected
+                or any(p.is_symlink() or not p.is_file() for p in out.iterdir())):
+            raise RuntimeError("Unexpected or missing build outputs")
+        manifest = "".join(f"{digest(out / name)}  {name}\n" for name in names)
+        if (out / "SHA256SUMS").read_bytes() != manifest.encode("ascii"):
+            raise RuntimeError("Incorrect release manifest")
+    for name in names + ["SHA256SUMS"]:
+        if (first / name).read_bytes() != (second / name).read_bytes():
+            raise RuntimeError(f"Non-reproducible build: {name}")
+
+
+def reproduce(targets):
+    sources = server_sources()
+    with tempfile.TemporaryDirectory(prefix="luma-repro-") as tmp:
+        outputs = []
+        for directory in ("a", "second checkout"):
+            root = Path(tmp).resolve() / directory
+            for rel, content in sources.items():
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            # Share only the offline module cache. A different GOCACHE and
+            # process prevent the second run from reusing compiled packages.
+            env = dict(os.environ, GOCACHE=str(root / "cache"), GOPROXY="off",
+                       GOTOOLCHAIN="local", GONOPROXY="none", GOCACHEPROG="", PYTHONUTF8="1")
+            options = [arg for target in targets for arg in ("--target", target)]
+            subprocess.run([sys.executable, "-B", "scripts/release.py", "build", "out", *options],
+                           cwd=root, env=env, check=True)
+            outputs.append(root / "out")
+        verify_rebuild(*outputs, targets)
+        print("PASS independent source directories and Go caches, identical ZIPs and SHA256SUMS")
+        print((outputs[0] / "SHA256SUMS").read_text("ascii"), end="")
 
 
 def run_native(binary, base, *args, answers=b""):
@@ -235,6 +296,8 @@ if __name__ == "__main__":
     package = subs.add_parser("build")
     package.add_argument("out", type=Path)
     package.add_argument("--target", action="append", choices=TARGETS)
+    repeat = subs.add_parser("reproduce", help="Rebuild tracked working tree inputs twice offline and compare every byte")
+    repeat.add_argument("--target", action="append", choices=TARGETS)
     restore = subs.add_parser("drill")
     restore.add_argument("out", type=Path)
     restore.add_argument("--from-release", type=Path, metavar="PREVIOUS",
@@ -242,5 +305,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.action == "build":
         build(args.out, list(dict.fromkeys(args.target or TARGETS)))
+    elif args.action == "reproduce":
+        reproduce(list(dict.fromkeys(args.target or TARGETS)))
     else:
         drill(args.out, args.from_release)

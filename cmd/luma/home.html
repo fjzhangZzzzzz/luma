@@ -62,6 +62,17 @@ dialog{max-width:min(90vw,450px);background:#202329;color:white;border:0;border-
 #candidate textarea{width:100%;resize:vertical;min-height:62px;background:#25272c;color:inherit;font:inherit;border:0;border-radius:6px;padding:10px 14px}
 #candidate textarea,#candidate small,#candidate p{grid-column:1/-1}
 #candidate small{color:#bcc5d3}
+#candidateRatings{grid-column:1/-1;border:0;padding:0;margin:0;min-width:0}
+#candidateRatings legend{font-size:.9em;color:#bcc5d3;padding:0}
+.ratingFields{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1.1fr);gap:7px;margin-top:7px}
+.ratingFields input{padding:9px}
+.candidateDetails{margin:10px 0 12px;border-radius:8px;background:#191b20;padding:10px 14px}
+.candidateDetails summary{cursor:pointer;color:#98dafa}
+.candidateDetails dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 14px;margin:14px 0}
+.candidateDetails dt{color:#bcc5d3}
+.candidateDetails dd{margin:0;white-space:pre-wrap}
+.candidateDetails .scores{display:flex;flex-wrap:wrap;gap:7px}
+.scores span{padding:5px 9px;border-radius:5px;background:#262d39;font-size:.92em}
 #candidate input[type=checkbox]{width:17px;height:17px;vertical-align:middle;cursor:pointer;accent-color:var(--blue)}
 #candidate p{display:flex;gap:5px 12px;flex-wrap:wrap}
 #candidate button{margin:0;background:#006b91}
@@ -242,7 +253,18 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <input name="actors" placeholder="演员（可选）" aria-label="演员">
 <input name="genres" placeholder="题材（可选）" aria-label="题材">
 <small>演员和题材可用逗号或顿号分隔，每类最多 32 项。</small>
-<textarea name="plot" rows="2" placeholder="剧情简介（可选，仅用于本地排序）" aria-label="剧情简介"></textarea>
+<textarea name="plot" rows="2" placeholder="剧情简介（可选，可在候选资料中单独确认翻译）" aria-label="剧情简介"></textarea>
+<fieldset id="candidateRatings"><legend>来源评分（可选，满分 10 分，评价人数未知可留空）</legend>
+<div class="ratingFields">
+<input name="ratingSource1" placeholder="来源 1" aria-label="评分来源 1">
+<input name="ratingScore1" type="number" inputmode="decimal" min="0" max="10" step="any" placeholder="分数" aria-label="分数 1">
+<input name="ratingVotes1" type="number" inputmode="numeric" min="0" max="2147483647" step="1" placeholder="人数" aria-label="评价人数 1">
+</div>
+<div class="ratingFields">
+<input name="ratingSource2" placeholder="来源 2" aria-label="评分来源 2">
+<input name="ratingScore2" type="number" inputmode="decimal" min="0" max="10" step="any" placeholder="分数" aria-label="分数 2">
+<input name="ratingVotes2" type="number" inputmode="numeric" min="0" max="2147483647" step="1" placeholder="人数" aria-label="评价人数 2">
+</div></fieldset>
 <p><label><input type="checkbox" name="classic">经典</label>
 <label><input type="checkbox" name="qualified">评分达标</label>
 <label><input type="checkbox" name="story">剧情片</label>
@@ -250,7 +272,7 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <input name="height" type="number" min="0" max="8640" placeholder="分辨率高度，如 1080" aria-label="分辨率高度">
 <button>添加候选</button></form>
 <form id="advise" hidden><label>本次偏好 <input maxlength="160" name="preference" placeholder="可选，例如偏好剧情片"></label>
-<p class="muted">确认后会向已配置的模型发送最近最多 12 条待审片名、分辨率和本次偏好。演员、题材和简介留在本机。</p>
+<p class="muted">确认后会向已配置的模型发送最近最多 12 条待审片名、分辨率和本次偏好。本次排序不发送演员、题材、评分或简介。</p>
 <button id="modelRank" type="button">确认发送并排序</button><button type="button" id="localRank" hidden>恢复本地排序</button></form>
 <p role="status" id="queueNote"></p><div id="decisions"></div>
 </dialog>
@@ -797,6 +819,56 @@ $('modelRank').onclick=async()=>{
  }catch{if(ticket===adviceEpoch)$('queueNote').textContent='未取得模型建议，仍可手动审核。'}
  finally{if(ticket===adviceEpoch)submit.disabled=false}
 }
+function candidateDetails(id){
+ const panel=el('details','candidateDetails'),body=el('div'),status=el('p','muted')
+ const path='/api/v1/candidate-details/'+id
+ status.setAttribute('role','status')
+ panel.append(el('summary','','候选资料与评分'),body,status)
+ let loaded=false,busy=false
+ function show(data){
+  const fields=el('dl'),scores=el('div','scores')
+  for(const [label,text] of [['演员',data.actors?.join('、')],['题材',data.genres?.join('、')],
+   ['原简介',data.plot],['译文',data.translatedPlot]]){
+   fields.append(el('dt','',label),el('dd','',text||'暂无'))
+  }
+  for(const rating of data.ratings||[]){
+   const votes=Number.isInteger(rating.votes)?rating.votes.toLocaleString('zh-CN')+' 人':'人数未知'
+   scores.append(el('span','',rating.source+' · '+rating.score+' / 10 · '+votes))
+  }
+  if(!scores.childElementCount)scores.append(el('span','muted','暂无来源评分'))
+  if(data.canTranslate===true&&data.plot&&!data.translatedPlot){
+   const translate=btn('确认发送简介并翻译',async()=>{
+    if(busy||!confirm('仅将这部作品的原简介发送给已配置的翻译模型。确认发送并翻译？'))return
+    busy=true;translate.disabled=true;status.textContent='正在翻译…'
+    try{
+     const response=await fetch(path+'/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})})
+     if(!response.ok)throw Error()
+     const translated=await response.json()
+     if(!translated.translatedPlot)throw Error()
+     show({...data,translatedPlot:translated.translatedPlot})
+     status.textContent=''
+    }catch{status.textContent='未取得译文，已保留原简介。请稍后重试。'}
+    finally{busy=false;translate.disabled=false}
+   })
+   fields.lastElementChild.append(el('div','muted','仅发送原简介给已配置的翻译模型。'),translate)
+  }
+  body.replaceChildren(fields,scores)
+ }
+ async function read(){
+  if(!panel.open||loaded||busy)return
+  busy=true;status.textContent='正在读取资料…'
+  try{
+   const response=await fetch(path,{cache:'no-store',signal:AbortSignal.timeout(6000)})
+   if(!response.ok)throw Error()
+   show(await response.json());loaded=true;status.textContent=''
+  }catch{
+   status.textContent='资料暂不可用，仍可手动审核。'
+   status.append(btn('重试',read))
+  }finally{busy=false}
+ }
+ panel.ontoggle=read
+ return panel
+}
 async function queueUpdate(change){
  const ticket=++reviewEpoch
  const note=$('queueNote'),root=$('decisions')
@@ -846,6 +918,7 @@ async function queueUpdate(change){
      row.append(el('p','localRank',['本地匹配 '+score,suggestionLabels[rec.suggestion],...rec.why].join(' · ')))
     }
    }
+   row.append(candidateDetails(x.id))
    const plan=plans.get(x.code)
    if(plan)row.append(el('p','',(plan.blocked?'待补充来源':plan.target+' · '+plan.height+'p')+' · '+plan.reason))
    if(sent.has(x.id)){
@@ -894,6 +967,29 @@ $('candidate').onsubmit=e=>{
  const plot=f.get('plot').trim().replace(/[\r\n]+/g,' ')
  if(!safe(plot,4096)){$('queueNote').textContent='简介最多 4096 字节，不能包含链接或控制字符。';return}
  if(plot)extra.plot=plot
+ const ratings=[]
+ for(const i of [1,2]){
+  const source=f.get('ratingSource'+i).trim(),score=f.get('ratingScore'+i),votes=f.get('ratingVotes'+i)
+  if(!source&&!score&&!votes)continue
+  if(!/^[\p{L}\p{Nd}][\p{L}\p{Nd}._-]{0,31}$/u.test(source)){
+   $('queueNote').textContent='第 '+i+' 组评分需填写来源，限 1 至 32 个字符，以字母或数字开头，可含点、短横线和下划线。';return
+  }
+  if(ratings.some(r=>r.source.toLowerCase()===source.toLowerCase())){
+   $('queueNote').textContent='两个评分来源不能相同。';return
+  }
+  if(!score||!Number.isFinite(Number(score))||Number(score)<0||Number(score)>10){
+   $('queueNote').textContent='请填写第 '+i+' 组评分，范围为 0 至 10 分。';return
+  }
+  const rating={source,score:Number(score)}
+  if(votes){
+   if(!Number.isInteger(Number(votes))||Number(votes)<0||Number(votes)>2147483647){
+    $('queueNote').textContent='评价人数必须是 0 至 2147483647 的整数，未知请留空。';return
+   }
+   rating.votes=Number(votes)
+  }
+  ratings.push(rating)
+ }
+ if(ratings.length)extra.ratings=ratings
  queueUpdate({action:'add',code:f.get('code'),title:f.get('title'),height:Number(f.get('height')),classic:f.has('classic'),qualified:f.has('qualified'),story:f.has('story'),subtitles:f.has('subtitles'),...extra})
 }
 let guestEnabled=false

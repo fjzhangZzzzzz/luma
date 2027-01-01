@@ -169,7 +169,7 @@ func changeQueue(db *sql.DB, r *http.Request, w http.ResponseWriter) int {
 			return 500
 		}
 	case "approve", "archive", "undo":
-		if v.ID <= 0 || v.queueInput != (queueInput{}) || v.Actors != nil || v.Genres != nil || v.Plot != "" {
+		if v.ID <= 0 || v.queueInput != (queueInput{}) || v.Actors != nil || v.Genres != nil || v.Ratings != nil || v.Plot != "" {
 			return 400
 		}
 		var old string

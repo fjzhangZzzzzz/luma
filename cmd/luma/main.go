@@ -387,6 +387,7 @@ func main() {
 	versions := flag.String("versions", "", "local version inventory for preview only")
 	endpoint := flag.String("translate-url", "", "optional chat completions endpoint")
 	model := flag.String("translate-model", "", "translation model")
+	candidateLimit := flag.Int("candidate-translation-hourly", 0, "maximum confirmed candidate plot translations per hour on the local UI (0 disables)")
 	limit := flag.Int("translate-limit", 0, "maximum new translations on startup, default cache only")
 	external := flag.Bool("allow-remote-translation", false, "permit plot text to be sent to configured HTTPS endpoint")
 	secureAddr := flag.String("https-addr", "", "optional dedicated Web TLS listen address")
@@ -422,9 +423,12 @@ func main() {
 	if *every != 0 && (*feedURL == "" || *every < 15*time.Minute || *indexOnly) {
 		log.Fatal("Invalid subscription interval")
 	}
+	if *candidateLimit < 0 || *candidateLimit > 60 || (*candidateLimit > 0 && (*endpoint == "" || *containerHTTP)) {
+		log.Fatal("Candidate translation requires a local review UI, translation provider and hourly limit of 1 to 60")
+	}
 	if *endpoint != "" {
 		target, err := translationURL(*endpoint)
-		if err != nil || *limit < 0 || *model == "" || (*limit > 0 && strings.HasPrefix(target, "https:") && !*external) {
+		if err != nil || *limit < 0 || *model == "" || ((*limit > 0 || *candidateLimit > 0) && strings.HasPrefix(target, "https:") && !*external) {
 			log.Fatal("Invalid translation configuration or missing HTTPS consent")
 		}
 	}
@@ -649,6 +653,7 @@ func main() {
 		handler = localMux
 	}
 	if !*containerHTTP {
+		handler = candidateDetails(db, handler, *endpoint, *model, os.Getenv("LUMA_TRANSLATE_KEY"), *candidateLimit)
 		handler = localInsights(handler)
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", *webPort)

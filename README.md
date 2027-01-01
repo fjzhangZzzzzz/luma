@@ -130,6 +130,26 @@ For optional review on the loopback Web UI, set `-advisor-url` to a local chat c
 
 Each confirmed request can disclose up to 12 pending titles, their resolution, positional indexes and your preference text to the configured provider. Titles may identify your interests. The server caches results in SQLite and limits new requests to six per hour. Advice cannot approve, download or rename media. Review the queue manually before dispatch.
 
+### Reviewing evidence
+
+In the loopback review dialog, expand a candidate to inspect its cast, genres,
+synopsis and individual ratings. Feed records can carry up to eight unique
+sources on a 0–10 scale. An absent vote count is unknown. Zero means a known
+count of zero. Ratings do not set the quality exception automatically.
+
+```json
+[{"code":"TEST-123","height":1080,"actors":["Example"],"genres":["Mystery"],"plot":"A pilot flies.","ratings":[{"source":"Survey","score":8.3,"votes":120},{"source":"Panel","score":7.1}]}]
+```
+
+Candidate translation is disabled by default. To offer it on the local review
+page, configure the translation endpoint and model above and add
+`-candidate-translation-hourly 6`. The limit accepts 1–60 new attempts per
+rolling hour, including failed calls. HTTPS requires `-allow-remote-translation`.
+Each new translation needs a click and confirmation. Only the synopsis is
+sent as user content. Opening details does not call the provider. The original
+and cached translation remain separate. Protect the local database and its
+backups, which can contain both.
+
 ## Version matching
 
 For movies with an identical trimmed title, four-digit release year and original synopsis of at least 20 characters, the library returns a shared `workId`. This is a metadata heuristic. Correct a mistaken match in the source metadata and rescan. Episodes and incomplete records keep independent identities. A change to the original synopsis can break a match.
