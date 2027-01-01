@@ -744,7 +744,7 @@ document.addEventListener('keydown',e=>{
   else if(page==='search')go('home')
  }
 })
-let compatible=false,dispatchEnabled=false
+let compatible=false,dispatchEnabled=false,stagingImportEnabled=false
 let playbackEpoch=0,shelfEpoch=0,frameEpoch=-1
 async function fetchCheckpoints(){
  const response=await fetch('/api/v1/state',{cache:'no-store',signal:AbortSignal.timeout(5000)})
@@ -1079,6 +1079,29 @@ function decisionPanel(record,staged=false){
   controls.push(button)
   panel.append(button)
  }
+ if(staged&&stagingImportEnabled&&media.decision==='keep'&&!record.mediaId&&!record.ambiguous){
+  const importButton=btn('复制到家庭媒体库',async()=>{
+   if(importButton.disabled||!confirm('确认将「'+record.target+'」复制到家庭媒体库？入库后家人可见。将保留暂存源文件，不覆盖已有文件。'))return
+   for(const b of controls)b.disabled=true
+   status.textContent='正在复制到家庭媒体库…'
+   try{
+    const response=await fetch('/api/v1/staging/import',{
+     method:'POST',headers:{'Content-Type':'application/json'},redirect:'error',
+     body:JSON.stringify({id:record.id,mediaId:media.mediaId,version:media.decisionVersion,target:record.target,confirm:true})
+    })
+    if(response.status===204){location.reload();return}
+    if(response.status===202)status.textContent='文件已复制，请手动重新扫描媒体库，无需再次复制。'
+    else if(response.status===409)status.textContent='目标文件冲突或记录已更新，未覆盖已有文件。请重新加载审核列表核对。'
+    else if(response.status===413)status.textContent='文件过大，超出导入限制。'
+    else throw Error()
+   }catch{
+    status.textContent='暂时无法确认导入结果，请先核对媒体库和目标文件，再决定是否重试。'
+   }
+   panel.append(btn('重新加载审核列表',()=>queueUpdate(null,record.id)))
+  })
+  controls.push(importButton)
+  panel.append(importButton)
+ }
  return panel
 }
 function filterReviews(){
@@ -1146,6 +1169,7 @@ async function queueUpdate(change,focusId){
      if(record.status==='unknown'&&record.canReconcile===true)row.append(receiptPanel(record))
     }else{
      row.append(el('p','',record.reconciled===true?'接收端已受理 · 人工回执核对':'接收端已受理 · 直接确认'))
+     if(record.imported)row.append(el('p','muted','已完成复制，暂存原件保留。'))
      if(record.staged?.canDecide===true)row.append(stagedPreview(record))
      if(record.ambiguous)row.append(el('p','','发现多个同名文件，请先核对版本'))
      else if(record.mediaId){
@@ -1493,6 +1517,7 @@ async function load(){
   if(url==='/api/v1/library')guestEnabled=r.headers.get('X-Luma-Guest')==='1'
   if(url==='/api/v1/library')$('advise').hidden=r.headers.get('X-Luma-Advisor')!=='1'
   if(url==='/api/v1/library')dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
+  if(url==='/api/v1/library')stagingImportEnabled=r.headers.get('X-Luma-Staging-Import')==='1'
   if(url==='/api/v1/library')compatible=r.headers.get('X-Luma-Compatible')==='1'
   return r.json()
  }))

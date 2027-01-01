@@ -70,7 +70,7 @@ func decidePreview(db *sql.DB, root *os.Root) http.HandlerFunc {
 			err = tx.QueryRow(`SELECT d.target,coalesce(p.decision,''),coalesce(p.version,0)
  FROM dispatch_outbox d JOIN candidates c ON c.id=d.candidate
  LEFT JOIN preview_decisions p ON p.candidate=d.candidate AND p.media_id=?
- WHERE d.candidate=? AND c.status='approved' AND d.status='accepted'`, k.media, k.candidate).Scan(&name, &old, &version)
+ WHERE d.candidate=? AND c.status='approved' AND d.status='accepted' AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=d.candidate AND e.action='staged-import')`, k.media, k.candidate).Scan(&name, &old, &version)
 			if err == nil {
 				media, _ = stagingID(root, name)
 			}

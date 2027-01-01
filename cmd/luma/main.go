@@ -20,6 +20,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -374,6 +375,7 @@ func main() {
 		}
 	}
 	localRescan := flag.Bool("local-rescan", false, "enable loopback-only manual refresh of a dedicated local library")
+	importLimit := flag.Int64("staging-import-max-bytes", 0, "opt into confirmed local copies up to this many bytes per file")
 	stagePath := flag.String("staging", "", "dedicated read-only folder for loopback review of accepted deliveries")
 	folder := flag.String("local", "", "local media folder")
 	base := flag.String("openlist", "", "OpenList origin without trailing slash")
@@ -422,6 +424,9 @@ func main() {
 	var rules ratingRules
 	flag.Var(&rules, "rating-rule", "allow 720p for new feed ratings meeting SOURCE:SCORE:VOTES (repeat per source)")
 	flag.Parse()
+	if *importLimit < 0 || (*importLimit > 0 && (!*localRescan || *stagePath == "")) {
+		log.Fatal("Staged import requires staging and local rescan")
+	}
 	var stage *os.Root
 	if *stagePath != "" {
 		if *containerHTTP || *indexOnly {
@@ -648,7 +653,10 @@ func main() {
 		initial := handler
 		live.Store(&initial)
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*live.Load()).ServeHTTP(w, r) })
+		var scanMu sync.Mutex
 		refresh = func() bool {
+			scanMu.Lock()
+			defer scanMu.Unlock()
 			var next []item
 			var err error
 			if *localRescan {
@@ -745,6 +753,9 @@ func main() {
 		}
 		if *localRescan {
 			handler = localRefresh(handler, refresh)
+			if *importLimit > 0 {
+				handler = stagingImport(handler, db, stage, localRoot, *importLimit, refresh)
+			}
 		}
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", *webPort)

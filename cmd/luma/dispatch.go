@@ -236,7 +236,7 @@ func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, root 
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
-		rows, e := db.QueryContext(r.Context(), "SELECT candidate,source_id,target,status,at, EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=dispatch_outbox.candidate AND e.action='dispatch-reconciled'), EXISTS(SELECT 1 FROM candidates c WHERE c.id=dispatch_outbox.candidate AND c.status='approved') FROM dispatch_outbox ORDER BY at DESC")
+		rows, e := db.QueryContext(r.Context(), "SELECT candidate,source_id,target,status,at, EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=dispatch_outbox.candidate AND e.action='dispatch-reconciled'), EXISTS(SELECT 1 FROM candidates c WHERE c.id=dispatch_outbox.candidate AND c.status='approved'), EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=dispatch_outbox.candidate AND e.action='staged-import') FROM dispatch_outbox ORDER BY at DESC")
 		if e != nil {
 			w.WriteHeader(500)
 			return
@@ -244,6 +244,7 @@ func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, root 
 		defer rows.Close()
 		type record struct {
 			approved bool
+			Imported bool `json:"imported,omitempty"`
 			acquisitionMatch
 			previewDecision
 			Staged       *stagedMedia `json:"staged,omitempty"`
@@ -257,7 +258,7 @@ func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, root 
 		result := []record{}
 		for rows.Next() {
 			var v record
-			if e = rows.Scan(&v.ID, &v.SourceID, &v.Target, &v.Status, &v.At, &v.Reconciled, &v.approved); e != nil {
+			if e = rows.Scan(&v.ID, &v.SourceID, &v.Target, &v.Status, &v.At, &v.Reconciled, &v.approved, &v.Imported); e != nil {
 				w.WriteHeader(500)
 				return
 			}
@@ -283,7 +284,7 @@ func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, root 
 		}
 		for i, v := range result {
 			if v.Status == "accepted" {
-				if root != nil && decisions != nil && v.approved {
+				if root != nil && decisions != nil && v.approved && !v.Imported {
 					if id, ok := stagingID(root, v.Target); ok {
 						d := decisions[previewKey{v.ID, id}]
 						d.CanDecide = true
