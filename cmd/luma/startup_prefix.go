@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -15,6 +16,17 @@ import (
 // beginning several times. Keep the original reader within one transcode.
 // No bytes are fetched until a request needs them.
 const prefixLimit = 8 << 20
+
+// Count one outcome per STRM loopback request. Never retain a URL, Range,
+// object size or media identifier in the startup diagnostics.
+type prefixStats struct {
+	hit, cold, busy, outside, disabled, other atomic.Int64
+}
+
+func (s *prefixStats) header() string {
+	return fmt.Sprintf(`, prefix_hit;desc="%d", prefix_cold;desc="%d", prefix_busy;desc="%d", prefix_outside;desc="%d", prefix_disabled;desc="%d", prefix_other;desc="%d"`,
+		s.hit.Load(), s.cold.Load(), s.busy.Load(), s.outside.Load(), s.disabled.Load(), s.other.Load())
+}
 
 type prefixKey struct{}
 type startupPrefix struct {
@@ -47,21 +59,42 @@ func (p *startupPrefix) close() { p.mu.Lock(); defer p.mu.Unlock(); p.closeLocke
 
 func (p *startupPrefix) serve(w http.ResponseWriter, r *http.Request, open http.HandlerFunc) bool {
 	if r.Method != "GET" {
+		if p.timing != nil {
+			p.timing.prefix.other.Add(1)
+		}
 		return false
 	}
 	raw := r.Header.Get("Range")
 	off, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(raw, "bytes="), "-"), 10, 64)
-	if err != nil || off < 0 || off >= prefixLimit || raw != fmt.Sprintf("bytes=%d-", off) {
+	if err != nil || off < 0 || raw != fmt.Sprintf("bytes=%d-", off) {
+		if p.timing != nil {
+			p.timing.prefix.other.Add(1)
+		}
+		return false
+	}
+	if off >= prefixLimit {
+		if p.timing != nil {
+			p.timing.prefix.outside.Add(1)
+		}
 		return false
 	}
 	if !p.mu.TryLock() {
+		if p.timing != nil {
+			p.timing.prefix.busy.Add(1)
+		}
 		return false
 	}
 	defer p.mu.Unlock()
 	if p.done || r.Context().Err() != nil {
+		if p.timing != nil {
+			p.timing.prefix.disabled.Add(1)
+		}
 		return false
 	}
 	if p.body == nil {
+		if p.timing != nil {
+			p.timing.prefix.cold.Add(1)
+		}
 		if off != 0 {
 			return false
 		}
@@ -75,13 +108,20 @@ func (p *startupPrefix) serve(w http.ResponseWriter, r *http.Request, open http.
 		return true
 	}
 	if off >= p.size || !p.idle.Stop() {
+		if p.timing != nil {
+			p.timing.prefix.disabled.Add(1)
+		}
 		return false
 	}
 	if err := p.fill(int(off)); err != nil {
+		if p.timing != nil {
+			p.timing.prefix.disabled.Add(1)
+		}
 		p.closeLocked()
 		return false
 	}
 	if p.timing != nil {
+		p.timing.prefix.hit.Add(1)
 		p.timing.requests.Add(-1)
 	}
 	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, p.size-1, p.size))

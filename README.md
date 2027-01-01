@@ -111,7 +111,7 @@ Start the server with -tv in addition to the media options. Use a trusted test c
 
 ADB is a debug transport. For a direct private network connection, add `-device-https PRIVATE_IP:PORT -device-allow PHONE_IP,TV_IP -device-cert CERT -device-key KEY` to `-tv`. Supply an unexpired certificate with an IP subject alternative name matching the server. Reserve client addresses. Changes to the allowed hosts require a restart. Alternatively use a trusted HTTPS reverse proxy that forwards the device API only, setting Host to 127.0.0.1:18097 and preserving Authorization and Range. Keep the unauthenticated web listener private on loopback. Each approved client remains linked for up to 30 days. The server stores a token digest. HTTPS clients save the credential in app-private storage excluded from backups. Debug devices also retain their exact loopback pairing. Recreate the ADB mapping after reconnecting. Disconnect in the Web UI to deny future requests. An already buffered stream may continue. Remove the mapping with adb -s DEVICE reverse --remove tcp:18097.
 
-Refresh the TV library to pick up Web edits. Pause or return from playback to save progress. If Media3 cannot seek, playback starts from the beginning and an earlier exit preserves a later resume point. Indexed MP4 is preferable to unindexed fragmented MP4 for seeking.
+Refresh the TV library to pick up Web edits. Android saves progress every 20 seconds during active foreground playback and on pause or exit. A connection failure can prevent a save. If Media3 cannot seek, playback starts from the beginning and an earlier exit preserves a later resume point. Indexed MP4 is preferable to unindexed fragmented MP4 for seeking.
 
 ### Metadata-only preview and recommendations
 

@@ -65,6 +65,12 @@ class Library : Activity() {
     private var ignoreBackUntil = 0L
     private var resumePoint = 0L
     private var hasStarted = false
+    private val checkpoints = PlaybackCheckpoints(
+        schedule = { task, delay -> handler.postDelayed(task, delay) },
+        cancel = { handler.removeCallbacks(it) },
+        active = { foreground && player?.isPlaying == true },
+        write = { save(periodic = true) }
+    )
     private lateinit var list: LinearLayout
     private lateinit var note: TextView
     private lateinit var tracks: LinearLayout
@@ -838,16 +844,21 @@ class Library : Activity() {
         screen.requestFocus()
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                if (player !== p) return
+                checkpoints.stop()
                 note.text = playbackFailure(error)
             }
             override fun onPlaybackStateChanged(state: Int) {
+                if (player !== p) return
                 if (state == Player.STATE_READY && !p.isCurrentMediaItemSeekable && pos > 0) {
                     note.text = "此文件无法跳转，从头播放 · 已保留原进度"
                 }
                 if (state == Player.STATE_ENDED) save()
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (player !== p) return
                 if (isPlaying) hasStarted = true
+                checkpoints.update()
                 if (!isPlaying && p.playbackState == Player.STATE_READY) save()
             }
         })
@@ -857,9 +868,10 @@ class Library : Activity() {
         p.play()
     }
 
-    private fun save() {
+    private fun save(periodic: Boolean = false) {
         val p = player ?: return
         if (!hasStarted || p.duration <= 0 || p.playerError != null) return
+        if (periodic && (p.currentPosition <= 0 || p.currentPosition >= p.duration)) return
         if (!p.isCurrentMediaItemSeekable && p.currentPosition < resumePoint &&
             p.playbackState != Player.STATE_ENDED) return
         val t = if (p.playbackState == Player.STATE_ENDED) 0.0 else p.currentPosition / 1000.0
@@ -897,15 +909,17 @@ class Library : Activity() {
     }
 
     private fun closePlayer() {
+        checkpoints.stop()
         save()
+        val previous = player
+        player = null
         versionDialog?.dismiss()
         versionDialog = null
         trackDialog?.dismiss()
         trackDialog = null
         tracks.visibility = View.GONE
         screen.player = null
-        player?.release()
-        player = null
+        previous?.release()
         screen.visibility = View.GONE
         scroll.visibility = View.VISIBLE
     }
@@ -926,6 +940,7 @@ class Library : Activity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        checkpoints.update()
         if (player != null) return
         if (reloadOnResume) {
             reloadOnResume = false
@@ -935,6 +950,7 @@ class Library : Activity() {
 
     override fun onPause() {
         foreground = false
+        checkpoints.stop()
         progressRequests.cancel()
         super.onPause()
     }

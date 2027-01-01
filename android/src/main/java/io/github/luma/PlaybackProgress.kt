@@ -32,3 +32,34 @@ internal class ProgressRequests {
     fun cancel() { generation++ }
     fun current(request: Long) = request == generation
 }
+
+// Runs on the player looper. Pause, completion and exit still flush on the same FIFO worker.
+internal class PlaybackCheckpoints(
+    private val schedule: (Runnable, Long) -> Unit,
+    private val cancel: (Runnable) -> Unit,
+    private val active: () -> Boolean,
+    private val write: () -> Unit
+) {
+    private var pending: Runnable? = null
+
+    fun stop() {
+        pending?.let(cancel)
+        pending = null
+    }
+
+    fun update() {
+        if (!active()) return stop()
+        if (pending != null) return
+        val tick = object : Runnable {
+            override fun run() {
+                if (pending !== this) return
+                pending = null
+                if (!active()) return
+                write()
+                update()
+            }
+        }
+        pending = tick
+        schedule(tick, 20_000L)
+    }
+}
