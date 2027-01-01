@@ -261,3 +261,41 @@ func TestCandidateShortlist(t *testing.T) {
 		t.Fatal("ranking created dispatch")
 	}
 }
+
+func TestPrivateReviewSummary(t *testing.T) {
+	db, err := openStore(filepath.Join(t.TempDir(), "private.sqlite"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = initQueue(db); err != nil {
+		t.Fatal(err)
+	}
+	if err = importFeed(db, []byte(`[{"code":"TEST-8","actors":["Sample"],"genres":["Mystery"],"plot":"Private synopsis","ratings":[{"source":"Alpha","score":8,"votes":20}]}]`)); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	registerRanking(mux, nil, db)
+	local := localInsights(mux)
+	for _, tc := range []struct {
+		h       http.Handler
+		addr    string
+		private bool
+	}{{mux, "127.0.0.1:99", false}, {local, "192.0.2.1:99", false}, {local, "127.0.0.1:99", true}} {
+		r := httptest.NewRequest("GET", "http://127.0.0.1:18096/api/v1/shortlist", nil)
+		r.RemoteAddr = tc.addr
+		w := httptest.NewRecorder()
+		tc.h.ServeHTTP(w, r)
+		var rows []shortlistEntry
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &rows) != nil || len(rows) != 1 || strings.Contains(w.Body.String(), "Private synopsis") {
+			t.Fatal("unexpected response", w.Code)
+		}
+		summary := rows[0].Summary
+		if (summary != nil) != tc.private {
+			t.Fatal("summary scope")
+		}
+		if tc.private && (len(summary.Actors) != 1 || len(summary.Genres) != 1 || len(summary.Ratings) != 1 || summary.Ratings[0].Votes == nil || *summary.Ratings[0].Votes != 20) {
+			t.Fatal("missing summary fields")
+		}
+	}
+}

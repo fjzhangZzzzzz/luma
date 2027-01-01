@@ -85,7 +85,12 @@ dialog{max-width:min(90vw,450px);background:#202329;color:white;border:0;border-
 #advise{margin-top:16px}
 #candidates button{margin:5px 8px 5px 0}
 #reviewFilters{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0;align-items:center}
-#reviewSearch{min-width:0;flex:1 1 190px}
+#reviewSearch{min-width:0;flex:1 1 220px}
+#reviewRatings{width:100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#reviewRatings input{width:7em}
+#reviewRatings select{max-width:100%}
+#decisions .reviewScores{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.reviewScores span{background:#243d45;color:#cbf3ff;padding:4px 8px;border-radius:5px;font-size:.9em}
 #reviewCount{font-variant-numeric:tabular-nums}
 #decisions .localRank{color:#98dafa}
 #decisions .modelRank{color:#d3b9ff}
@@ -326,6 +331,13 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 </select>
 <input id="reviewSearch" type="search" aria-label="筛选编号或片名" placeholder="筛选编号或片名" maxlength="120">
 <span id="reviewCount" role="status"></span>
+<div id="reviewRatings" hidden>
+<span class="muted">待审核</span>
+<select id="reviewSource" aria-label="评分来源"><option value="">任一来源</option></select>
+<label>最低分 <input id="reviewScore" type="number" min="0" max="10" step="0.1" placeholder="不限"></label>
+<label>最少评价 <input id="reviewVotes" type="number" min="0" step="1" placeholder="不限"></label>
+<button id="clearReview" type="button">重置筛选</button>
+</div>
 </div>
 <p role="status" id="queueNote"></p><div id="decisions"></div>
 </dialog>
@@ -1198,20 +1210,48 @@ function decisionPanel(record,staged=false){
  }
  return panel
 }
+const reviewEvidence=new WeakMap()
+function configureReviewFilters(local){
+ const summaries=Array.from(local?.values()||[]).map(x=>x.summary).filter(Boolean)
+ const enabled=summaries.length>0
+ $('reviewRatings').hidden=!enabled
+ const label=enabled?'编号、片名、待审核演员或题材':'筛选编号或片名'
+ $('reviewSearch').placeholder=label
+ $('reviewSearch').setAttribute('aria-label',label)
+ const sources=new Map()
+ for(const summary of summaries)for(const r of summary.ratings||[])sources.set(r.source.toLowerCase(),r.source)
+ const select=$('reviewSource'),previous=select.value
+ select.replaceChildren(new Option('任一来源',''))
+ for(const [key,name] of sources)select.add(new Option(name,key))
+ if(previous&&enabled&&!sources.has(previous))select.add(new Option(previous+'（暂无）',previous))
+ if(enabled)select.value=previous
+}
 function filterReviews(){
  const stage=$('reviewStage').value
  const query=$('reviewSearch').value.trim().toLowerCase()
  const matchedOnly=$('matchedOnly').checked
+ const source=$('reviewSource').value,score=$('reviewScore'),votes=$('reviewVotes')
+ const invalid=!score.validity.valid||!votes.validity.valid
+ const byRating=!$('reviewRatings').hidden&&(source||score.value||votes.value||invalid)
  let n=0
  for(const row of $('decisions').children){
-  row.hidden=!!((matchedOnly&&row.dataset.match==='no')||(stage&&row.dataset.stage!==stage)||(query&&!row.dataset.search.includes(query)))
+  const pass=!byRating||(!invalid&&reviewEvidence.get(row)?.some(r=>
+   (!source||source===r.source.toLowerCase())&&(!score.value||r.score>=score.valueAsNumber)&&
+   (!votes.value||(Number.isInteger(r.votes)&&r.votes>=votes.valueAsNumber))))
+  row.hidden=!!(!pass||(matchedOnly&&row.dataset.match==='no')||(stage&&row.dataset.stage!==stage)||(query&&!row.dataset.search.includes(query)))
   if(row.hidden)row.querySelector('video')?.pause()
   else n++
  }
- $('reviewCount').textContent=n+' 部'
+ $('reviewCount').textContent=byRating&&invalid?'请填写有效分数和人数':n+' 部'
 }
 $('matchedOnly').onchange=$('reviewStage').onchange=filterReviews
-$('reviewSearch').oninput=filterReviews
+$('reviewSource').onchange=filterReviews
+$('reviewSearch').oninput=$('reviewScore').oninput=$('reviewVotes').oninput=filterReviews
+function clearReviewFilters(){
+ for(const id of ['reviewStage','reviewSearch','reviewSource','reviewScore','reviewVotes'])$(id).value=''
+ $('matchedOnly').checked=false
+}
+$('clearReview').onclick=()=>{clearReviewFilters();filterReviews()}
 const downloading=new Set()
 async function receiverCurrent(mode){
  try{
@@ -1315,6 +1355,7 @@ async function queueUpdate(change,focusId){
   const pending=rows.filter(x=>x.status==='pending')
   const matched=pending.filter(x=>local?.get(x.id)?.version?.blocked===false).length
   const available=pending.some(x=>local?.get(x.id)?.version)
+  configureReviewFilters(local)
   $('matchedOnly').disabled=!available
   if(!available)$('matchedOnly').checked=false
   const order=advice.size?'模型优先 · 其余按本地顺序':local?'本地排序':'本地排序不可用 · 仍可手动审核'
@@ -1326,9 +1367,18 @@ async function queueUpdate(change,focusId){
    const version=x.status==='pending'?local?.get(x.id)?.version:null
    const reason=version?[version.blocked?'仅供审核，暂无可派发版本':
     '匹配版本 '+version.height+'p · '+(version.subtitles?'中文字幕':'未标注中文字幕'),version.reason].filter(Boolean).join(' · '):x.reason
+   const summary=x.status==='pending'?local?.get(x.id)?.summary:null
    if(candidateCoversEnabled)addCandidateCover(row,x.id)
    row.append(el('strong','',[x.code,x.title,state].filter(Boolean).join(' · ')),el('p','muted',reason))
    if(x.status==='pending'){
+    if(summary){
+     const tags=[summary.actors?.join('、'),summary.genres?.join('、')].filter(Boolean)
+     if(tags.length)row.append(el('p','muted',tags.join(' · ')))
+     const badges=el('div','reviewScores')
+     for(const r of summary.ratings||[])badges.append(el('span','',r.source+' · '+r.score+' / 10 · '+(Number.isInteger(r.votes)?r.votes.toLocaleString('zh-CN')+' 人':'人数未知')))
+     if(badges.childElementCount)row.append(badges)
+     reviewEvidence.set(row,summary.ratings||[])
+    }
     row.dataset.match=version?.blocked===false?'yes':'no'
     const rec=local?.get(x.id),hint=advice.get(x.id)
     if(hint)row.append(el('p','modelRank','模型建议 '+hint.score+' · '+hint.why))
@@ -1389,7 +1439,7 @@ async function queueUpdate(change,focusId){
    const preview=delivery?.staged?.canDecide===true?delivery.staged:delivery
    row.dataset.stage=!delivery?(x.status==='archived'?'archive':x.status):
     delivery.status==='unknown'?'unknown':!preview.mediaId?'waiting':preview.decision||'preview'
-   row.dataset.search=[x.code,x.title].join(' ').toLowerCase()
+   row.dataset.search=[x.code,x.title,...(summary?.actors||[]),...(summary?.genres||[])].join(' ').toLowerCase()
    root.append(row)
   }
   filterReviews()
@@ -1407,11 +1457,12 @@ $('candidates').onclose=()=>{
  actorPrefs.open=false;resetActors()
  clearAdvice();reviewEpoch++
  for(const player of $('decisions').querySelectorAll('video'))player.pause()
- for(const input of $('decisions').querySelectorAll('[name=receipt]'))input.value=''
+ $('decisions').replaceChildren()
+ clearReviewFilters()
+ configureReviewFilters(null)
 }
 function openReview(focusId){
- $('matchedOnly').checked=false
- if(focusId==null){$('reviewStage').value='';$('reviewSearch').value=''}
+ if(focusId==null)clearReviewFilters()
  $('reviewCount').textContent=''
  clearAdvice();$('decisions').replaceChildren();$('candidates').showModal()
  queue.then(()=>{if($('candidates').open)queueUpdate(null,focusId)})
