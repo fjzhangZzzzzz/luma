@@ -56,6 +56,10 @@ class Library : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     @Volatile private var token = ""
     private var player: ExoPlayer? = null
+    private val progressRequests = ProgressRequests()
+    private var syncProgress: (() -> Unit)? = null
+    private var reloadOnResume = false
+    private var foreground = false
     private var versions = emptyMap<String, List<MediaVersion>>()
     private var versionDialog: android.app.AlertDialog? = null
     private lateinit var switchVersion: Button
@@ -224,6 +228,8 @@ class Library : Activity() {
     }
 
     private fun configure() {
+        syncProgress = null
+        reloadOnResume = false
         ++epoch
         list.removeAllViews()
         note.text = "Luma · 连接家庭影院"
@@ -337,6 +343,7 @@ class Library : Activity() {
     }
 
     private fun refresh() {
+        syncProgress = null
         val ticket = ++epoch
         note.text = "Luma · 媒体库"
         list.removeAllViews()
@@ -392,6 +399,7 @@ class Library : Activity() {
                     imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
                 }
                 val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                var visiblePage = 0
                 fun page(number: Int, focusId: String = "") {
                     imagePage++
                     results.removeAllViews()
@@ -443,6 +451,7 @@ class Library : Activity() {
                     val pages = (filtered.size + PAGE_SIZE - 1) / PAGE_SIZE
                     val current = if (focusIndex >= 0) focusIndex / PAGE_SIZE
                         else number.coerceIn(0, maxOf(0, pages - 1))
+                    visiblePage = current
                     if (filtered.isEmpty()) {
                         results.addView(TextView(this).apply {
                             text = if (filter == LibraryFilter.SUGGEST && query.isBlank())
@@ -466,12 +475,13 @@ class Library : Activity() {
                         var reason = s.optString("reason")
                         var saving = false
                         val row = LinearLayout(this).apply {
+                            tag = id
                             if (!television) orientation = LinearLayout.VERTICAL
                         }
                         val why = picks.firstOrNull { it.id == id }?.reasons?.joinToString(" / ")?.ifBlank { null }
                         val label = (if (pos > 0) "续播 ${pos.toInt()}s · " else "播放 · ") + title
                         val start = button(if (why == null) label else "$label\n$why") {
-                            play(id, title, (pos * 1000).toLong())
+                            playLatest(id, title)
                         }
                         if (television) {
                             val density = resources.displayMetrics.density
@@ -605,7 +615,41 @@ class Library : Activity() {
                     }
                     if (focusIndex < 0) scroll.scrollTo(0, 0)
                 }
+                syncProgress = sync@{
+                    if (!foreground || player != null || ticket != epoch) return@sync
+                    val serial = progressRequests.next()
+                    work(onFailure = {
+                        if (progressRequests.current(serial)) note.text = "进度同步失败，已保留原列表。请重新选择继续观看重试"
+                    }) {
+                        if (ticket != epoch || !progressRequests.current(serial)) return@work
+                        val latest = JSONObject(request("/api/v1/state"))
+                        val positions = byId.keys.mapNotNull { id ->
+                            latest.optJSONObject(id)?.let { id to PlaybackProgress.read(it) }
+                        }
+                        check(positions.size == byId.size)
+                        runOnUiThread syncResult@{
+                            if (ticket != epoch || !foreground || player != null || isDestroyed ||
+                                !progressRequests.current(serial)) return@syncResult
+                            var changed = false
+                            for ((id, progress) in positions) {
+                                if (progress.mergeInto(states.getJSONObject(id))) {
+                                    grouped[id]?.first { it.id == id }?.positionMs = progress.positionMs
+                                    changed = true
+                                }
+                            }
+                            if (changed) {
+                                val focus = (0 until results.childCount).map { results.getChildAt(it) }
+                                    .firstOrNull { it.hasFocus() }?.tag as? String
+                                val offset = scroll.scrollY
+                                page(visiblePage, focus.orEmpty())
+                                if (focus == null) scroll.scrollTo(0, offset)
+                            }
+                            note.text = hint
+                        }
+                    }
+                }
                 fun find() {
+                    progressRequests.cancel()
                     query = search.text.toString().trim()
                     page(0)
                     getSystemService(android.view.inputmethod.InputMethodManager::class.java)
@@ -625,6 +669,7 @@ class Library : Activity() {
                         filter = option
                         markFilter()
                         find()
+                        if (option == LibraryFilter.RESUME) syncProgress?.invoke()
                     }
                     if (!television) {
                         tab.textSize = 13f
@@ -704,17 +749,44 @@ class Library : Activity() {
                 dialog.dismiss()
                 if (ticket == epoch) {
                     val choice = choices[index]
-                    if (player != null) closePlayer()
-                    play(choice.file.id, choice.file.title, choice.startMs)
+                    if (choice.startMs > 0) playLatest(choice.file.id, choice.file.title)
+                    else {
+                        if (player != null) closePlayer()
+                        play(choice.file.id, choice.file.title, 0)
+                    }
                 }
             }
             .setNegativeButton("取消", null)
             .show()
     }
 
+    private fun playLatest(id: String, title: String) {
+        val ticket = epoch
+        val serial = progressRequests.next()
+        val previous = player
+        if (previous == null) note.text = "正在核对播放进度"
+        work(onFailure = {
+            if (progressRequests.current(serial) && foreground) {
+                val message = "无法确认最新进度，请检查连接后重试"
+                if (previous == null) note.text = message
+                else Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            }
+        }) {
+            if (ticket != epoch || !progressRequests.current(serial)) return@work
+            val position = PlaybackProgress.read(JSONObject(request("/api/v1/state")).getJSONObject(id))
+            runOnUiThread {
+                if (ticket != epoch || !foreground || isDestroyed || player !== previous ||
+                    !progressRequests.current(serial)) return@runOnUiThread
+                if (previous != null) closePlayer()
+                play(id, title, position.positionMs)
+            }
+        }
+    }
+
     private fun play(id: String, title: String, pos: Long) {
         if (!id.matches(MEDIA_ID)) return
         epoch++
+        syncProgress = null
         playing = id
         resumePoint = pos
         hasStarted = false
@@ -827,8 +899,27 @@ class Library : Activity() {
         else if (android.os.SystemClock.uptimeMillis() >= ignoreBackUntil) finish()
     }
 
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        if (player != null) return
+        if (reloadOnResume) {
+            reloadOnResume = false
+            refresh()
+        } else syncProgress?.invoke()
+    }
+
+    override fun onPause() {
+        foreground = false
+        progressRequests.cancel()
+        super.onPause()
+    }
+
     override fun onStop() {
-        if (player != null) { closePlayer(); refresh() }
+        if (player != null) {
+            closePlayer()
+            reloadOnResume = true
+        }
         super.onStop()
     }
 

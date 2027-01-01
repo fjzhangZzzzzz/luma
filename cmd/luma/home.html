@@ -461,7 +461,7 @@ function render(){
  for(const g of grid.querySelectorAll('[data-item]'))paint(g)
 }
 function leave(){
- save();ready=false;current=null;video.removeAttribute('src');video.load();video.hidden=true
+ playbackEpoch++;video.onloadedmetadata=null;save();ready=false;current=null;video.removeAttribute('src');video.load();video.hidden=true
  $('details').querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line));$('details').replaceChildren();$('watch').hidden=true;$('browse').hidden=false
 }
 function go(key,query=''){
@@ -469,6 +469,7 @@ function go(key,query=''){
  page=key;$('q').value=query;$('source').value='';$('sort').value=key==='year'?'year':'title'
  render();scrollTo(0,0)
  if(key==='search')$('q').focus()
+ if(key==='resume')syncShelf()
 }
 function detail(x,focus){
  if(!current){backPos=scrollY;backFocus=focus;history.pushState({detail:true},'','#detail')}
@@ -545,13 +546,53 @@ document.addEventListener('keydown',e=>{
  }
 })
 let compatible=false,dispatchEnabled=false
-function play(x,convert=false,start=x.p.t){
- ready=false
+let playbackEpoch=0,shelfEpoch=0
+async function fetchCheckpoints(){
+ const response=await fetch('/api/v1/state',{cache:'no-store',signal:AbortSignal.timeout(5000)})
+ if(!response.ok)throw Error()
+ return response.json()
+}
+function updateCheckpoint(x,s){
+ if(!s||![s.t,s.d,s.at].every(Number.isFinite)||s.t<0||s.d<0||(s.d&&s.t>s.d))return false
+ Object.assign(x.p,{t:s.t,d:s.d,at:s.at})
+ return true
+}
+async function syncShelf(){
+ if(current||!items.length||!['home','resume'].includes(page))return
+ const epoch=++shelfEpoch,pending=queue
+ try{
+  await pending
+  const states=await fetchCheckpoints()
+  if(epoch!==shelfEpoch||pending!==queue||current||!['home','resume'].includes(page))return
+  let changed=false
+  for(const x of items){
+   const s=states[x.id]
+   if(s&&(s.t!==x.p.t||s.d!==x.p.d||s.at!==x.p.at)&&updateCheckpoint(x,s))changed=true
+  }
+  if(changed)rebuild(document.activeElement)
+ }catch{msg('无法刷新观看进度，已保留当前列表')}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncShelf()})
+window.addEventListener('focus',syncShelf)
+async function play(x,convert=false,start){
+ const epoch=++playbackEpoch
+ if(ready)save()
+ if(start===undefined){
+  try{
+   await queue
+   const states=await fetchCheckpoints()
+   if(epoch!==playbackEpoch||current!==x)return
+   if(!updateCheckpoint(x,states[x.id]))throw Error()
+   start=x.p.t
+  }catch{if(epoch===playbackEpoch&&current===x)msg('无法确认最新进度，请重试');return}
+ }
+ msg('');ready=false
  const ms=Math.max(0,Math.floor((start||0)*1000))
  compatOffset=convert?ms/1000:null
  video.hidden=false;video.src=convert?'/api/v1/compatible/'+x.id+(ms?'?startMs='+ms:''):x.stream;lastWrite=Date.now()
  video.onloadedmetadata=()=>{
-  if(!convert&&x.p.t>0&&x.p.t<video.duration)video.currentTime=x.p.t
+  if(epoch!==playbackEpoch||current!==x)return
+  if(!convert&&start>0&&start<video.duration)video.currentTime=start
   ready=true
  }
  video.play().catch(e=>{if(e.name!=='AbortError'&&current===x)msg('播放失败，请检查来源和格式')})
