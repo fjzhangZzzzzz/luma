@@ -28,10 +28,24 @@ jobs:
       - run: python3 -m unittest discover -s scripts
       - run: go build -trimpath ./cmd/luma
 
-  linux-archive:
-    name: Linux amd64 archive and offline recovery
-    runs-on: ubuntu-24.04
+  native-archive:
+    name: ${{ matrix.target }} native recovery and upgrade
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: linux-amd64, runner: ubuntu-24.04}
+          - {target: linux-arm64, runner: ubuntu-24.04-arm}
+          - {target: windows-amd64, runner: windows-2025}
+          - {target: darwin-amd64, runner: macos-15-intel}
+          - {target: darwin-arm64, runner: macos-15}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
+    env:
+      TARGET: ${{ matrix.target }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,14 +54,34 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Populate and verify the local Go module cache
         run: go mod download && go mod verify
-      - name: Package the current checkout and restore a synthetic SQLite library
+      - name: Package and restore on the native host
         run: |
-          python3 -B scripts/release.py build "$RUNNER_TEMP/luma-release" --target linux-amd64
-          python3 -B scripts/release.py drill "$RUNNER_TEMP/luma-release"
+          python -B scripts/release.py build "$RUNNER_TEMP/luma-release" --target "$TARGET"
+          python -B scripts/release.py drill "$RUNNER_TEMP/luma-release"
+      - name: Verify the pinned baseline and upgrade a synthetic library
+        env:
+          BASELINE: https://github.com/fjzhangZzzzzz/luma/releases/download/v0.1.0-alpha.13
+          MANIFEST_SHA256: 685e97791942c999c437f7cf1ddd3b42cef769ffeb4e911e8f2513157deb6ff2
+        run: |
+          old="$RUNNER_TEMP/luma-old"
+          mkdir "$old"
+          for asset in SHA256SUMS "luma-$TARGET.zip"; do
+            curl --fail --silent --show-error --location --proto '=https' --retry 2 --max-time 120 "$BASELINE/$asset" -o "$old/$asset"
+          done
+          python - "$old/SHA256SUMS" <<'PY'
+          import hashlib, os, pathlib, sys
+          if hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() != os.environ["MANIFEST_SHA256"]:
+              raise SystemExit("Untrusted baseline checksum manifest")
+          PY
+          python -B scripts/release.py drill "$RUNNER_TEMP/luma-release" --from-release "$old"
       - name: Compare two independent clean builds
-        run: python3 -B scripts/release.py reproduce --target linux-amd64
+        if: matrix.target == 'linux-amd64'
+        run: python -B scripts/release.py reproduce --target linux-amd64
 
   container:
     name: Container build and isolated media index

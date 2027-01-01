@@ -67,6 +67,17 @@ favorite survives independently of the file flag. Pairing cleanup comes from
 the candidate's restore command. The drill does not test live authentication,
 automatic revocation on in-place upgrades or listener-only migrations.
 
+## Native CI checks
+
+The verification workflow builds and runs each server target on its own
+architecture. It runs both a clean restore and an upgrade using a synthetic
+library initialized by alpha.13. CI pins the SHA-256 of that release's checksum
+manifest. The drill verifies the ZIP against the manifest before executing it.
+When changing the baseline, review the release and update both the URL and the
+manifest digest together. Never select the latest release implicitly.
+Only Linux amd64 also compares independent clean builds. These checks cover the
+CLI and SQLite, without testing playback or live credentials.
+
 ## Native Linux smoke test
 
 On a Linux amd64 or arm64 host, run the following from the repository root.
