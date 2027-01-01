@@ -71,10 +71,10 @@ func decidePreview(db *sql.DB, source *previewSource) http.HandlerFunc {
 		var version int64
 		if source != nil {
 			var name string
-			err = tx.QueryRow(`SELECT d.target,coalesce(p.decision,''),coalesce(p.version,0)
- FROM dispatch_outbox d JOIN candidates c ON c.id=d.candidate
+			err = tx.QueryRow(`SELECT t.filename,coalesce(p.decision,''),coalesce(p.version,0)
+ FROM dispatch_outbox d JOIN staged_targets t ON t.candidate=d.candidate JOIN candidates c ON c.id=d.candidate
  LEFT JOIN preview_decisions p ON p.candidate=d.candidate AND p.media_id=?
- WHERE d.candidate=? AND c.status='approved' AND d.status='accepted' AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=d.candidate AND e.action='staged-import')`, k.media, k.candidate).Scan(&name, &old, &version)
+ WHERE (t.scope='' OR t.scope=?) AND d.candidate=? AND c.status='approved' AND d.status='accepted' AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=d.candidate AND e.action='staged-import')`, k.media, source.scope(), k.candidate).Scan(&name, &old, &version)
 			if err == nil {
 				media, _ = source.identity(files, name)
 			}

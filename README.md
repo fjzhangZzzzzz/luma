@@ -174,6 +174,43 @@ and are never automatically retried. Inspect the destination and the audit
 record before taking further action. Review leftover hidden partial files
 with the service stopped. The receiver does not process torrents or magnets.
 
+### Submit an approved 115 Open task
+
+This optional integration targets the OpenList v4.2.10 offline download API.
+It is disabled by default. Use only media you are authorized to acquire. Enable
+the 115 Open tool on the operator-managed OpenList instance first. Use a
+dedicated flat staging folder on the 115 Open driver, separate from libraries.
+Set the read-only staging options below. Supply a distinct, narrowly scoped
+`LUMA_OFFLINE_TOKEN` for an account allowed to write and add offline tasks
+in the same folder. Both accounts must resolve the configured path to the
+same storage. Do not use a global administrator token.
+
+Pass `-offline-manifest /private/offline.json -offline-max-tasks 5` to allow
+up to five entries in this startup manifest. This limit counts entries, not
+bytes or provider charges. Use a private JSON array like the following,
+substituting a 40-character lowercase hexadecimal BitTorrent v1 info hash
+from a permitted source.
+
+    [{"sourceId":"source_1","target":"DEMO-123.mkv","infoHash":"<authorized info hash>","deliveredName":"Original.mkv"}]
+
+Only the local operator can submit a matching approved plan. The server builds
+one magnet from the hash, without tracker parameters, and requests the 115 Open
+tool with `delete_never`. No retry is issued by Luma after reservation, including
+when the response is lost. OpenList may retry its own queued job. A submission
+can consume quota and create multiple files. OpenList controls collision behavior.
+Use a dedicated empty folder and check provider limits before confirming.
+The directory preflight cannot prevent concurrent changes or detect unexpected
+filenames inside a torrent.
+
+Query each submitted job from the review dialog. Only its own stored task ID is
+queried. The progress display does not prove delivery. Refresh files to match
+the exact top-level name. Optional `deliveredName` defaults to the planned
+target and must use the same extension. Nested and multi-file deliveries
+require operator review. Luma neither renames nor imports cloud deliveries.
+Keep the same staging origin and path across restarts. This mode excludes
+webhook dispatch and the local verified receiver. Tested against a simulated
+API. Live provider behavior still requires a scoped trial.
+
 ### Review staging
 
 To review deliveries before indexing, pass `-staging DIRECTORY` on the native
