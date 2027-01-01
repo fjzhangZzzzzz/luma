@@ -9,3 +9,7 @@
 *.exe
 *.key
 *.pem
+android/.gradle/
+android/build/
+android/local.properties
+android/.kotlin/

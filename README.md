@@ -6,7 +6,7 @@ Luma is an early prototype for a self-hosted personal cinema. The goal is a sing
 
 ## Try the storage prototype
 
-With Go 1.24 or later, run `go test ./...` and `go vet ./...`. Tests use synthetic responses and require no cloud account. There is no runnable server or client release yet.
+With Go 1.24 or later, run `go test ./...` and `go vet ./...`. Tests use synthetic responses and require no cloud account. The prototypes below are for development only.
 
 The first experiment connects a narrow playback interface to the [115 Go SDK](https://github.com/OpenListTeam/115-sdk-go). It preserves signed URLs and rejects mismatched or ambiguous responses. Live compatibility remains unverified.
 
@@ -21,3 +21,15 @@ The first experiment connects a narrow playback interface to the [115 Go SDK](ht
 ## Privacy and licensing
 
 Never attach account credentials, signed URLs, personal catalogs or viewing history to public issues. Use synthetic fixtures. Luma is independent of the upstream projects. Project licensing is under review before distribution. Third-party dependencies retain their own licenses.
+
+## Loopback media browser
+
+Run `go run ./cmd/luma -local "/path/to/videos"` and open http://127.0.0.1:18096 on the same machine. Use a trusted single-user machine. Other local processes can access the selected videos. The index covers one directory level at startup. Playback depends on browser codec support.
+
+Optionally append `-openlist https://storage.example -dir /demo`. Set LUMA_OPENLIST_TOKEN in the process environment from a restricted read-only account. Never use an administrator token. The adapter uses POST /api/fs/list and streams via /p with the listing signature. Redirects are rejected. Restart to renew the index if links expire. Live server compatibility is pending.
+
+## Android playback probe
+
+Build with JDK 17, Gradle 8.13 and Android SDK 36 using `gradle -p android assembleDebug`. The phone and TV debug APK uses Media3 and the system document picker. A picker is required. No server connection is needed.
+
+Select a local test clip. Record device model, codec, resolution, first-frame time, whether audio plays, seek behavior and any displayed error code. Test the same clip on each device. Keep filenames and private content out of reports. A successful build does not establish device compatibility.
