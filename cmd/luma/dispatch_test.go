@@ -31,7 +31,14 @@ func setupDispatch(t *testing.T, file, endpoint string) (*sql.DB, *http.ServeMux
 	}
 	t.Cleanup(func() { db.Close() })
 	mux := http.NewServeMux()
-	if e = registerDispatch(mux, db, endpoint, "synthetic-key"); e != nil {
+	key := "synthetic-key"
+	if endpoint == "" {
+		key = ""
+	}
+	if e = registerQueue(mux, db); e != nil {
+		t.Fatal(e)
+	}
+	if e = registerDispatch(mux, db, endpoint, key); e != nil {
 		t.Fatal(e)
 	}
 	if e = importFeed(db, []byte(`[{"code":"TEST-1","title":"private"}]`)); e != nil {
@@ -105,12 +112,21 @@ func TestDispatch(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("provider not reached")
 	}
+	assertDispatchLocked(t, mux, "unknown")
 	if dispatchCall(mux, dispatchTestBody).Code != 409 {
 		t.Fatal("duplicate race")
 	}
 	close(release)
 	if <-done != 204 {
 		t.Fatal("not accepted")
+	}
+	if e := db.Close(); e != nil {
+		t.Fatal(e)
+	}
+	db, mux = setupDispatch(t, file, "")
+	assertDispatchLocked(t, mux, "accepted")
+	if dispatchCall(mux, dispatchTestBody).Code != 405 {
+		t.Fatal("disabled webhook writable")
 	}
 	if e := db.Close(); e != nil {
 		t.Fatal(e)
@@ -141,7 +157,8 @@ func TestDispatchUnknown(t *testing.T) {
 			w.Header().Set("Location", "/trap")
 			w.WriteHeader(status)
 		}))
-		db, mux := setupDispatch(t, ":memory:", srv.URL)
+		file := filepath.Join(t.TempDir(), "unknown.sqlite")
+		db, mux := setupDispatch(t, file, srv.URL)
 		if _, e := db.Exec("UPDATE candidates SET status='approved'"); e != nil {
 			t.Fatal(e)
 		}
@@ -157,6 +174,18 @@ func TestDispatchUnknown(t *testing.T) {
 		if e := db.QueryRow("SELECT status FROM dispatch_outbox").Scan(&state); e != nil || state != "unknown" {
 			t.Fatal("lost uncertainty")
 		}
+		if e := db.Close(); e != nil {
+			t.Fatal(e)
+		}
+		db, mux = setupDispatch(t, file, "")
+		assertDispatchLocked(t, mux, "unknown")
+		if e := db.Close(); e != nil {
+			t.Fatal(e)
+		}
+		_, mux = setupDispatch(t, file, srv.URL)
+		if dispatchCall(mux, dispatchTestBody).Code != 409 || calls.Load() != 1 {
+			t.Fatal("unknown result replayed after restart")
+		}
 		srv.Close()
 	}
 }
@@ -171,7 +200,7 @@ func TestDispatchGuards(t *testing.T) {
 			t.Fatal("unsafe endpoint")
 		}
 	}
-	_, mux = setupDispatch(t, ":memory:", "https://example.invalid")
+	_, mux = setupDispatch(t, filepath.Join(t.TempDir(), "guard.sqlite"), "https://example.invalid")
 	for _, origin := range []string{"", "https://example.invalid"} {
 		r := httptest.NewRequest("POST", "/api/v1/dispatch", strings.NewReader(dispatchTestBody))
 		r.Header.Set("Origin", origin)
@@ -181,5 +210,48 @@ func TestDispatchGuards(t *testing.T) {
 		if w.Code != 403 {
 			t.Fatal("untrusted origin")
 		}
+	}
+}
+
+func assertDispatchLocked(t *testing.T, mux *http.ServeMux, status string) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/dispatch", nil))
+	var history []struct {
+		ID                       int64
+		SourceID, Target, Status string
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &history) != nil || len(history) != 1 || history[0].ID != 1 || history[0].Status != status || history[0].SourceID != "opaque_1" || history[0].Target != "TEST-1.mkv" {
+		t.Fatal("missing dispatch history")
+	}
+	r := httptest.NewRequest("POST", "/api/v1/queue", strings.NewReader(`{"action":"undo","id":1}`))
+	r.Header.Set("Origin", "http://127.0.0.1:18096")
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != 409 {
+		t.Fatalf("undo status %d", w.Code)
+	}
+}
+
+func TestDispatchRejectsEphemeralStore(t *testing.T) {
+	for _, file := range []string{"", ":memory:", "file::memory:?cache=shared", "file:demo?mode=memory&cache=shared"} {
+		db, e := openStore(file, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if registerDispatch(http.NewServeMux(), db, "https://example.invalid", "synthetic") == nil {
+			t.Fatal("ephemeral storage accepted")
+		}
+		mux := http.NewServeMux()
+		if e = registerDispatch(mux, db, "", ""); e != nil {
+			t.Fatal(e)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/dispatch", nil))
+		if w.Code != 200 || strings.TrimSpace(w.Body.String()) != "[]" || dispatchCall(mux, dispatchTestBody).Code != 405 {
+			t.Fatal("disabled history")
+		}
+		db.Close()
 	}
 }

@@ -590,7 +590,7 @@ async function queueUpdate(change){
   const planResponse=await fetch('/api/v1/plan')
   if(!planResponse.ok)throw Error()
   const sent=new Map()
-  if(dispatchEnabled){
+  {
    const result=await fetch('/api/v1/dispatch')
    if(!result.ok)throw Error()
    for(const record of await result.json())sent.set(record.id,record)
@@ -609,7 +609,14 @@ async function queueUpdate(change){
    if(plan)row.append(el('p','',(plan.blocked?'待补充来源':plan.target+' · '+plan.height+'p')+' · '+plan.reason))
    if(sent.has(x.id)){
     const record=sent.get(x.id)
-    row.append(el('p','',record.status==='accepted'?'接收端已受理，尚未确认完成':'派发结果未知，请在接收端核实，禁止重复发送'))
+    if(record.status!=='accepted')row.append(el('p','','派发结果未知，请在接收端核实，禁止重复发送'))
+    else if(record.ambiguous)row.append(el('p','','发现多个同名文件，请先核对版本'))
+    else if(record.mediaId){
+     const file=items.find(v=>v.id===record.mediaId&&v.name===record.target&&v.stream)
+     row.append(el('p','','片库中有同名文件，请核对内容。'+({like:'已喜欢',dislike:'已不喜欢'}[record.rating]||'')))
+     if(file)row.append(btn('查看并评价',e=>{$('candidates').close();detail(file,$('inbox'))}))
+     else row.append(btn('刷新片库',()=>location.reload()))
+    }else row.append(el('p','','接收端已受理，片库中尚未找到目标文件'))
    }else if(dispatchEnabled&&plan&&!plan.blocked){
     const send=btn('确认派发',async()=>{
      if(!confirm('向已配置的下载服务提交 '+plan.target+'？接收端可能立即执行。'))return
