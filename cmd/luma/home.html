@@ -67,6 +67,11 @@ dialog{max-width:min(90vw,450px);background:#202329;color:white;border:0;border-
 .ratingFields{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1.1fr);gap:7px;margin-top:7px}
 .ratingFields input{padding:9px}
 .candidateDetails{margin:10px 0 12px;border-radius:8px;background:#191b20;padding:10px 14px}
+#candidates .coverToggle{float:right;margin:0 0 10px 14px;width:clamp(90px,25%,160px);padding:0;background:#111;border-radius:8px;overflow:hidden;cursor:zoom-in}
+#candidates .coverToggle img{display:block;width:100%;max-height:185px;object-fit:contain}
+#candidates .coverToggle[aria-expanded=true]{float:none;width:100%;margin:0 0 12px;cursor:zoom-out}
+#candidates .coverToggle[aria-expanded=true] img{max-height:60dvh}
+#candidates section:has(.coverToggle){display:flow-root}
 .candidateDetails summary{cursor:pointer;color:#98dafa}
 .candidateDetails dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 14px;margin:14px 0}
 .candidateDetails dt{color:#bcc5d3}
@@ -1004,6 +1009,25 @@ $('modelRank').onclick=async()=>{
  }catch{if(ticket===adviceEpoch)$('queueNote').textContent='未取得模型建议，仍可手动审核。'}
  finally{if(ticket===adviceEpoch)submit.disabled=false}
 }
+let candidateCoversEnabled=false
+function addCandidateCover(row,id){
+ const image=el('img'),toggle=btn('',()=>{
+  const open=toggle.getAttribute('aria-expanded')!=='true'
+  toggle.setAttribute('aria-expanded',String(open))
+  toggle.setAttribute('aria-label',open?'收起封面':'放大封面')
+ })
+ toggle.className='coverToggle'
+ toggle.setAttribute('aria-expanded','false')
+ toggle.setAttribute('aria-label','放大封面')
+ image.alt='候选封面'
+ image.loading='lazy'
+ image.decoding='async'
+ image.referrerPolicy='no-referrer'
+ image.onerror=()=>toggle.remove()
+ toggle.append(image)
+ row.append(toggle)
+ image.src='/api/v1/candidate-cover/'+id
+}
 function candidateDetails(id){
  const panel=el('details','candidateDetails'),body=el('div'),status=el('p','muted')
  const path='/api/v1/candidate-details/'+id
@@ -1302,6 +1326,7 @@ async function queueUpdate(change,focusId){
    const version=x.status==='pending'?local?.get(x.id)?.version:null
    const reason=version?[version.blocked?'仅供审核，暂无可派发版本':
     '匹配版本 '+version.height+'p · '+(version.subtitles?'中文字幕':'未标注中文字幕'),version.reason].filter(Boolean).join(' · '):x.reason
+   if(candidateCoversEnabled)addCandidateCover(row,x.id)
    row.append(el('strong','',[x.code,x.title,state].filter(Boolean).join(' · ')),el('p','muted',reason))
    if(x.status==='pending'){
     row.dataset.match=version?.blocked===false?'yes':'no'
@@ -1684,6 +1709,7 @@ async function load(){
   if(url==='/api/v1/library')guestEnabled=r.headers.get('X-Luma-Guest')==='1'
   if(url==='/api/v1/library')$('advise').hidden=r.headers.get('X-Luma-Advisor')!=='1'
   if(url==='/api/v1/library'){
+   candidateCoversEnabled=r.headers.get('X-Luma-Candidate-Covers')==='1'
    dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
    libraryReceiver=r.headers.get('X-Luma-Receiver')
   }
