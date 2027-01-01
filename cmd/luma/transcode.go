@@ -1,0 +1,175 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"io"
+	"net"
+	"net/http"
+	"os/exec"
+	"path/filepath"
+	"time"
+)
+
+// Never pass the media URL, client headers, proxy environment, or a source
+// filename to the child. Only container demuxers may read the loopback stream.
+func compatibleCommand(ctx context.Context, binary, source string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, binary,
+		"-nostdin", "-hide_banner", "-loglevel", "error",
+		"-protocol_whitelist", "http,tcp",
+		"-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,rm",
+		"-threads", "2", "-filter_threads", "2", "-i", source,
+		"-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn",
+		"-vf", "scale=w='min(iw,1280)':h='min(ih,720)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear",
+		"-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-tune", "zerolatency", "-pix_fmt", "yuv420p",
+		"-force_key_frames", "expr:gte(t,n_forced*1)",
+		"-c:a", "aac", "-ac", "2", "-b:a", "160k",
+		"-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "250000", "-flush_packets", "1", "-f", "mp4", "pipe:1")
+	cmd.Env = []string{}
+	return cmd
+}
+
+// Do not let upstream redirects or cookies reach FFmpeg.
+type sourceWriter struct {
+	http.ResponseWriter
+	header http.Header
+	status int
+}
+
+func (w *sourceWriter) Header() http.Header { return w.header }
+func (w *sourceWriter) WriteHeader(status int) {
+	if w.status != 0 {
+		return
+	}
+	w.status = status
+	if status != 200 && status != 206 && status != 416 {
+		w.ResponseWriter.WriteHeader(502)
+		return
+	}
+	for _, k := range []string{"Content-Length", "Content-Range", "Accept-Ranges"} {
+		if s := w.header.Get(k); s != "" {
+			w.ResponseWriter.Header().Set(k, s)
+		}
+	}
+	w.ResponseWriter.Header().Set("Content-Type", "application/octet-stream")
+	w.ResponseWriter.WriteHeader(status)
+}
+func (w *sourceWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(200)
+	}
+	if w.status != 200 && w.status != 206 {
+		return len(b), nil
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func loopbackMedia(ctx context.Context, open http.HandlerFunc) (string, func(), error) {
+	l, e := net.Listen("tcp4", "127.0.0.1:0")
+	if e != nil {
+		return "", nil, e
+	}
+	host := l.Addr().String()
+	route := "/" + rand.Text()
+	srv := &http.Server{
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Host != host || r.RequestURI != route || (r.Method != "GET" && r.Method != "HEAD") {
+				http.NotFound(w, r)
+				return
+			}
+			clean, _ := http.NewRequestWithContext(r.Context(), r.Method, "/media", nil)
+			if rg := r.Header.Get("Range"); rg != "" {
+				clean.Header.Set("Range", rg)
+			}
+			open(&sourceWriter{ResponseWriter: w, header: make(http.Header)}, clean)
+		}),
+	}
+	go srv.Serve(l)
+	return "http://" + host + route, func() { srv.Close() }, nil
+}
+
+func registerTranscode(mux *http.ServeMux, items []item, ffmpeg string) {
+	if !filepath.IsAbs(ffmpeg) || filepath.VolumeName(ffmpeg) != "" && len(filepath.VolumeName(ffmpeg)) > 2 {
+		return
+	}
+	registerCompatible(mux, items, func(ctx context.Context, source string) *exec.Cmd { return compatibleCommand(ctx, ffmpeg, source) })
+}
+
+func registerCompatible(mux *http.ServeMux, items []item, command func(context.Context, string) *exec.Cmd) {
+	sources := map[string]http.HandlerFunc{}
+	for _, v := range items {
+		if v.open != nil {
+			sources[v.ID] = v.open
+		}
+	}
+	slot := make(chan struct{}, 1)
+	mux.HandleFunc("GET /api/v1/compatible/{id}", func(w http.ResponseWriter, r *http.Request) {
+		open := sources[r.PathValue("id")]
+		if open == nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Accept-Ranges", "none")
+		if r.Method == "HEAD" {
+			w.Header().Set("Content-Type", "video/mp4")
+			return
+		}
+		select {
+		case slot <- struct{}{}:
+			defer func() { <-slot }()
+		default:
+			w.WriteHeader(429)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Hour)
+		defer cancel()
+		source, closeSource, e := loopbackMedia(ctx, open)
+		if e != nil {
+			w.WriteHeader(502)
+			return
+		}
+		defer closeSource()
+		cmd := command(ctx, source)
+		out, e := cmd.StdoutPipe()
+		if e != nil || cmd.Start() != nil {
+			w.WriteHeader(502)
+			return
+		}
+		var buf [32 * 1024]byte
+		n, err := out.Read(buf[:])
+		if n == 0 || err != nil {
+			cancel()
+			cmd.Wait()
+			w.WriteHeader(502)
+			return
+		}
+		w.Header().Set("Content-Type", "video/mp4")
+		// Flush small startup fragments too, even when they do not fill the HTTP buffer.
+		controller := http.NewResponseController(w)
+		for sent := 0; ; {
+			if _, err = w.Write(buf[:n]); err != nil {
+				break
+			}
+			_ = controller.Flush()
+			sent += n
+			if sent >= len(buf) {
+				_, err = io.CopyBuffer(w, out, buf[:])
+				break
+			}
+			n, err = out.Read(buf[:])
+			if n == 0 {
+				if err == io.EOF {
+					err = nil
+				}
+				break
+			}
+		}
+		if err != nil {
+			cancel()
+		}
+		cmd.Wait()
+	})
+}

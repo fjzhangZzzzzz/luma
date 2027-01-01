@@ -1,0 +1,211 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+)
+
+type queueInput struct {
+	Code      string `json:"code"`
+	Title     string `json:"title"`
+	Height    int    `json:"height"`
+	Classic   bool   `json:"classic"`
+	Qualified bool   `json:"qualified"`
+	Story     bool   `json:"story"`
+	Subtitles bool   `json:"subtitles"`
+}
+type queueItem struct {
+	queueInput
+	ID         int64  `json:"id"`
+	Status     string `json:"status"`
+	Suggestion string `json:"suggestion"`
+	Reason     string `json:"reason"`
+}
+type queueEvent struct {
+	ID     int64  `json:"id"`
+	Action string `json:"action"`
+	Status string `json:"status"`
+	At     int64  `json:"at"`
+}
+
+func (q *queueItem) assess() {
+	switch {
+	case q.Height == 0:
+		q.Suggestion, q.Reason = "review", "缺少画质信息，待核实"
+	case q.Height < 720:
+		q.Suggestion, q.Reason = "archive", "低于 720p"
+	case q.Height < 1080 && !q.Classic && !q.Qualified:
+		q.Suggestion, q.Reason = "archive", "低于 1080p，未标记经典或评分达标"
+	case q.Height < 1080:
+		q.Suggestion, q.Reason = "approve", "经典或评分达标，允许 720p"
+	case q.Height >= 1440:
+		q.Suggestion, q.Reason = "approve", "达到高清优选画质"
+	default:
+		q.Suggestion, q.Reason = "approve", "达到 1080p"
+	}
+	if q.Story {
+		q.Reason += "。剧情片优先中文字幕"
+	} else {
+		q.Reason += "。同作优先画质"
+	}
+	if q.Subtitles {
+		q.Reason += "，已有中文字幕"
+	} else {
+		q.Reason += "，缺少中文字幕不影响入库"
+	}
+}
+
+var queueCode = regexp.MustCompile(`^[A-Z0-9]+([ _-]+[A-Z0-9]+)*$`)
+var queueSeparator = regexp.MustCompile(`[ _-]+`)
+
+func initQueue(db *sql.DB) error {
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS candidates(
+ id INTEGER PRIMARY KEY,code TEXT NOT NULL UNIQUE,title TEXT NOT NULL,height INTEGER NOT NULL,
+ classic INTEGER NOT NULL, qualified INTEGER NOT NULL, story INTEGER NOT NULL, subtitles INTEGER NOT NULL,
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','archived')));
+ CREATE TABLE IF NOT EXISTS candidate_events(
+ seq INTEGER PRIMARY KEY, candidate INTEGER NOT NULL REFERENCES candidates(id),
+ action TEXT NOT NULL,status TEXT NOT NULL,at INTEGER NOT NULL);`)
+	return err
+}
+
+func registerQueue(mux *http.ServeMux, db *sql.DB) error {
+	if err := initQueue(db); err != nil {
+		return err
+	}
+	mux.HandleFunc("GET /api/v1/queue", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		audit := r.URL.Query().Get("audit") == "1"
+		query := "SELECT id,code,title,height,classic,qualified,story,subtitles,status FROM candidates ORDER BY id DESC"
+		if audit {
+			query = "SELECT candidate,action,status,at FROM candidate_events ORDER BY seq DESC"
+		}
+		rows, e := db.QueryContext(r.Context(), query)
+		if e != nil {
+			w.WriteHeader(500)
+			return
+		}
+		defer rows.Close()
+		result := []any{}
+		for rows.Next() {
+			if audit {
+				var ev queueEvent
+				e = rows.Scan(&ev.ID, &ev.Action, &ev.Status, &ev.At)
+				result = append(result, ev)
+			} else {
+				var q queueItem
+				e = rows.Scan(&q.ID, &q.Code, &q.Title, &q.Height, &q.Classic, &q.Qualified, &q.Story, &q.Subtitles, &q.Status)
+				q.assess()
+				result = append(result, q)
+			}
+			if e != nil {
+				w.WriteHeader(500)
+				return
+			}
+		}
+		if rows.Err() != nil {
+			w.WriteHeader(500)
+			return
+		}
+		json.NewEncoder(w).Encode(result)
+	})
+	mux.HandleFunc("POST /api/v1/queue", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Origin") != "http://127.0.0.1:18096" {
+			w.WriteHeader(403)
+			return
+		}
+		w.WriteHeader(changeQueue(db, r, w))
+	})
+	return nil
+}
+
+func changeQueue(db *sql.DB, r *http.Request, w http.ResponseWriter) int {
+	var v struct {
+		queueInput
+		Action string
+		ID     int64
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
+	d.DisallowUnknownFields()
+	if d.Decode(&v) != nil || d.Decode(new(any)) != io.EOF {
+		return 400
+	}
+	tx, e := db.BeginTx(r.Context(), nil)
+	if e != nil {
+		return 500
+	}
+	defer tx.Rollback()
+	status := "pending"
+	switch v.Action {
+	case "add":
+		if v.ID != 0 {
+			return 400
+		}
+		v.ID, e = insertCandidate(tx, v.queueInput)
+		if e == errCandidate {
+			return 400
+		}
+		if e == sql.ErrNoRows {
+			return 409
+		}
+		if e != nil {
+			return 500
+		}
+	case "approve", "archive", "undo":
+		if v.ID <= 0 || v.queueInput != (queueInput{}) {
+			return 400
+		}
+		var old string
+		e = tx.QueryRow("SELECT status FROM candidates WHERE id=?", v.ID).Scan(&old)
+		if e == sql.ErrNoRows {
+			return 404
+		}
+		if e != nil {
+			return 500
+		}
+		if (old == "pending") == (v.Action == "undo") {
+			return 409
+		}
+		if v.Action == "approve" {
+			status = "approved"
+		} else if v.Action == "archive" {
+			status = "archived"
+		}
+		if _, e = tx.Exec("UPDATE candidates SET status=? WHERE id=?", status, v.ID); e != nil {
+			return 500
+		}
+	default:
+		return 400
+	}
+	if _, e = tx.Exec("INSERT INTO candidate_events(candidate,action,status,at) VALUES(?,?,?,?)", v.ID, v.Action, status, time.Now().UnixMilli()); e != nil {
+		return 500
+	}
+	if tx.Commit() != nil {
+		return 500
+	}
+	return 204
+}
+
+var errCandidate = errors.New("invalid candidate")
+
+func insertCandidate(tx *sql.Tx, v queueInput) (int64, error) {
+	var id int64
+	v.Code = strings.ToUpper(strings.TrimSpace(v.Code))
+	v.Title = strings.TrimSpace(v.Title)
+	if len(v.Code) > 64 || !queueCode.MatchString(v.Code) || len(v.Title) > 512 || strings.IndexFunc(v.Title, unicode.IsControl) >= 0 || v.Height < 0 || v.Height > 8640 {
+		return 0, errCandidate
+	}
+	v.Code = queueSeparator.ReplaceAllString(v.Code, "-")
+	e := tx.QueryRow(`INSERT INTO candidates(code,title,height,classic,qualified,story,subtitles)
+ VALUES(?,?,?,?,?,?,?) ON CONFLICT(code) DO NOTHING RETURNING id`, v.Code, v.Title, v.Height, v.Classic, v.Qualified, v.Story, v.Subtitles).Scan(&id)
+
+	return id, e
+}

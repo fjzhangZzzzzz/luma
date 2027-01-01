@@ -1,0 +1,68 @@
+# Server archives and offline recovery
+
+Use Python 3.10+ with SQLite and a Go toolchain compatible with go.mod. Build from
+a reviewed checkout. Populate the module cache with go mod download beforehand.
+The build disables module downloads and automatic toolchain selection. Keep the
+same Go and Python toolchains, source, dependency versions and build environment
+when comparing repeated builds.
+
+From the repository root, choose a **new** output directory for each build.
+
+    python scripts/release.py build cache/server-001
+    python scripts/release.py drill cache/server-001
+
+The default matrix covers Linux amd64/arm64, Windows amd64 and macOS amd64/arm64.
+Repeat --target to narrow the set, for example
+
+    python scripts/release.py build cache/server-002 --target windows-amd64 --target linux-amd64
+
+Each ZIP contains the executable, LICENSE and THIRD-PARTY-NOTICES.txt with
+fixed timestamps. The build imports scripts/notices.py to collect the target's
+Go notices without running Gradle. See [distribution](distribution.md).
+SHA256SUMS is written after all selected builds finish. Discard incomplete
+output. On systems with sha256sum, run sha256sum -c SHA256SUMS in the output
+directory to verify all archives. Trust the source of the manifest separately.
+Checksums detect corruption and do not authenticate publishers. Never run a
+drill using untrusted binaries. No upload, signing, APK or container build is
+performed.
+
+The drill needs only Python and a trusted output directory containing the
+native archive and manifest. It checks the native checksum and archive layout,
+then runs the extracted server with -index-only using a temporary media stub
+and a new database. It seeds a favorite, rating, reason and playback position,
+uses SQLite backup to snapshot and restore to separate files, checks database
+integrity, clears two linked devices and one legacy pairing on the restored
+copy, forces reindexing and verifies identity, retained state and revocation.
+It opens no HTTP listener and accepts no real media or database paths.
+Run it on each target OS to qualify that binary. Cross-compiling alone does
+not verify runtime behavior.
+
+## Native Linux smoke test
+
+On a Linux amd64 or arm64 host, run the following from the repository root.
+Use a trusted manifest and the matching native ZIP. The first command checks
+all five archives when the full set is available. With only the native ZIP,
+run the second command alone. It verifies that ZIP before extracting it.
+
+    (cd cache/server-001 && sha256sum -c SHA256SUMS)
+    python3 scripts/release.py drill cache/server-001
+
+The native process runs twice with -index-only -local <temporary-media>
+-db <temporary-database>. Both invocations exit before starting HTTP or TV
+listeners. A successful drill prints PASS linux-amd64 or PASS linux-arm64.
+Use an executable temporary filesystem. A noexec mount prevents startup.
+
+## Recovery checklist
+
+For a real recovery, keep media, application configuration and a consistent
+SQLite snapshot separately from the release. Preserve the original media root
+and relative paths because local IDs depend on them. Start with a separate
+restored database and the matching trusted server version. Before starting
+any listener, inspect the offline restored copy for linked_devices and the
+legacy paired_device table. In one transaction run DELETE FROM linked_devices
+and DELETE FROM paired_device for each table that exists. Commit and confirm
+each existing table has zero rows. Preserve the original snapshot. Pair devices again even on
+rollback so a previously revoked session cannot return. Verify identity,
+feedback and playback before switching. Keep the previous binary and its
+matching pre-upgrade snapshot for rollback. This synthetic drill does not
+exercise a production backup, decoder, HTTP endpoint or remote storage.

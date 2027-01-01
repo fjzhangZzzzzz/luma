@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="160dp" android:height="90dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <path android:pathData="M0,0 H320 V180 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="0" android:startY="0" android:endX="320" android:endY="180"
+                android:startColor="#292044" android:centerColor="#101625" android:endColor="#113348" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M38,54 L103,90 L38,126 L38,109 L71,90 L38,71 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="45" android:startY="54" android:endX="83" android:endY="121"
+                android:startColor="#AB85FF" android:endColor="#00C9FF" />
+        </aapt:attr>
+    </path>
+    <!-- Original geometric Luma wordmark. -->
+    <path android:fillColor="#F5F8FF" android:pathData="M117,65 H127 V106 H148 V115 H117 Z" />
+    <path android:fillColor="#F5F8FF" android:pathData="M152,78 H161 V100 Q161,108 168,108 Q177,108 177,98 V78 H186 V115 H177 V111 Q173,116 165,116 Q152,116 152,101 Z" />
+    <path android:fillColor="#F5F8FF" android:pathData="M193,78 H202 V82 Q206,77 213,77 Q220,77 223,83 Q228,77 235,77 Q248,77 248,92 V115 H239 V93 Q239,85 233,85 Q225,85 225,95 V115 H216 V93 Q216,85 210,85 Q202,85 202,95 V115 H193 Z" />
+    <path android:fillColor="#F5F8FF" android:fillType="evenOdd" android:pathData="M281,78 H290 V115 H281 V111 Q277,116 270,116 C248,116 248,77 270,77 Q277,77 281,82 Z M272,85 C260,85 260,108 272,108 C285,108 285,85 272,85 Z" />
+</vector>

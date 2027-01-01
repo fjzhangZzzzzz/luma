@@ -1,0 +1,567 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+type item struct {
+	details          metadata
+	poster           http.HandlerFunc
+	Name, Source, ID string
+	open             http.HandlerFunc
+}
+
+//go:embed home.html
+var home []byte
+
+//go:embed recommend.js
+var ranking []byte
+
+type entry struct {
+	metadata
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Source string `json:"source"`
+	Stream string `json:"stream"`
+}
+
+func identify(source, folder, name string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(source+"\x00"+folder+"\x00"+name)))
+}
+
+func video(name string) bool {
+	return name != "" && !strings.ContainsAny(name, "/\\:") && strings.Contains("|.mp4|.mkv|.webm|.mov|.m4v|.avi|.ts|.rmvb|.rm|", "|"+strings.ToLower(path.Ext(name))+"|") && !strings.Contains(name, "|")
+}
+func local(root *os.Root, recursive bool) ([]item, error) {
+	var out []item
+	err := fs.WalkDir(root.FS(), ".", func(rel string, f fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if f.IsDir() {
+			if rel != "." && (!recursive || strings.HasPrefix(f.Name(), ".")) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		name := f.Name()
+		if !f.Type().IsRegular() || !video(name) {
+			return nil
+		}
+		out = append(out, item{Name: name, Source: "Local", ID: identify("Local", root.Name(), rel), open: func(w http.ResponseWriter, r *http.Request) {
+			file, e := root.Open(rel)
+			if e != nil {
+				http.NotFound(w, r)
+				return
+			}
+			defer file.Close()
+			info, e := file.Stat()
+			if e != nil || !info.Mode().IsRegular() {
+				http.NotFound(w, r)
+				return
+			}
+			http.ServeContent(w, r, name, info.ModTime(), file)
+		}})
+		describe(root, &out[len(out)-1], rel)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+func server(items []item, db *sql.DB) http.Handler {
+	return mediaServer(items, db, "", "", "")
+}
+func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey string) http.Handler {
+	mux := http.NewServeMux()
+	registerTranscode(mux, items, ffmpeg)
+	if db != nil {
+		stateAPI(mux, db)
+		registerPlanner(mux, db)
+		if err := registerDispatch(mux, db, dispatchURL, dispatchKey); err != nil {
+			panic("Invalid dispatch configuration")
+		}
+		if err := registerQueue(mux, db); err != nil {
+			panic("Cannot initialize candidate queue")
+		}
+	}
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(home)
+	})
+	mux.HandleFunc("GET /recommend.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write(ranking)
+	})
+	catalog := make([]entry, 0, len(items))
+	for i, v := range items {
+		route := "/api/v1/media/" + v.ID
+		if v.Source == "NFO" {
+			route = ""
+		}
+		catalog = append(catalog, entry{v.details, v.ID, v.Name, v.Source, route})
+		if v.details.background != nil {
+			mux.HandleFunc("GET "+v.details.Backdrop, v.details.background)
+		}
+		if v.poster != nil {
+			mux.HandleFunc("GET "+v.details.Poster, v.poster)
+		}
+		if route == "" {
+			continue
+		}
+		mux.HandleFunc("GET "+route, v.open)
+		mux.HandleFunc(fmt.Sprintf("GET /media/%d", i), v.open)
+	}
+	mux.HandleFunc("GET /api/v1/library", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if dispatchURL != "" {
+			w.Header().Set("X-Luma-Dispatch", "1")
+		}
+		if ffmpeg != "" {
+			w.Header().Set("X-Luma-Compatible", "1")
+		}
+		json.NewEncoder(w).Encode(catalog)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "127.0.0.1:18096" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			http.Error(w, "Forbidden", 403)
+			return
+		}
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+var unavailable = errors.New("OpenList unavailable or invalid response")
+var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+func remote(base, dir, token string) ([]item, error) {
+	return remotePage(base, dir, token, nil)
+}
+
+func remotePage(base, dir, token string, onDir func(string) error) ([]item, error) {
+	u, e := url.Parse(base)
+	if e != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "127.0.0.1")) || !strings.HasPrefix(dir, "/") || path.Clean(dir) != dir {
+		return nil, unavailable
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var out []item
+	seen := map[string]bool{}
+	total := -1
+	for n := 1; n <= 100; n++ {
+		b, _ := json.Marshal(map[string]any{"path": dir, "page": n, "per_page": 100, "refresh": false})
+		req, e := http.NewRequestWithContext(ctx, "POST", base+"/api/fs/list", strings.NewReader(string(b)))
+		if e != nil {
+			return nil, unavailable
+		}
+		req.Header.Set("Authorization", token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, e := client.Do(req)
+		if e != nil {
+			return nil, unavailable
+		}
+		var v struct {
+			Code int
+			Data struct {
+				Total   int
+				Content []struct {
+					Name, Sign string
+					Dir        bool `json:"is_dir"`
+				}
+			}
+		}
+		e = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&v)
+		resp.Body.Close()
+		if e != nil || resp.StatusCode != 200 || v.Code != 200 || n > 1 && total != v.Data.Total {
+			return nil, unavailable
+		}
+		total = v.Data.Total
+		for _, f := range v.Data.Content {
+			if seen[f.Name] {
+				return nil, unavailable
+			}
+			seen[f.Name] = true
+			if f.Dir && onDir != nil {
+				if err := onDir(f.Name); err != nil {
+					return nil, err
+				}
+			}
+			if f.Dir || !video(f.Name) {
+				continue
+			}
+			stream := url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/p" + path.Join(dir, f.Name)}
+			if f.Sign != "" {
+				stream.RawQuery = url.Values{"sign": {f.Sign}}.Encode()
+			}
+			out = append(out, item{metadata{}, nil, f.Name, "OpenList", identify("OpenList", base+dir, f.Name), func(w http.ResponseWriter, r *http.Request) {
+				q, e := http.NewRequestWithContext(r.Context(), r.Method, stream.String(), nil)
+				if e != nil {
+					http.Error(w, "Invalid media", 502)
+					return
+				}
+				q.Header.Set("Accept-Encoding", "identity")
+				if h := r.Header.Get("Range"); h != "" {
+					q.Header.Set("Range", h)
+				}
+				res, e := client.Do(q)
+				if e != nil {
+					http.Error(w, "Stream unavailable", 502)
+					return
+				}
+				defer res.Body.Close()
+				if res.StatusCode != 200 && res.StatusCode != 206 && res.StatusCode != 416 {
+					http.Error(w, "Stream unavailable", 502)
+					return
+				}
+				for _, k := range []string{"Content-Length", "Content-Range", "Accept-Ranges"} {
+					if h := res.Header.Get(k); h != "" {
+						w.Header().Set(k, h)
+					}
+				}
+				typ := mime.TypeByExtension(path.Ext(f.Name))
+				if !strings.HasPrefix(typ, "video/") {
+					typ = "application/octet-stream"
+				}
+				w.Header().Set("Content-Type", typ)
+				w.WriteHeader(res.StatusCode)
+				io.Copy(w, res.Body)
+			}})
+		}
+		if len(seen) == total {
+			return out, nil
+		}
+		if len(v.Data.Content) == 0 {
+			return nil, unavailable
+		}
+	}
+	return nil, unavailable
+}
+func loopbackPort(host string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != host {
+			w.WriteHeader(403)
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			if origin != "http://"+host {
+				w.WriteHeader(403)
+				return
+			}
+			r.Header.Set("Origin", "http://127.0.0.1:18096")
+		}
+		r.Host = "127.0.0.1:18096"
+		next.ServeHTTP(w, r)
+	})
+}
+
+func scanMounted(root, origin, prefix, catalog string) ([]item, error) {
+	var items []item
+	for _, group := range []string{"Movies", "TV"} {
+		batch, err := scanSTRM(filepath.Join(root, group), origin, prefix+group+"/")
+		if err != nil || len(batch) == 0 {
+			return nil, unavailable
+		}
+		items = append(items, batch...)
+	}
+	if catalog != "" && enrichCatalog(items, catalog) != nil {
+		return nil, unavailable
+	}
+	return items, nil
+}
+
+func main() {
+	folder := flag.String("local", "", "local media folder")
+	base := flag.String("openlist", "", "OpenList origin without trailing slash")
+	dir := flag.String("dir", "", "OpenList folder")
+	dbPath := flag.String("db", "", "SQLite file (defaults to user config directory)")
+	tv := flag.Bool("tv", false, "enable paired device API on loopback port 18097")
+	nfo := flag.String("nfo", "", "standalone directory of metadata-only NFO files")
+	art := flag.String("art", "", "optional artwork folder for NFO preview")
+	recursive := flag.Bool("recursive", false, "include non-hidden subdirectories under -local")
+	remoteRecursive := flag.Bool("openlist-recursive", false, "include nested OpenList folders")
+	containerHTTP := flag.Bool("container-http", false, "listen on all container interfaces; publish only on host loopback")
+	indexOnly := flag.Bool("index-only", false, "index and close without listening")
+	webPort := flag.Int("web-port", 18096, "loopback web port")
+	strmOrigin := flag.String("strm-origin", "", "trusted OpenList origin for signed STRM pointers")
+	strmRoot := flag.String("strm-root", "", "root containing only Movies and TV mounts")
+	strmPrefix := flag.String("strm-prefix", "", "trusted /d/ path ending in / before Movies and TV")
+	ffmpeg := flag.String("ffmpeg", "", "absolute path to a trusted ffmpeg for optional web compatibility playback")
+	catalogRoot := flag.String("catalog", "", "private STRM metadata and artwork directory")
+	feeds := flag.String("feeds", "", "private candidate JSON directory imported at startup")
+	versions := flag.String("versions", "", "local version inventory for preview only")
+	endpoint := flag.String("translate-url", "", "optional chat completions endpoint")
+	model := flag.String("translate-model", "", "translation model")
+	limit := flag.Int("translate-limit", 0, "maximum new translations on startup, default cache only")
+	external := flag.Bool("allow-remote-translation", false, "permit plot text to be sent to configured HTTPS endpoint")
+	secureAddr := flag.String("https-addr", "", "optional dedicated Web TLS listen address")
+	secureHost := flag.String("https-host", "", "exact public HTTPS web authority")
+	cert := flag.String("tls-cert", "", "TLS certificate chain path")
+	keyFile := flag.String("tls-key", "", "TLS private key path")
+	feedURL := flag.String("discover-url", "", "optional trusted candidate JSON subscription URL")
+	every := flag.Duration("discover-every", 0, "poll period (minimum 15m), default once at startup")
+	rescan := flag.Duration("strm-rescan", 0, "refresh a dedicated STRM library periodically (minimum 5m)")
+	mobileAddr := flag.String("device-https", "", "optional private device TLS listener IP:port")
+	allowedDevices := flag.String("device-allow", "", "comma-separated permitted device IPs")
+	mobileCert := flag.String("device-cert", "", "device TLS server certificate")
+	mobileKey := flag.String("device-key", "", "device TLS server private key")
+	dispatchURL := flag.String("dispatch-url", "", "optional approved-plan webhook with explicit second confirmation")
+	flag.Parse()
+	dispatchKey := ""
+	if *dispatchURL != "" {
+		dispatchKey = os.Getenv("LUMA_DISPATCH_KEY")
+	}
+	mobileTLS := *mobileAddr != "" || *allowedDevices != "" || *mobileCert != "" || *mobileKey != ""
+	if mobileTLS && (!*tv || *indexOnly || *containerHTTP) {
+		log.Fatal("Use -tv for private device TLS without container or index-only mode")
+	}
+	if *rescan != 0 && (*strmRoot == "" || *folder != "" || *base != "" || *indexOnly || *rescan < 5*time.Minute) {
+		log.Fatal("Invalid STRM refresh interval or sources")
+	}
+	if *every != 0 && (*feedURL == "" || *every < 15*time.Minute || *indexOnly) {
+		log.Fatal("Invalid subscription interval")
+	}
+	if *endpoint != "" {
+		target, err := translationURL(*endpoint)
+		if err != nil || *limit < 0 || *model == "" || (*limit > 0 && strings.HasPrefix(target, "https:") && !*external) {
+			log.Fatal("Invalid translation configuration or missing HTTPS consent")
+		}
+	}
+	if *ffmpeg != "" {
+		st, err := os.Stat(*ffmpeg)
+		if !filepath.IsAbs(*ffmpeg) || err != nil || !st.Mode().IsRegular() {
+			log.Fatal("Invalid FFmpeg executable")
+		}
+	}
+	if *webPort < 1024 || *webPort > 65535 || *webPort == 18097 {
+		log.Fatal("Invalid web port")
+	}
+	if *remoteRecursive && *base == "" {
+		log.Fatal("-openlist-recursive requires -openlist")
+	}
+	if *recursive && *folder == "" {
+		log.Fatal("-recursive requires -local")
+	}
+	if *art != "" && *nfo == "" {
+		log.Fatal("-art requires -nfo")
+	}
+	var items []item
+	if *strmRoot != "" || *strmOrigin != "" || *strmPrefix != "" {
+		if *strmRoot == "" || *strmOrigin == "" || !strings.HasSuffix(*strmPrefix, "/") || *nfo != "" {
+			log.Fatal("Provide STRM root, origin and prefix without -nfo")
+		}
+		for _, group := range []string{"Movies", "TV"} {
+			more, err := scanSTRM(filepath.Join(*strmRoot, group), *strmOrigin, *strmPrefix+group+"/")
+			if err != nil {
+				log.Fatal("Invalid STRM library: ", group)
+			}
+			items = append(items, more...)
+		}
+	}
+	if *nfo != "" {
+		if *tv || *folder != "" || *base != "" {
+			log.Fatal("Use -nfo alone without playback sources or device access")
+		}
+		abs, e := filepath.Abs(*nfo)
+		if e != nil {
+			log.Fatal("Invalid NFO directory")
+		}
+		root, e := os.OpenRoot(abs)
+		if e != nil {
+			log.Fatal("Cannot open NFO directory")
+		}
+		defer root.Close()
+		items, e = preview(root)
+		if e != nil {
+			log.Fatal("Cannot index NFO directory")
+		}
+		if *art != "" {
+			images, e := os.OpenRoot(*art)
+			if e != nil {
+				log.Fatal("Cannot open artwork directory")
+			}
+			defer images.Close()
+			attachArtwork(images, items)
+		}
+		if *dbPath == "" {
+			*dbPath = ":memory:"
+		}
+	}
+	if *folder != "" {
+		abs, e := filepath.Abs(*folder)
+		if e != nil {
+			log.Fatal("Invalid media folder")
+		}
+		root, e := os.OpenRoot(abs)
+		if e != nil {
+			log.Fatal("Cannot open media folder")
+		}
+		defer root.Close()
+		more, e := local(root, *recursive)
+		items = append(items, more...)
+		if e != nil {
+			log.Fatal("Cannot list folder")
+		}
+	}
+	if *base != "" {
+		list := remote
+		if *remoteRecursive {
+			list = remoteTree
+		}
+		more, e := list(*base, *dir, os.Getenv("LUMA_OPENLIST_TOKEN"))
+		if e != nil {
+			log.Fatal(e)
+		}
+		items = append(items, more...)
+	}
+	if *strmRoot == "" && *nfo == "" && *folder == "" && *base == "" {
+		flag.Usage()
+		return
+	}
+	if *catalogRoot != "" && (*strmRoot == "" || enrichCatalog(items, *catalogRoot) != nil) {
+		log.Fatal("Invalid private STRM catalog")
+	}
+	if *dbPath == "" {
+		cfg, e := os.UserConfigDir()
+		if e != nil {
+			log.Fatal("Set -db explicitly")
+		}
+		dir := filepath.Join(cfg, "Luma")
+		if os.MkdirAll(dir, 0700) != nil {
+			log.Fatal("Cannot create app directory")
+		}
+		*dbPath = filepath.Join(dir, "library.sqlite")
+	}
+	db, e := openStore(*dbPath, items)
+	if e != nil {
+		log.Fatal("Cannot initialize library database")
+	}
+	defer db.Close()
+	if *feeds != "" && importFeeds(db, *feeds) != nil {
+		log.Fatal("Invalid candidate feed")
+	}
+	if *versions != "" && importVersions(db, *versions) != nil {
+		log.Fatal("Invalid version inventory")
+	}
+	if translateCatalog(context.Background(), db, items, *endpoint, *model, os.Getenv("LUMA_TRANSLATE_KEY"), *limit) != nil {
+		log.Print("Translation incomplete; keeping original plot where needed")
+	}
+	if *feedURL != "" {
+		poll := func() {
+			if discover(context.Background(), db, *feedURL) != nil {
+				log.Print("Candidate discovery failed; existing decisions preserved")
+			}
+		}
+		poll()
+		if *every > 0 {
+			go func() {
+				ticker := time.NewTicker(*every)
+				defer ticker.Stop()
+				for range ticker.C {
+					poll()
+				}
+			}()
+		}
+	}
+	if *indexOnly {
+		return
+	}
+	handler := mediaServer(items, db, *ffmpeg, *dispatchURL, dispatchKey)
+	if *rescan > 0 {
+		var live atomic.Pointer[http.Handler]
+		// Keep the initial interface separate from the wrapper below.
+		initial := handler
+		live.Store(&initial)
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*live.Load()).ServeHTTP(w, r) })
+		go func() {
+			ticker := time.NewTicker(*rescan)
+			defer ticker.Stop()
+			for range ticker.C {
+				next, err := scanMounted(*strmRoot, *strmOrigin, *strmPrefix, *catalogRoot)
+				if err != nil {
+					log.Print("STRM scan incomplete; previous library retained")
+					continue
+				}
+				if translateCatalog(context.Background(), db, next, *endpoint, *model, "", 0) != nil {
+					log.Print("Translation cache unavailable")
+				}
+				candidate := mediaServer(next, db, *ffmpeg, *dispatchURL, dispatchKey)
+				if indexLibrary(db, next) != nil {
+					log.Print("STRM index unchanged")
+					continue
+				}
+				live.Store(&candidate)
+			}
+		}()
+	}
+	if *secureAddr != "" || *secureHost != "" || *cert != "" || *keyFile != "" {
+		protected, err := authenticatedWeb(handler, *secureHost, os.Getenv("LUMA_WEB_PASSWORD"))
+		if err != nil || *secureAddr == "" || *cert == "" || *keyFile == "" || *containerHTTP {
+			log.Fatal("Invalid HTTPS options")
+		}
+		secure := http.Server{Addr: *secureAddr, Handler: protected, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
+		go func() {
+			if err := secure.ListenAndServeTLS(*cert, *keyFile); err != nil {
+				log.Fatal("Cannot start HTTPS listener")
+			}
+		}()
+	}
+	if *tv {
+		pair, err := loadPairing(db)
+		if err != nil {
+			log.Fatal("Cannot load paired device")
+		}
+		devices := http.Server{Addr: "127.0.0.1:18097", Handler: pair.device(handler), ReadHeaderTimeout: 5 * time.Second}
+		if mobileTLS {
+			secure, err := deviceTLS(devices.Handler, *mobileAddr, *allowedDevices, *mobileCert, *mobileKey)
+			if err != nil {
+				log.Fatal("Invalid device HTTPS configuration")
+			}
+			listener, err := net.Listen("tcp", secure.Addr)
+			if err != nil {
+				log.Fatal("Cannot bind device HTTPS listener")
+			}
+			go func() {
+				if secure.ServeTLS(listener, "", "") != nil {
+					log.Fatal("Device TLS listener stopped")
+				}
+			}()
+		}
+		go func() { log.Fatal(devices.ListenAndServe()) }()
+		handler = pair.web(handler)
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", *webPort)
+	log.Print("http://" + addr)
+	if *webPort != 18096 {
+		handler = loopbackPort(addr, handler)
+	}
+	if *containerHTTP {
+		addr = fmt.Sprintf("0.0.0.0:%d", *webPort)
+	}
+	s := http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	log.Fatal(s.ListenAndServe())
+}

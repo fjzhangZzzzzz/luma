@@ -1,0 +1,737 @@
+package io.github.luma
+
+import android.app.Activity
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.KeyEvent
+import android.widget.*
+import androidx.media3.common.C
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.Executors
+
+private const val PAGE_SIZE = 24
+private val MEDIA_ID = Regex("[a-f0-9]{64}")
+
+private val reasons = linkedMapOf(
+    "" to "清除原因", "cast" to "演员", "story" to "剧情", "theme" to "题材",
+    "quality" to "画质", "subtitles" to "字幕", "duplicate" to "重复"
+)
+
+private fun JSONObject.tags(key: String): List<String> {
+    val values = optJSONArray(key) ?: return emptyList()
+    return List(values.length()) { values.optString(it) }
+}
+
+private fun JSONObject.names(key: String): String {
+    val values = optJSONArray(key) ?: return ""
+    return (0 until minOf(values.length(), 100)).map { values.optString(it).trim() }
+        .filter { it.isNotBlank() }.joinToString("、")
+}
+
+class Library : Activity() {
+    @Volatile private var server: DeviceServer? = null
+    private val television by lazy {
+        resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK ==
+            android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    }
+    private val session by lazy { android.util.AtomicFile(java.io.File(noBackupFilesDir, "device-session")) }
+    private val images = Executors.newSingleThreadExecutor()
+    @Volatile private var imagePage = 0
+    private var reportedPage = -1
+    private var reasonDialog: android.app.AlertDialog? = null
+    private val worker = Executors.newSingleThreadExecutor()
+    private val handler = Handler(Looper.getMainLooper())
+    @Volatile private var token = ""
+    private var player: ExoPlayer? = null
+    private var query = ""
+    private var filter = LibraryFilter.ALL
+    private var firstHome = true
+    private var playing = ""
+    private var ignoreBackUntil = 0L
+    private var resumePoint = 0L
+    private var hasStarted = false
+    private lateinit var list: LinearLayout
+    private lateinit var note: TextView
+    private lateinit var tracks: LinearLayout
+    private var trackDialog: android.app.AlertDialog? = null
+    private lateinit var screen: PlayerView
+    private lateinit var scroll: ScrollView
+    @Volatile private var epoch = 0
+
+    private fun logout(expired: Boolean = false) {
+        ++epoch
+        reasonDialog?.dismiss()
+        session.delete()
+        server = null
+        token = ""
+        if (player != null) {
+            hasStarted = false
+            closePlayer()
+        }
+        playing = ""
+        query = ""
+        filter = LibraryFilter.ALL
+        firstHome = true
+        configure()
+        if (expired) note.text = "配对已失效，请重新连接"
+    }
+
+    private fun unauthorized(bearer: String) {
+        runOnUiThread {
+            if (!isDestroyed && bearer.isNotEmpty() && token == bearer) logout(true)
+        }
+    }
+
+    private fun remember() {
+        val endpoint = checkNotNull(server)
+        val data = JSONObject().put("server", endpoint.origin).put("sha256", endpoint.pin)
+            .put("token", token).toString().toByteArray()
+        val out = session.startWrite()
+        try {
+            out.write(data)
+            session.finishWrite(out)
+        } catch (e: Exception) {
+            session.failWrite(out)
+            throw e
+        }
+    }
+
+    private fun request(path: String, body: JSONObject? = null): String {
+        val bearer = token
+        val c = checkNotNull(server).open(path)
+        try {
+            c.connectTimeout = 4000
+            c.readTimeout = 6000
+            if (path == "/api/v1/pair") {
+                c.requestMethod = "POST"
+                c.setRequestProperty("X-Luma-Pair", "start")
+            } else c.setRequestProperty("Authorization", "Bearer $bearer")
+            if (body != null) {
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+            }
+            if (c.responseCode == 401 && path.endsWith("/linked")) return "pending"
+            if (c.responseCode == 401 && path != "/api/v1/pair") unauthorized(bearer)
+            check(c.responseCode in 200..299)
+            return c.inputStream.bufferedReader().use { it.readText() }
+        } finally { c.disconnect() }
+    }
+
+    private fun work(onFailure: (() -> Unit)? = null, task: () -> Unit) {
+        val ticket = epoch
+        worker.execute {
+            try { task() } catch (e: Exception) {
+                runOnUiThread {
+                    if (ticket == epoch && !isDestroyed) {
+                        if (onFailure != null) onFailure()
+                        else if (e is javax.net.ssl.SSLException)
+                            note.text = "安全连接失败，请核对服务器地址、证书有效期和 SHA-256 指纹"
+                        else note.text = "请求失败，请检查服务连接或重新配对"
+                    }
+                }
+            }
+        }
+    }
+
+    private fun button(label: String, click: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setOnClickListener { click() }
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) {
+                if (player != null) returnToLibrary()
+                else if (android.os.SystemClock.uptimeMillis() >= ignoreBackUntil) finish()
+            }
+        }
+        note = TextView(this).apply { textSize = if (television) 20f else 16f; maxLines = 3 }
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll = ScrollView(this).apply { addView(list) }
+        screen = PlayerView(this).apply { visibility = View.GONE }
+        tracks = LinearLayout(this).apply {
+            visibility = View.GONE
+            addView(button("音轨") { chooseTrack(C.TRACK_TYPE_AUDIO) })
+            addView(button("字幕") { chooseTrack(C.TRACK_TYPE_TEXT) })
+            addView(button("返回片库") { returnToLibrary() })
+        }
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xff101620.toInt())
+            fitsSystemWindows = true
+            val inset = ((if (television) 24 else 12) * resources.displayMetrics.density).toInt()
+            setPadding(inset, inset, inset, inset)
+            addView(note)
+            addView(tracks)
+            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
+        })
+        if (opensConfiguration(intent)) {
+            configure()
+            return
+        }
+        val saved = runCatching { JSONObject(session.readFully().decodeToString()) }.getOrNull()
+        val savedServer = saved?.let {
+            runCatching { DeviceServer(it.getString("server"), if (it.has("sha256")) it.getString("sha256") else "") }
+                .getOrNull()
+        }
+        if (savedServer != null && !saved.optString("token").isNullOrBlank()) {
+            server = savedServer
+            token = saved.getString("token")
+            refresh()
+        } else if (BuildConfig.DEBUG && saved == null) connect(DeviceServer(BuildConfig.ADB_ORIGIN))
+        else configure()
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (opensConfiguration(intent)) {
+            if (player != null) closePlayer()
+            reasonDialog?.dismiss()
+            configure()
+        }
+    }
+
+    private fun configure() {
+        ++epoch
+        list.removeAllViews()
+        note.text = "Luma · 连接家庭影院"
+        val prefs = getPreferences(MODE_PRIVATE)
+        val address = EditText(this).apply {
+            id = R.id.server_address
+            contentDescription = "HTTPS 服务器地址"
+            hint = "https://luma.example.org"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine()
+            setText(prefs.getString("server", ""))
+            setSelection(text.length)
+        }
+        val fingerprint = EditText(this).apply {
+            id = R.id.certificate_sha256
+            contentDescription = "服务器证书 SHA-256 指纹"
+            hint = "可选 · 64 位十六进制 SHA-256"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setSingleLine()
+            isSaveEnabled = false
+        }
+        list.addView(address)
+        list.addView(fingerprint)
+        list.addView(TextView(this).apply {
+            text = "留空使用系统信任。自签证书请从可信渠道核对并粘贴指纹。最多可配对 8 台设备。"
+        })
+        list.addView(button("获取配对码") {
+            val endpoint = serverOrigin(address.text.toString())
+            val pin = fingerprint.text.toString().trim()
+            if (endpoint == null) {
+                address.error = "请输入 HTTPS 根地址，可带端口，不能含账号、路径或参数"
+                address.requestFocus()
+            } else if (!validPin(pin)) {
+                fingerprint.error = "请输入 64 位十六进制证书指纹，不含冒号或空格"
+                fingerprint.requestFocus()
+            } else {
+                prefs.edit().putString("server", endpoint).apply()
+                connect(DeviceServer(endpoint, pin))
+            }
+        }.apply { id = R.id.pair_device })
+        if (BuildConfig.DEBUG) list.addView(button("ADB 回环测试") { connect(DeviceServer(BuildConfig.ADB_ORIGIN)) })
+    }
+
+    private fun connect(endpoint: DeviceServer) {
+        val ticket = ++epoch
+        list.removeAllViews()
+        list.addView(button("重新连接") { connect(endpoint) })
+        list.addView(button("更换服务器") { configure() }.apply { id = R.id.change_server })
+        note.text = "Luma · 正在连接"
+        work {
+            if (ticket != epoch) return@work
+            // Queue the origin change behind all pending requests for the previous server.
+            token = ""
+            server = endpoint
+            val response = JSONObject(request("/api/v1/pair"))
+            val code = response.getString("code")
+            check(code.matches(Regex("[0-9]{6}")))
+            if (ticket != epoch) return@work
+            token = response.getString("token")
+            runOnUiThread {
+                if (ticket == epoch) note.text = "在电脑端 Luma 点击连接设备，输入  " + code
+            }
+            poll(ticket, 58)
+        }
+    }
+
+    private fun poll(ticket: Int, left: Int) {
+        handler.postDelayed({
+            if (ticket != epoch || isDestroyed) return@postDelayed
+            if (left == 0) { note.text = "配对码已过期，请重新连接"; return@postDelayed }
+            work {
+                if (request("/api/v1/linked") == "pending") poll(ticket, left - 1)
+                else runOnUiThread {
+                    if (ticket == epoch && !isDestroyed) {
+                        if (runCatching { remember() }.isFailure)
+                            Toast.makeText(this, "配对仅本次有效，无法保存到设备", Toast.LENGTH_LONG).show()
+                        refresh()
+                    }
+                }
+            }
+        }, 2000)
+    }
+
+    private fun poster(item: JSONObject, ticket: Int): ImageView? {
+        val path = item.optString("poster")
+        val id = item.getString("id")
+        if (posterPath(id, path) == null) return null
+        val view = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(0xff1f2a39.toInt())
+        }
+        val endpoint = checkNotNull(server)
+        val bearer = token
+        val page = imagePage
+        images.execute {
+            if (ticket != epoch || page != imagePage) return@execute
+            val bitmap = try {
+                loadPoster(endpoint, id, path, bearer) { unauthorized(bearer) }
+            } catch (_: Exception) { null }
+            runOnUiThread {
+                if (ticket == epoch && page == imagePage && !isDestroyed) {
+                    if (reportedPage != page) {
+                        reportedPage = page
+                        PlaybackChecks.poster(bitmap != null)
+                    }
+                    if (bitmap == null) view.visibility = View.GONE else view.setImageBitmap(bitmap)
+                }
+            }
+        }
+        return view
+    }
+
+    private fun refresh() {
+        val ticket = ++epoch
+        note.text = "Luma · 媒体库"
+        list.removeAllViews()
+        list.addView(button("刷新媒体库") { refresh() })
+        list.addView(button("退出本机并更换服务器") { logout() }.apply { id = R.id.disconnect_device })
+        work {
+            val rows = JSONArray(request("/api/v1/library"))
+            val states = JSONObject(request("/api/v1/state"))
+            val items = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+                .filter { it.optString("id").matches(MEDIA_ID) && states.optJSONObject(it.getString("id")) != null }
+            fun titleOf(item: JSONObject) = item.optString("title").ifBlank { item.optString("name", "未命名") }
+            val byId = items.associateBy { it.getString("id") }
+            // Only the serial worker reads or changes this profile.
+            val profile = items.map { item ->
+                val id = item.getString("id")
+                val state = states.getJSONObject(id)
+                PreferenceItem(id, titleOf(item), item.tags("actors"), item.tags("genres"),
+                    state.optBoolean("favorite"), state.optString("rating"), state.optString("reason"))
+            }.associateByTo(linkedMapOf()) { it.id }
+            var ranked = suggestions(profile.values.toList())
+            runOnUiThread {
+                if (ticket != epoch || isDestroyed) return@runOnUiThread
+                if (firstHome && ranked.isNotEmpty()) filter = LibraryFilter.SUGGEST
+                firstHome = false
+                val hint = "Luma · ${rows.length()} 部 · 再按已选评价可撤销"
+                note.text = hint
+                val restore = playing
+                playing = ""
+                val search = EditText(this).apply {
+                    this.hint = "搜索片名"
+                    setSingleLine()
+                    setText(query)
+                    imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                }
+                val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                fun page(number: Int, focusId: String = "") {
+                    imagePage++
+                    results.removeAllViews()
+                    val matching = items.filter { item ->
+                        val state = states.getJSONObject(item.getString("id"))
+                        titleOf(item).contains(query, ignoreCase = true) &&
+                            filter.matches(state.optDouble("t", 0.0), state.optDouble("d", 0.0),
+                                state.optBoolean("favorite"), state.optString("rating"))
+                    }
+                    val picks = if (filter == LibraryFilter.SUGGEST)
+                        ranked.filter { it.title.contains(query, ignoreCase = true) }.take(12)
+                    else emptyList()
+                    val filtered = when (filter) {
+                        LibraryFilter.RESUME -> matching.sortedByDescending { states.getJSONObject(it.getString("id")).optLong("at") }
+                        LibraryFilter.SUGGEST -> picks.mapNotNull { byId[it.id] }
+                        else -> matching
+                    }
+                    if (picks.isNotEmpty()) results.addView(TextView(this).apply {
+                        text = "为你推荐 · 根据收藏和评价"
+                    })
+                    val focusIndex = filtered.indexOfFirst { it.optString("id") == focusId }
+                    val pages = (filtered.size + PAGE_SIZE - 1) / PAGE_SIZE
+                    val current = if (focusIndex >= 0) focusIndex / PAGE_SIZE
+                        else number.coerceIn(0, maxOf(0, pages - 1))
+                    if (filtered.isEmpty()) {
+                        results.addView(TextView(this).apply {
+                            text = if (filter == LibraryFilter.SUGGEST && query.isBlank())
+                                "暂无推荐。收藏或喜欢作品后，可在这里查看相同演员或题材的作品。"
+                            else "没有匹配的作品"
+                        })
+                        return
+                    }
+                    if (pages > 1) results.addView(LinearLayout(this).apply {
+                        addView(button("上一页") { page(current - 1) }.apply { isEnabled = current > 0 })
+                        addView(TextView(context).apply { text = "  ${current + 1} / $pages  " })
+                        addView(button("下一页") { page(current + 1) }.apply { isEnabled = current + 1 < pages })
+                    })
+                    for (x in filtered.drop(current * PAGE_SIZE).take(PAGE_SIZE)) {
+                        val id = x.getString("id")
+                        val s = states.getJSONObject(id)
+                        val title = titleOf(x)
+                        val pos = s.optDouble("t", 0.0)
+                        var fav = s.optBoolean("favorite")
+                        var rating = s.optString("rating")
+                        var reason = s.optString("reason")
+                        var saving = false
+                        val row = LinearLayout(this).apply {
+                            if (!television) orientation = LinearLayout.VERTICAL
+                        }
+                        val why = picks.firstOrNull { it.id == id }?.reasons?.take(2)?.joinToString(" / ")
+                        val label = (if (pos > 0) "续播 ${pos.toInt()}s · " else "播放 · ") + title
+                        val start = button(if (why == null) label else "$label\n$why") {
+                            play(id, title, (pos * 1000).toLong())
+                        }
+                        if (television) {
+                            val density = resources.displayMetrics.density
+                            poster(x, ticket)?.let { row.addView(it, (36 * density).toInt(), (54 * density).toInt()) }
+                            row.addView(start, LinearLayout.LayoutParams(0, -2, 1f))
+                        }
+                        val reasonButton = Button(this)
+                        if (!television) {
+                            val header = LinearLayout(this)
+                            val density = resources.displayMetrics.density
+                            poster(x, ticket)?.let { header.addView(it, (80 * density).toInt(), (120 * density).toInt()) }
+                            val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                            text.addView(start, LinearLayout.LayoutParams(-1, -2))
+                            val facts = listOf(x.optString("year"), x.names("genres"))
+                                .filter { it.isNotBlank() }.joinToString(" · ")
+                            if (facts.isNotBlank()) text.addView(TextView(this).apply {
+                                this.text = facts
+                                maxLines = 2
+                            })
+                            val detail = TextView(this).apply {
+                                visibility = View.GONE
+                                val actors = x.names("actors").ifBlank { "暂无演员信息" }
+                                val plot = x.optString("plot").ifBlank { "暂无简介" }
+                                this.text = "演员 · $actors\n\n$plot"
+                                setPadding(8, 12, 8, 16)
+                            }
+                            val more = Button(this).apply {
+                                this.text = "详情"
+                                setOnClickListener {
+                                    val expand = detail.visibility != View.VISIBLE
+                                    detail.visibility = if (expand) View.VISIBLE else View.GONE
+                                    this.text = if (expand) "收起" else "详情"
+                                }
+                            }
+                            text.addView(LinearLayout(this).apply {
+                                addView(more, LinearLayout.LayoutParams(0, -2, 1f))
+                                addView(reasonButton, LinearLayout.LayoutParams(0, -2, 2f))
+                            })
+                            header.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+                            row.addView(header)
+                            row.addView(detail)
+                        }
+                        val favorite = Button(this)
+                        val like = Button(this)
+                        val dislike = Button(this)
+                        fun render() {
+                            reasonButton.text = if (reason.isEmpty()) "评价原因" else "原因 · ${reasons[reason]}"
+                            favorite.text = if (fav) "★ 已收藏" else "☆ 收藏"
+                            like.text = if (rating == "like") "✓ 喜欢" else "喜欢"
+                            dislike.text = if (rating == "dislike") "✓ 不喜欢" else "不喜欢"
+                        }
+                        fun update(action: String, choice: String = "") {
+                            if (saving) return
+                            val next = if (choice == rating) "" else choice
+                            val body = JSONObject().put("id", id).put("action", action)
+                            if (action == "favorite") body.put("favorite", !fav)
+                            else if (action == "reason-only") body.put("reason", choice)
+                            else body.put("rating", next)
+                            saving = true
+                            note.text = "正在保存 · $title"
+                            work(onFailure = {
+                                saving = false
+                                note.text = "保存未确认，请刷新媒体库后重试 · $title"
+                            }) {
+                                request("/api/v1/state", body)
+                                val before = profile.getValue(id)
+                                profile[id] = when (action) {
+                                    "favorite" -> before.copy(favorite = body.getBoolean("favorite"))
+                                    "reason-only" -> before.copy(reason = choice)
+                                    else -> before.copy(rating = next)
+                                }
+                                val updated = suggestions(profile.values.toList())
+                                runOnUiThread saved@{
+                                    if (ticket != epoch || isDestroyed) return@saved
+                                    saving = false
+                                    when (action) {
+                                        "favorite" -> fav = !fav
+                                        "reason-only" -> reason = choice
+                                        else -> rating = next
+                                    }
+                                    when (action) {
+                                        "favorite" -> s.put("favorite", fav)
+                                        "reason-only" -> s.put("reason", reason)
+                                        else -> s.put("rating", rating)
+                                    }
+                                    ranked = updated
+                                    if (filter == LibraryFilter.SUGGEST ||
+                                        (row.isAttachedToWindow && !filter.matches(pos, s.optDouble("d", 0.0), fav, rating)))
+                                        page(current)
+                                    else render()
+                                    note.text = hint
+                                }
+                            }
+                        }
+                        reasonButton.setOnClickListener {
+                            if (saving) return@setOnClickListener
+                            reasonDialog = android.app.AlertDialog.Builder(this)
+                                .setTitle("评价原因")
+                                .setSingleChoiceItems(reasons.values.toTypedArray(), reasons.keys.indexOf(reason)) { dialog, i ->
+                                    if (ticket == epoch) update("reason-only", reasons.keys.elementAt(i))
+                                    dialog.dismiss()
+                                }
+                                .setNegativeButton("取消", null)
+                                .show()
+                        }
+                        favorite.setOnClickListener { update("favorite") }
+                        like.setOnClickListener { update("rating-only", "like") }
+                        dislike.setOnClickListener { update("rating-only", "dislike") }
+                        render()
+                        val actions = if (television) row else LinearLayout(this).also { row.addView(it) }
+                        for (control in listOf(favorite, like, dislike)) {
+                            if (television) actions.addView(control)
+                            else actions.addView(control, LinearLayout.LayoutParams(0, -2, 1f))
+                        }
+                        results.addView(row)
+                        if (id == focusId) start.requestFocus()
+                    }
+                    if (focusIndex < 0) scroll.scrollTo(0, 0)
+                }
+                fun find() {
+                    query = search.text.toString().trim()
+                    page(0)
+                    getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                        .hideSoftInputFromWindow(search.windowToken, 0)
+                }
+                search.setOnEditorActionListener { _, _, _ -> find(); true }
+                val tabs = LinearLayout(this)
+                fun markFilter() {
+                    LibraryFilter.entries.forEachIndexed { i, option ->
+                        val control = tabs.getChildAt(i) as Button
+                        control.text = if (filter == option) "✓ ${option.label}" else option.label
+                    }
+                }
+                LibraryFilter.entries.forEach { option ->
+                    val tab = button(option.label) {
+                        filter = option
+                        markFilter()
+                        find()
+                    }
+                    if (!television) {
+                        tab.textSize = 13f
+                        tab.setPadding(2, 0, 2, 0)
+                    }
+                    tabs.addView(tab, LinearLayout.LayoutParams(0, -2,
+                        if (option == LibraryFilter.RESUME) 1.6f else 1f))
+                }
+                markFilter()
+                list.addView(tabs, 0)
+                list.addView(LinearLayout(this).apply {
+                    addView(search, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(button("搜索") { find() })
+                    addView(button("清空") { search.setText(""); find() })
+                }, 1)
+                list.addView(results, 2)
+                page(0, restore)
+                if (television && restore.isEmpty()) tabs.getChildAt(filter.ordinal).requestFocus()
+            }
+        }
+    }
+
+    private fun chooseTrack(type: Int) {
+        val p = player ?: return
+        val text = type == C.TRACK_TYPE_TEXT
+        val labels = mutableListOf("自动")
+        val choices = mutableListOf<TrackSelectionOverride?>(null)
+        if (text) {
+            labels.add("关闭字幕")
+            choices.add(null)
+        }
+        var selected = if (text && type in p.trackSelectionParameters.disabledTrackTypes) 1 else 0
+        var found = false
+        for (group in p.currentTracks.groups.filter { it.type == type }) {
+            for (index in 0 until group.length) {
+                found = true
+                if (!group.isTrackSupported(index)) continue
+                val format = group.getTrackFormat(index)
+                val name = listOfNotNull(format.label, format.language, format.sampleMimeType)
+                    .distinct().joinToString(" · ")
+                if (group.isTrackSelected(index)) selected = choices.size
+                labels.add("${choices.size + (if (text) -1 else 0)} · $name")
+                choices.add(TrackSelectionOverride(group.mediaTrackGroup, index))
+            }
+        }
+        val title = if (text) "内嵌字幕" else "音轨"
+        if (choices.none { it != null }) {
+            val message = if (found) "设备不支持此片的$title" else "未检测到$title"
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            return
+        }
+        trackDialog = android.app.AlertDialog.Builder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(labels.toTypedArray(), selected) { dialog, position ->
+                if (player === p) {
+                    val params = p.trackSelectionParameters.buildUpon()
+                        .clearOverridesOfType(type)
+                        .setTrackTypeDisabled(type, text && position == 1)
+                    choices[position]?.let { params.setOverrideForType(it) }
+                    p.trackSelectionParameters = params.build()
+                }
+                dialog.dismiss()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun play(id: String, title: String, pos: Long) {
+        if (!id.matches(MEDIA_ID)) return
+        epoch++
+        playing = id
+        resumePoint = pos
+        hasStarted = false
+        note.text = title
+        tracks.visibility = View.VISIBLE
+        screen.visibility = View.VISIBLE
+        scroll.visibility = View.GONE
+        val endpoint = checkNotNull(server)
+        val mediaPath = "/api/v1/media/$id"
+        val mediaUrl = endpoint.origin + mediaPath
+        val bearer = token
+        val timings = StreamTimings()
+        val http = DataSource.Factory { MediaStream(endpoint, mediaPath, bearer, timings) { unauthorized(bearer) } }
+        val sources = DefaultMediaSourceFactory(http).experimentalParseSubtitlesDuringExtraction(false)
+        val p = ExoPlayer.Builder(this, playbackRenderers()).setMediaSourceFactory(sources).build()
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setPreferredTextLanguages("zh", "zho", "chi").build()
+        player = p
+        screen.player = p
+        screen.requestFocus()
+        p.addListener(object : Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                note.text = playbackFailure(error)
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY && !p.isCurrentMediaItemSeekable && pos > 0) {
+                    note.text = "此文件无法跳转，从头播放 · 已保留原进度"
+                }
+                if (state == Player.STATE_ENDED) save()
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) hasStarted = true
+                if (!isPlaying && p.playbackState == Player.STATE_READY) save()
+            }
+        })
+        PlaybackChecks.watch(p, pos, timings)
+        p.setMediaItem(MediaItem.fromUri(mediaUrl), pos)
+        p.prepare()
+        p.play()
+    }
+
+    private fun save() {
+        val p = player ?: return
+        if (!hasStarted || p.duration <= 0 || p.playerError != null) return
+        if (!p.isCurrentMediaItemSeekable && p.currentPosition < resumePoint &&
+            p.playbackState != Player.STATE_ENDED) return
+        val t = if (p.playbackState == Player.STATE_ENDED) 0.0 else p.currentPosition / 1000.0
+        val body = JSONObject().put("action", "progress").put("id", playing).put("t", t).put("d", p.duration / 1000.0)
+        work {
+            request("/api/v1/state", body)
+            PlaybackChecks.saved((t * 1000).toLong())
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val p = player
+        val key = event.keyCode
+        if (key == KeyEvent.KEYCODE_BACK && (p != null || event.eventTime < ignoreBackUntil)) {
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && p != null) returnToLibrary()
+            return true
+        }
+        val mediaKey = key == KeyEvent.KEYCODE_MEDIA_REWIND || key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+        val arrow = key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT
+        if (p != null && (mediaKey || (arrow && !tracks.hasFocus()))) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                if (p.isCurrentMediaItemSeekable) {
+                    val forward = key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || key == KeyEvent.KEYCODE_DPAD_RIGHT
+                    val limit = if (p.duration > 0) p.duration - 1 else Long.MAX_VALUE
+                    p.seekTo((p.currentPosition + (if (forward) 10_000L else -10_000L)).coerceIn(0, limit))
+                    screen.showController()
+                } else {
+                    Toast.makeText(this, "当前媒体暂不可跳转", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun closePlayer() {
+        save()
+        trackDialog?.dismiss()
+        trackDialog = null
+        tracks.visibility = View.GONE
+        screen.player = null
+        player?.release()
+        player = null
+        screen.visibility = View.GONE
+        scroll.visibility = View.VISIBLE
+    }
+
+    private fun returnToLibrary() {
+        if (player == null) return
+        closePlayer()
+        ignoreBackUntil = android.os.SystemClock.uptimeMillis() + 750
+        refresh()
+    }
+
+    @Deprecated("Activity back handling")
+    override fun onBackPressed() {
+        if (player != null) returnToLibrary()
+        else if (android.os.SystemClock.uptimeMillis() >= ignoreBackUntil) finish()
+    }
+
+    override fun onStop() {
+        if (player != null) { closePlayer(); refresh() }
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        epoch++
+        handler.removeCallbacksAndMessages(null)
+        reasonDialog?.dismiss()
+        images.shutdownNow()
+        worker.shutdown()
+        super.onDestroy()
+    }
+}
