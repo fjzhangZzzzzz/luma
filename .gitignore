@@ -1,0 +1,11 @@
+.env*
+/config/
+/data/
+/cache/
+/private/
+*.db*
+*.sqlite*
+*.log
+*.exe
+*.key
+*.pem
