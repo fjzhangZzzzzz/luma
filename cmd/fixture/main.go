@@ -23,6 +23,7 @@ func handler(peer netip.Addr, route string, f *os.File) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		log.Printf("fixture request range=%t", r.Header.Get("Range") != "")
 		info, err := f.Stat()
 		if err != nil {
 			http.Error(w, "fixture unavailable", 503)
