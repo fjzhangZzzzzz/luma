@@ -41,6 +41,7 @@ func indexLibrary(db *sql.DB, items []item) error {
  favorite INTEGER NOT NULL DEFAULT 0, rating TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '',
  position REAL NOT NULL DEFAULT 0,duration REAL NOT NULL DEFAULT 0,updated INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS work_favorites(work TEXT PRIMARY KEY, favorite INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS media_works(id TEXT PRIMARY KEY, work TEXT NOT NULL);
  CREATE TEMP TABLE IF NOT EXISTS active(id TEXT PRIMARY KEY, work TEXT); DELETE FROM temp.active;`)
 	if err != nil {
 		return err
@@ -52,6 +53,10 @@ func indexLibrary(db *sql.DB, items []item) error {
 		if _, err = tx.Exec("INSERT INTO media(id,name,source) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,source=excluded.source", x.ID, x.Name, x.Source); err != nil {
 			return err
 		}
+	}
+	if _, err = tx.Exec(`INSERT INTO media_works SELECT id,coalesce(work,'') FROM active WHERE true
+ ON CONFLICT(id) DO UPDATE SET work=excluded.work WHERE media_works.work!=excluded.work`); err != nil {
+		return err
 	}
 	if _, err = tx.Exec(`INSERT OR IGNORE INTO work_favorites SELECT work,MAX(favorite) FROM media JOIN active USING(id) WHERE work IS NOT NULL GROUP BY work`); err != nil {
 		return err

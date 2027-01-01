@@ -163,6 +163,29 @@ For movies with an identical trimmed title, four-digit release year and original
 
 Use the version buttons on Web or Android to choose a file. Playback positions, ratings and technical complaints remain file-specific. A favorite applies to all matches and survives a rename if the same metadata is available. On first import an existing favorite on any matching file initializes the shared favorite. Central ranking counts each work once and ignores conflicting taste votes. A different cut never inherits another file's timestamp. Keep a matching SQLite backup before upgrading, since older servers cannot read shared favorites.
 
+### Transfer owner state after renaming one file
+
+Stop the server, back up its SQLite database, and use the same complete
+local or STRM scan options you normally use. Run these commands privately.
+The first prints names and IDs, including historical records.
+
+```sh
+luma -index-only -db library.sqlite -local /media -relink-list
+luma -index-only -db library.sqlite -local /media -relink-from OLD_ID -relink-to NEW_ID
+luma -index-only -db library.sqlite -local /media -relink-from OLD_ID -relink-to NEW_ID -relink-apply
+```
+
+All three commands refresh the index. Only the last transfers owner state.
+Confirm both IDs identify the same file yourself. The checks cannot prove
+content identity. The old entry must be missing and the destination active
+with no existing file state. Source and known work grouping must agree.
+If an old index lacks a work mapping it cannot transfer to a grouped movie.
+A shared work favorite already follows the work. Independent favorites,
+ratings, reasons and progress move together. Revoke affected guest sessions
+before transferring, then pair again with the intended selection.
+This does not move files, redirect old URLs or grant access. A second rename
+can use a fresh destination, but reusing an earlier ID is refused.
+
 ## Guest devices
 
 Open pairing on the loopback Web interface. Family pairing shares the entire owner library, history and feedback. For a guest, choose the restricted list **before confirming** the six-digit code. Select 1 to 100 playable files and review the count. Each version is a separate grant. Existing devices keep their current access. To change a grant, disconnect that device and pair it again.
