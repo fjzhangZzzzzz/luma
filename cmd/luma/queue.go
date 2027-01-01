@@ -70,6 +70,8 @@ func initQueue(db *sql.DB) error {
  id INTEGER PRIMARY KEY,code TEXT NOT NULL UNIQUE,title TEXT NOT NULL,height INTEGER NOT NULL,
  classic INTEGER NOT NULL, qualified INTEGER NOT NULL, story INTEGER NOT NULL, subtitles INTEGER NOT NULL,
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','archived')));
+ CREATE TABLE IF NOT EXISTS candidate_features(
+ candidate INTEGER PRIMARY KEY REFERENCES candidates(id),features TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS candidate_events(
  seq INTEGER PRIMARY KEY, candidate INTEGER NOT NULL REFERENCES candidates(id),
  action TEXT NOT NULL,status TEXT NOT NULL,at INTEGER NOT NULL);
@@ -133,10 +135,11 @@ func registerQueue(mux *http.ServeMux, db *sql.DB) error {
 func changeQueue(db *sql.DB, r *http.Request, w http.ResponseWriter) int {
 	var v struct {
 		queueInput
+		candidateFeatures
 		Action string
 		ID     int64
 	}
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
 	d.DisallowUnknownFields()
 	if d.Decode(&v) != nil || d.Decode(new(any)) != io.EOF {
 		return 400
@@ -149,7 +152,7 @@ func changeQueue(db *sql.DB, r *http.Request, w http.ResponseWriter) int {
 	status := "pending"
 	switch v.Action {
 	case "add":
-		if v.ID != 0 {
+		if v.ID != 0 || !v.candidateFeatures.valid() {
 			return 400
 		}
 		v.ID, e = insertCandidate(tx, v.queueInput)
@@ -162,8 +165,11 @@ func changeQueue(db *sql.DB, r *http.Request, w http.ResponseWriter) int {
 		if e != nil {
 			return 500
 		}
+		if saveCandidateFeatures(tx, v.Code, v.candidateFeatures) != nil {
+			return 500
+		}
 	case "approve", "archive", "undo":
-		if v.ID <= 0 || v.queueInput != (queueInput{}) {
+		if v.ID <= 0 || v.queueInput != (queueInput{}) || v.Actors != nil || v.Genres != nil || v.Plot != "" {
 			return 400
 		}
 		var old string

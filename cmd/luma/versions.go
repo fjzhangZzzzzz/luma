@@ -30,6 +30,10 @@ func workID(m metadata) string {
 // Count each work once in both the feature frequencies and the feedback.
 // Conflicting editorial votes cancel. Technical complaints stay file-local.
 func groupRanking(items []item) func(map[string]state) []recommendation {
+	return scoreWorks(items, nil)
+}
+
+func scoreWorks(items []item, review map[string]int64) func(map[string]state) []recommendation {
 	var groups [][]string
 	var unique []item
 	seen := map[string]int{}
@@ -43,7 +47,7 @@ func groupRanking(items []item) func(map[string]state) []recommendation {
 		groups = append(groups, []string{x.ID})
 		unique = append(unique, x)
 	}
-	rank := rankLibrary(unique)
+	rank := scoreLibrary(unique, review)
 	return func(states map[string]state) []recommendation {
 		merged := map[string]state{}
 		for _, ids := range groups {

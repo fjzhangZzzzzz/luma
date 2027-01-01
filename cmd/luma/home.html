@@ -56,6 +56,21 @@ progress{position:absolute;bottom:0;width:100%;height:6px;accent-color:var(--blu
 .bar{justify-content:space-between;flex-wrap:wrap;margin:18px 0}
 video{width:100%;max-height:74vh;background:black}
 dialog{max-width:min(90vw,450px);background:#202329;color:white;border:0;border-radius:12px}
+#candidates{width:min(94vw,700px);max-width:94vw;max-height:92dvh;padding:18px 24px}
+#candidates h2,#candidates p{margin:6px 0 12px}
+#candidate{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+#candidate textarea{width:100%;resize:vertical;min-height:62px;background:#25272c;color:inherit;font:inherit;border:0;border-radius:6px;padding:10px 14px}
+#candidate textarea,#candidate small,#candidate p{grid-column:1/-1}
+#candidate small{color:#bcc5d3}
+#candidate input[type=checkbox]{width:17px;height:17px;vertical-align:middle;cursor:pointer;accent-color:var(--blue)}
+#candidate p{display:flex;gap:5px 12px;flex-wrap:wrap}
+#candidate button{margin:0;background:#006b91}
+#advise,#decisions section{border-top:1px solid #ffffff24;padding:14px 0;overflow-wrap:anywhere}
+#advise{margin-top:16px}
+#candidates button{margin:5px 8px 5px 0}
+#decisions .localRank{color:#98dafa}
+#decisions .modelRank{color:#d3b9ff}
+@media(max-width:530px){#candidate{grid-template-columns:1fr}#candidates{padding:14px}}
 #device{width:min(92vw,580px);max-width:92vw;padding:20px 24px;max-height:90dvh}
 #device h2,#device p{margin:0 0 12px}
 #device fieldset{border:0;padding:0;margin:0;min-width:0}
@@ -224,14 +239,19 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <form id="candidate">
 <input required name="code" maxlength="64" placeholder="作品编号" aria-label="作品编号">
 <input name="title" placeholder="片名" aria-label="片名">
-<input name="height" type="number" min="0" max="8640" placeholder="分辨率高度，如 1080" aria-label="分辨率高度">
+<input name="actors" placeholder="演员（可选）" aria-label="演员">
+<input name="genres" placeholder="题材（可选）" aria-label="题材">
+<small>演员和题材可用逗号或顿号分隔，每类最多 32 项。</small>
+<textarea name="plot" rows="2" placeholder="剧情简介（可选，仅用于本地排序）" aria-label="剧情简介"></textarea>
 <p><label><input type="checkbox" name="classic">经典</label>
 <label><input type="checkbox" name="qualified">评分达标</label>
 <label><input type="checkbox" name="story">剧情片</label>
 <label><input type="checkbox" name="subtitles">中文字幕</label></p>
+<input name="height" type="number" min="0" max="8640" placeholder="分辨率高度，如 1080" aria-label="分辨率高度">
 <button>添加候选</button></form>
 <form id="advise" hidden><label>本次偏好 <input maxlength="160" name="preference" placeholder="可选，例如偏好剧情片"></label>
-<p>发送至已配置的模型：最多 12 条待审片名、版本特征和本次偏好。仅生成建议。</p><button>确认发送并排序</button></form>
+<p class="muted">确认后会向已配置的模型发送最近最多 12 条待审片名、分辨率和本次偏好。演员、题材和简介留在本机。</p>
+<button id="modelRank" type="button">确认发送并排序</button><button type="button" id="localRank" hidden>恢复本地排序</button></form>
 <p role="status" id="queueNote"></p><div id="decisions"></div>
 </dialog>
 <dialog id="device" aria-labelledby="deviceTitle">
@@ -742,25 +762,50 @@ $('clear').onclick=()=>{
 $('q').oninput=$('source').onchange=$('sort').onchange=render
 for(const k of ['home','all','favorites'])$(k).onclick=()=>go(k)
 $('find').onclick=()=>go('search')
-let advice=new Map()
-$('advise').onsubmit=async e=>{
- e.preventDefault()
- const submit=e.target.querySelector('button');submit.disabled=true
- advice.clear();$('decisions').replaceChildren();await queueUpdate()
+let advice=new Map(),adviceEpoch=0,reviewEpoch=0
+const suggestionLabels={approve:'建议入库',review:'建议复核',archive:'建议归档'}
+async function shortlist(){
  try{
-  const response=await fetch('/api/v1/advisor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true,preference:new FormData(e.target).get('preference')})})
+  const response=await fetch('/api/v1/shortlist',{cache:'no-store',signal:AbortSignal.timeout(4000)})
+  if(!response.ok)return null
+  const rows=await response.json()
+  if(!Array.isArray(rows)||!rows.every(x=>Number.isSafeInteger(x.id)&&Number.isFinite(x.score)&&
+    Object.hasOwn(suggestionLabels,x.suggestion)&&Array.isArray(x.why)&&x.why.every(v=>typeof v==='string')))return null
+  return new Map(rows.map((x,index)=>[x.id,{...x,index}]))
+ }catch{return null}
+}
+function clearAdvice(){
+ adviceEpoch++;advice.clear();$('localRank').hidden=true;$('modelRank').disabled=false
+}
+$('advise').onsubmit=e=>e.preventDefault()
+$('localRank').onclick=()=>{clearAdvice();queueUpdate()}
+$('modelRank').onclick=async()=>{
+ const submit=$('modelRank')
+ if($('advise').hidden||submit.disabled)return
+ const ticket=++adviceEpoch
+ submit.disabled=true
+ $('queueNote').textContent='正在请求模型建议…'
+ try{
+  const response=await fetch('/api/v1/advisor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true,preference:new FormData($('advise')).get('preference')})})
+  if(ticket!==adviceEpoch)return
   if(!response.ok){$('queueNote').textContent=response.status===429?'已达到模型请求上限，请稍后再试':'无法取得模型建议，仍可手动审核。';return}
-  advice=new Map((await response.json()).map(row=>[row.id,row]))
+  const rows=await response.json()
+  if(ticket!==adviceEpoch)return
+  advice=new Map(rows.map((row,index)=>[row.id,{...row,index}]))
+  $('localRank').hidden=!advice.size
   await queueUpdate()
- }catch{$('queueNote').textContent='未取得模型建议'}finally{submit.disabled=false}
+ }catch{if(ticket===adviceEpoch)$('queueNote').textContent='未取得模型建议，仍可手动审核。'}
+ finally{if(ticket===adviceEpoch)submit.disabled=false}
 }
 async function queueUpdate(change){
+ const ticket=++reviewEpoch
  const note=$('queueNote'),root=$('decisions')
  note.textContent='正在处理…'
  try{
   if(change){
    const r=await fetch('/api/v1/queue',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(change)})
    if(!r.ok){note.textContent=r.status===409?'编号重复或状态已更新，请重新打开。':'请检查编号和画质信息。';return}
+   clearAdvice()
    if(change.action==='add')$('candidate').reset()
    if(change.action==='archive'||change.action==='undo'){
     const snapshot=await fetch('/api/v1/library')
@@ -774,7 +819,7 @@ async function queueUpdate(change){
   const response=await fetch('/api/v1/queue')
   if(!response.ok)throw Error()
   const rows=await response.json()
-  const planResponse=await fetch('/api/v1/plan')
+  const [planResponse,local]=await Promise.all([fetch('/api/v1/plan'),shortlist()])
   if(!planResponse.ok)throw Error()
   const sent=new Map()
   {
@@ -783,15 +828,24 @@ async function queueUpdate(change){
    for(const record of await result.json())sent.set(record.id,record)
   }
   const plans=new Map((await planResponse.json()||[]).map(p=>[p.code,p]))
+  if(ticket!==reviewEpoch)return
   root.replaceChildren()
-  note.textContent=rows.filter(x=>x.status==='pending').length+' 部待审核 · 共 '+rows.length+' 部'
-  const score=x=>x.status==='pending'?(advice.get(x.id)?.score??-1):-2
-  if(advice.size)rows.sort((a,b)=>score(b)-score(a))
+  const pending=rows.filter(x=>x.status==='pending').length
+  const order=advice.size?'模型优先 · 其余按本地顺序':local?'本地排序':'本地排序不可用 · 仍可手动审核'
+  note.textContent=pending+' 部待审核 · 共 '+rows.length+' 部 · '+order
+  const rank=x=>x.status!=='pending'?Infinity:advice.get(x.id)?.index??(advice.size+(local?.get(x.id)?.index??rows.length))
+  rows.sort((a,b)=>rank(a)-rank(b))
   for(const x of rows){
    const row=el('section',''),state={approved:'已选入库',archived:'已选归档',pending:'待审核'}[x.status]
    row.append(el('strong','',[x.code,x.title,state].filter(Boolean).join(' · ')),el('p','muted',x.reason))
-   const hint=advice.get(x.id)
-   if(hint&&x.status==='pending')row.append(el('p','', '模型建议 '+hint.score+' · '+hint.why))
+   if(x.status==='pending'){
+    const rec=local?.get(x.id),hint=advice.get(x.id)
+    if(hint)row.append(el('p','modelRank','模型建议 '+hint.score+' · '+hint.why))
+    if(rec){
+     const score=rec.score.toLocaleString('zh-CN',{maximumFractionDigits:2})
+     row.append(el('p','localRank',['本地匹配 '+score,suggestionLabels[rec.suggestion],...rec.why].join(' · ')))
+    }
+   }
    const plan=plans.get(x.code)
    if(plan)row.append(el('p','',(plan.blocked?'待补充来源':plan.target+' · '+plan.height+'p')+' · '+plan.reason))
    if(sent.has(x.id)){
@@ -823,11 +877,24 @@ async function queueUpdate(change){
   }
  }catch{note.textContent='未能确认结果，请重新打开核对。'}
 }
-$('inbox').onclick=()=>{$('candidates').showModal();queueUpdate()}
+$('candidates').onclose=()=>{clearAdvice();reviewEpoch++}
+$('inbox').onclick=()=>{clearAdvice();$('decisions').replaceChildren();$('candidates').showModal();queueUpdate()}
 $('candidate').onsubmit=e=>{
  e.preventDefault()
  const f=new FormData(e.target)
- queueUpdate({action:'add',code:f.get('code'),title:f.get('title'),height:Number(f.get('height')),classic:f.has('classic'),qualified:f.has('qualified'),story:f.has('story'),subtitles:f.has('subtitles')})
+ const extra={},bytes=new TextEncoder()
+ const safe=(text,max)=>bytes.encode(text).length<=max&&!/\p{Cc}|:\/\/|magnet:/iu.test(text)
+ for(const key of ['actors','genres']){
+  const values=[...new Set(f.get(key).split(/[,，、;；]/u).map(x=>x.trim()).filter(Boolean))]
+  if(values.length>32||values.some(x=>!safe(x,128))){
+   $('queueNote').textContent='演员和题材每类最多 32 项，每项最多 128 字节，不能包含链接或控制字符。';return
+  }
+  if(values.length)extra[key]=values
+ }
+ const plot=f.get('plot').trim().replace(/[\r\n]+/g,' ')
+ if(!safe(plot,4096)){$('queueNote').textContent='简介最多 4096 字节，不能包含链接或控制字符。';return}
+ if(plot)extra.plot=plot
+ queueUpdate({action:'add',code:f.get('code'),title:f.get('title'),height:Number(f.get('height')),classic:f.has('classic'),qualified:f.has('qualified'),story:f.has('story'),subtitles:f.has('subtitles'),...extra})
 }
 let guestEnabled=false
 const guestIds=new Set()

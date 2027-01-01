@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -97,6 +98,12 @@ func storyVectors(items []item) [][]storyTerm {
 }
 
 func rankLibrary(items []item) func(map[string]state) []recommendation {
+	return scoreLibrary(items, nil)
+}
+
+// Review scores include neutral and negative evidence, without changing the
+// positive-only recommendations served to playback clients.
+func scoreLibrary(items []item, review map[string]int64) func(map[string]state) []recommendation {
 	vectors := sync.OnceValue(func() [][]storyTerm { return storyVectors(items) })
 	features := make([][]rankFeature, len(items))
 	freq := map[rankFeature]int{}
@@ -147,7 +154,11 @@ func rankLibrary(items []item) func(map[string]state) []recommendation {
 			season, episode int
 		}
 		choices := make([]candidate, 0)
+		var scored []recommendation
 		for i, x := range items {
+			if review != nil && review[x.ID] == 0 {
+				continue
+			}
 			if p, ok := states[x.ID]; !ok || p.Favorite || p.Rating != "" {
 				continue
 			}
@@ -162,13 +173,19 @@ func rankLibrary(items []item) func(map[string]state) []recommendation {
 				row.Score += w
 				if w > 0 {
 					row.Why = append(row.Why, label+k.name)
+				} else if review != nil && w < 0 {
+					row.Why = append(row.Why, "不喜欢的"+label+k.name)
 				}
 			}
 			if len(profile) > 0 {
 				score, best, keyword := 0.0, 0.0, ""
+				worst, negative := 0.0, ""
 				for _, term := range vectors()[i] {
 					value := profile[term.word] * term.weight
 					score += value
+					if review != nil && value < worst {
+						worst, negative = value, term.word
+					}
 					if value > best {
 						best, keyword = value, term.word
 					}
@@ -176,11 +193,20 @@ func rankLibrary(items []item) func(map[string]state) []recommendation {
 				row.Score += score
 				if score > 0 {
 					row.Why = append(row.Why, "剧情相似 · "+keyword)
+				} else if review != nil && score < 0 {
+					row.Why = append(row.Why, "与不喜欢的剧情相似 · "+negative)
 				}
+			}
+			if review != nil {
+				scored = append(scored, row)
+				continue
 			}
 			if row.Score > 0 {
 				choices = append(choices, candidate{row, strings.ToLower(strings.TrimSpace(x.details.Series)), x.details.Season, x.details.Episode})
 			}
+		}
+		if review != nil {
+			return scored
 		}
 		sort.Slice(choices, func(i, j int) bool {
 			a, b := choices[i], choices[j]
@@ -215,6 +241,20 @@ func rankLibrary(items []item) func(map[string]state) []recommendation {
 }
 
 func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
+	mux.HandleFunc("GET /api/v1/shortlist", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if _, guest := guestFrom(r); guest {
+			w.WriteHeader(403)
+			return
+		}
+		rows, e := candidateShortlist(db, items)
+		if e != nil {
+			w.WriteHeader(500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(rows)
+	})
 	rank := groupRanking(items)
 	mux.HandleFunc("GET /api/v1/recommendations", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" {
@@ -248,4 +288,76 @@ func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
 		}
 		json.NewEncoder(w).Encode(rank(states))
 	})
+}
+
+type shortlistEntry struct {
+	ID         int64    `json:"id"`
+	Score      float64  `json:"score"`
+	Why        []string `json:"why"`
+	Suggestion string   `json:"suggestion"`
+}
+
+func candidateShortlist(db *sql.DB, items []item) ([]shortlistEntry, error) {
+	rows, e := db.Query(`SELECT c.id,c.height,c.classic,c.qualified,coalesce(f.features,'{}')
+ FROM candidates c LEFT JOIN candidate_features f ON f.candidate=c.id WHERE c.status='pending' ORDER BY c.id`)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	review := map[string]int64{}
+	tiers := map[int64]string{}
+	all := append([]item(nil), items...)
+	for rows.Next() {
+		var q queueItem
+		var encoded string
+		var features candidateFeatures
+		if e = rows.Scan(&q.ID, &q.Height, &q.Classic, &q.Qualified, &encoded); e != nil {
+			return nil, e
+		}
+		if e = json.Unmarshal([]byte(encoded), &features); e != nil {
+			return nil, e
+		}
+		id := "pending:" + strconv.FormatInt(q.ID, 10)
+		q.assess()
+		review[id] = q.ID
+		tiers[q.ID] = q.Suggestion
+		all = append(all, item{ID: id, details: metadata{Actors: features.Actors, Genres: features.Genres, Plot: features.Plot}})
+	}
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	result := make([]shortlistEntry, 0, len(review))
+	if len(review) == 0 {
+		return result, nil
+	}
+	states, e := readStates(db)
+	if e != nil {
+		return nil, e
+	}
+	hidden, e := recommendationExclusions(db, items)
+	if e != nil {
+		return nil, e
+	}
+	for id := range hidden {
+		delete(states, id)
+	}
+	for id := range review {
+		states[id] = state{}
+	}
+	for _, row := range scoreWorks(all, review)(states) {
+		id := review[row.ID]
+		result = append(result, shortlistEntry{id, row.Score, row.Why, tiers[id]})
+	}
+	priority := map[string]int{"approve": 2, "review": 1, "archive": 0}
+	sort.Slice(result, func(i, j int) bool {
+		a, b := result[i], result[j]
+		if a.Suggestion != b.Suggestion {
+			return priority[a.Suggestion] > priority[b.Suggestion]
+		}
+		if a.Score != b.Score {
+			return a.Score > b.Score
+		}
+		return a.ID > b.ID
+	})
+	return result, nil
 }

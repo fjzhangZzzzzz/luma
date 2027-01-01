@@ -97,8 +97,10 @@ func loopbackMedia(ctx context.Context, open http.HandlerFunc, timing *startupTi
 	}
 	host := l.Addr().String()
 	route := "/" + rand.Text()
+	session, cancel := context.WithCancel(ctx)
+	prefix := &startupPrefix{ctx: session, timing: timing}
 	srv := &http.Server{
-		BaseContext:       func(net.Listener) context.Context { return ctx },
+		BaseContext:       func(net.Listener) context.Context { return context.WithValue(session, prefixKey{}, prefix) },
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Host != host || r.RequestURI != route || (r.Method != "GET" && r.Method != "HEAD") {
@@ -116,7 +118,7 @@ func loopbackMedia(ctx context.Context, open http.HandlerFunc, timing *startupTi
 		}),
 	}
 	go srv.Serve(l)
-	return "http://" + host + route, func() { srv.Close() }, nil
+	return "http://" + host + route, func() { cancel(); srv.Close(); prefix.close() }, nil
 }
 
 func registerTranscode(mux *http.ServeMux, items []item, ffmpeg string) {

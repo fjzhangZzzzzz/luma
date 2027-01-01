@@ -135,3 +135,29 @@ func TestSetupSymlink(t *testing.T) {
 		t.Fatal("followed configuration symlink")
 	}
 }
+
+func TestSetupIndexOnly(t *testing.T) {
+	root := t.TempDir()
+	cfg := filepath.Join(root, "offline.json")
+	flags, err := setupArgs([]string{"setup", cfg, "-index-only"}, strings.NewReader(root+"\ny\n\n18196\n"), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"-local", root, "-recursive=true", "-db", filepath.Join(root, "library.sqlite"), "-web-port", "18196", "-index-only"}
+	if !reflect.DeepEqual(flags, want) {
+		t.Fatalf("unexpected setup flags %v", flags)
+	}
+	replay, err := setupArgs([]string{"-config", cfg, "-index-only"}, nil, io.Discard)
+	if err != nil || !reflect.DeepEqual(replay, want) {
+		t.Fatalf("unexpected replay %v %v", replay, err)
+	}
+	normal, err := setupArgs([]string{"-config", cfg}, nil, io.Discard)
+	if err != nil || !reflect.DeepEqual(normal, want[:len(want)-1]) {
+		t.Fatal("index-only persisted")
+	}
+	for _, extra := range [][]string{{"-index-only=false"}, {"-index-only", "-tv"}, {"-index-only", "-index-only"}} {
+		if _, err = setupArgs(append([]string{"-config", cfg}, extra...), nil, io.Discard); err == nil {
+			t.Fatal("unexpected configuration override")
+		}
+	}
+}

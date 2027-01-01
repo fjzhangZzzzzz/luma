@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -149,5 +152,112 @@ func TestRankingAPI(t *testing.T) {
 	}
 	if len(fetch("GET")) != 0 {
 		t.Fatal("already rated")
+	}
+}
+
+func TestCandidateShortlist(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "private.sqlite")
+	items := []item{{ID: "seed", details: metadata{Actors: []string{"A"}, Genres: []string{"Mystery"}, Plot: "星际探索"}}}
+	db, e := openStore(file, items)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() { db.Close() }()
+	var mux *http.ServeMux
+	register := func() {
+		mux = http.NewServeMux()
+		if e = registerQueue(mux, db); e != nil {
+			t.Fatal(e)
+		}
+		registerRanking(mux, items, db)
+	}
+	register()
+	post := func(body string, want int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/api/v1/queue", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", "http://127.0.0.1:18096")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("got %d, want %d", w.Code, want)
+		}
+	}
+	post(`{"action":"add","code":"C-1","height":1080}`, 204)
+	post(`{"action":"add","code":"G-2","height":1080,"genres":["Mystery"]}`, 204)
+	if e = importFeed(db, []byte(`[
+ {"code":"c_1","actors":["A","A"]},
+ {"code":"P-3","height":1080,"plot":"星际探索"},
+ {"code":"L-4","height":480,"actors":["A"]},
+ {"code":"Q-5","height":720,"qualified":true},
+ {"code":"U-6"},
+ {"code":"R-7","height":1080}
+ ]`)); e != nil {
+		t.Fatal(e)
+	}
+	post(`{"action":"archive","id":7}`, 204)
+	post(`{"action":"approve","id":7,"actors":["A"]}`, 400)
+	if e = importFeed(db, []byte(`[{"code":"C-1","actors":["B"]},{"code":"R-7","actors":["A"]}]`)); e != nil {
+		t.Fatal(e)
+	}
+	if e = db.Close(); e != nil {
+		t.Fatal(e)
+	}
+	db, e = openStore(file, items)
+	if e != nil {
+		t.Fatal(e)
+	}
+	register()
+	query := func(rating, reason string) []shortlistEntry {
+		t.Helper()
+		if _, e = db.Exec("UPDATE media SET rating=?,reason=? WHERE id='seed'", rating, reason); e != nil {
+			t.Fatal(e)
+		}
+		r := httptest.NewRequest("GET", "/api/v1/shortlist", nil)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		var picks []shortlistEntry
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &picks) != nil || len(picks) != 6 {
+			t.Fatalf("shortlist failed %d %s", w.Code, w.Body)
+		}
+		if picks[4].ID != 6 || picks[4].Suggestion != "review" || picks[5].ID != 4 || picks[5].Suggestion != "archive" {
+			t.Fatal("preference overrode quality screening")
+		}
+		return picks
+	}
+	for _, tc := range []struct {
+		reason string
+		id     int64
+		why    string
+	}{{"cast", 1, "演员 · A"}, {"theme", 2, "题材 · Mystery"}, {"story", 3, "剧情相似 · "}} {
+		rows := query("like", tc.reason)
+		if rows[0].ID != tc.id || rows[0].Score <= 0 || len(rows[0].Why) != 1 || !strings.HasPrefix(rows[0].Why[0], tc.why) || rows[1].Score != 0 {
+			t.Fatal(rows)
+		}
+		rows = query("dislike", tc.reason)
+		if rows[3].ID != tc.id || rows[3].Score >= 0 || !strings.Contains(strings.Join(rows[3].Why, ","), "不喜欢") {
+			t.Fatal(rows)
+		}
+	}
+	for _, reason := range []string{"quality", "subtitles", "duplicate"} {
+		for _, row := range query("dislike", reason) {
+			if row.Score != 0 || len(row.Why) != 0 {
+				t.Fatal("technical complaint affected taste")
+			}
+		}
+	}
+	req := httptest.NewRequest("GET", "/api/v1/shortlist", nil)
+	r := req.WithContext(context.WithValue(req.Context(), guestKey{}, guestAccess{Device: 1}))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != 403 || deviceRoute(req) {
+		t.Fatal("guest exposed")
+	}
+	var count int
+	if e = db.QueryRow("SELECT count(*) FROM candidate_features").Scan(&count); e != nil || count != 4 {
+		t.Fatal("unexpected candidate metadata")
+	}
+	if e = db.QueryRow("SELECT count(*) FROM dispatch_outbox").Scan(&count); e != nil || count != 0 {
+		t.Fatal("ranking created dispatch")
 	}
 }

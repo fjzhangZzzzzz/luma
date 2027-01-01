@@ -67,7 +67,7 @@ func strmProxy(initial *url.URL, refresh func() (*url.URL, error)) http.HandlerF
 	// a late result must not overwrite a newer verified signature.
 	var current atomic.Pointer[url.URL]
 	current.Store(initial)
-	return func(w http.ResponseWriter, r *http.Request) {
+	open := func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" && r.Method != "HEAD" {
 			w.WriteHeader(405)
 			return
@@ -98,7 +98,12 @@ func strmProxy(initial *url.URL, refresh func() (*url.URL, error)) http.HandlerF
 				current.CompareAndSwap(target, fresh)
 			}
 		}
-		defer res.Body.Close()
+		owned := false
+		defer func() {
+			if !owned {
+				res.Body.Close()
+			}
+		}()
 		if res.StatusCode != 200 && res.StatusCode != 206 && res.StatusCode != 416 {
 			w.WriteHeader(502)
 			return
@@ -118,8 +123,18 @@ func strmProxy(initial *url.URL, refresh func() (*url.URL, error)) http.HandlerF
 		w.Header().Set("Content-Type", typ)
 		w.WriteHeader(res.StatusCode)
 		if r.Method == "GET" && res.StatusCode != 416 {
+			if dst, ok := w.(*prefixResponse); ok && dst.take(res) {
+				owned = true
+				return
+			}
 			io.Copy(w, res.Body)
 		}
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := r.Context().Value(prefixKey{}).(*startupPrefix); ok && p.serve(w, r, open) {
+			return
+		}
+		open(w, r)
 	}
 }
 
