@@ -37,8 +37,8 @@ func sidecar(root *os.Root, name string, max int64) []byte {
 	return b
 }
 
-func describe(root *os.Root, x *item) {
-	stem := strings.TrimSuffix(x.Name, path.Ext(x.Name))
+func describe(root *os.Root, x *item, rel string) {
+	stem := strings.TrimSuffix(rel, path.Ext(rel))
 	var m metadata
 	if xml.Unmarshal(sidecar(root, stem+".nfo", 1<<20), &m) == nil {
 		x.details = m

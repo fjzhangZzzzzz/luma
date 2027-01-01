@@ -21,7 +21,7 @@ func TestPlayback(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	items, err := local(root)
+	items, err := local(root, false)
 	if err != nil || len(items) != 1 {
 		t.Fatal("local")
 	}
@@ -128,7 +128,7 @@ func TestLocalMetadata(t *testing.T) {
 	put("sample.mp4", "video")
 	put("sample.nfo", `<movie><title>测试</title><plot>简介</plot><year>2025</year><actor><name>Alex</name></actor><genre>Drama</genre><thumb>https://invalid.example/no</thumb></movie>`)
 	put("sample-poster.jpg", "\xff\xd8\xff\xe0")
-	items, e := local(root)
+	items, e := local(root, false)
 	if e != nil || len(items) != 1 {
 		t.Fatal(e)
 	}
@@ -148,7 +148,7 @@ func TestLocalMetadata(t *testing.T) {
 	put("sample-poster.jpg", "<script>invalid</script>")
 	check(404)
 	put("sample.nfo", "<movie><title>broken")
-	items, e = local(root)
+	items, e = local(root, false)
 	if e != nil || len(items) != 1 || items[0].details.Title != "" {
 		t.Fatal("bad NFO fallback")
 	}
@@ -200,6 +200,58 @@ func TestOptInArtwork(t *testing.T) {
 		h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:18096"+path, nil))
 		if w.Code != want {
 			t.Fatal(path, w.Code)
+		}
+	}
+}
+
+func TestRecursiveLibrary(t *testing.T) {
+	dir := t.TempDir()
+	for _, folder := range []string{"", "A/Season 1", "B", ".scratch"} {
+		base := filepath.Join(dir, folder)
+		if e := os.MkdirAll(base, 0700); e != nil {
+			t.Fatal(e)
+		}
+		for file, data := range map[string]string{"clip.mp4": "video" + folder, "clip.nfo": "<movie><title>title" + folder + "</title></movie>", "clip-poster.jpg": "\xff\xd8\xff" + folder} {
+			if e := os.WriteFile(filepath.Join(base, file), []byte(data), 0600); e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	root, e := os.OpenRoot(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	flat, e := local(root, false)
+	if e != nil || len(flat) != 1 {
+		t.Fatal(e, len(flat))
+	}
+	all, e := local(root, true)
+	if e != nil || len(all) != 3 {
+		t.Fatal(e, len(all))
+	}
+	h := server(all, nil)
+	for _, folder := range []string{"", "A/Season 1", "B"} {
+		id := identify("Local", root.Name(), filepath.ToSlash(filepath.Join(folder, "clip.mp4")))
+		if folder == "" && id != flat[0].ID {
+			t.Fatal("changed root id")
+		}
+		for route, want := range map[string]string{"media": "video" + folder, "poster": "\xff\xd8\xff" + folder} {
+			r := httptest.NewRequest("GET", "http://127.0.0.1:18096/api/v1/"+route+"/"+id, nil)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != 200 || w.Body.String() != want {
+				t.Fatalf("wrong %s for %s", route, folder)
+			}
+		}
+		found := false
+		for _, x := range all {
+			if x.ID == id && x.Name == "clip.mp4" && x.details.Title == "title"+folder {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("missing nested metadata", folder)
 		}
 	}
 }

@@ -12,11 +12,7 @@ The first experiment connects a narrow playback interface to the [115 Go SDK](ht
 
 ## Roadmap
 
-1. **Storage** — validate independent authorization, token rotation, paginated listing, URL expiry and range seeking against a dedicated test account. Keep write operations disabled during playback tests.
-2. **Playback** — compare Media3 and libmpv on Android and TV using the same licensed samples. Measure startup time, seeking, audio sync, subtitles and hardware fallback.
-3. **Library** — unify browsing and playback. Keep titles independent of file versions and use Jellyfin as the first playback backend.
-4. **Discovery** — add optional metadata translation, personal recommendations and private feedback. Keep playback available without an AI provider.
-5. **Packaging** — provide a guided setup and a single deployment entry point.
+See the [functional roadmap](ROADMAP.md) for current limits, implementation order and acceptance criteria. The next milestone connects catalog entries to playable media while preserving feedback across version changes.
 
 ## Privacy and licensing
 
@@ -24,7 +20,7 @@ Never attach account credentials, signed URLs, personal catalogs or viewing hist
 
 ## Loopback media browser
 
-Run `go run ./cmd/luma -local "/path/to/videos"` and open http://127.0.0.1:18096 on the same machine. Use a trusted single-user machine. Other local processes can access the selected videos. The index covers one directory level at startup. Playback depends on browser codec support. Search and source filters run locally. The server saves filenames, favorites, ratings, reason codes and resume positions in a single-user SQLite database. The default is Luma/library.sqlite under the OS user configuration directory. Override with `-db PATH` or use `-db :memory:` for disposable sessions. Prior browser-only progress is left untouched. Reload another browser to read changes. Concurrent updates to the same field use the last write received. The footer clears progress for currently indexed files and preserves feedback. Removed files retain their records in the database but disappear from API results. Keep the database private. Renaming a file or moving it to another directory changes its identity. Replacing a file in place retains its progress.
+Run `go run ./cmd/luma -local "/path/to/videos"` and open http://127.0.0.1:18096 on the same machine. Use a trusted single-user machine. Other local processes can access the selected videos. By default the index covers one directory level at startup. Pass `-recursive` with `-local` to include subdirectories except dot-prefixed directories. Only select a root whose entire subtree can be shared with this profile. OpenList remains single-level. Playback depends on browser codec support. Search and source filters run locally. The server saves filenames, favorites, ratings, reason codes and resume positions in a single-user SQLite database. The default is Luma/library.sqlite under the OS user configuration directory. Override with `-db PATH` or use `-db :memory:` for disposable sessions. Prior browser-only progress is left untouched. Reload another browser to read changes. Concurrent updates to the same field use the last write received. The footer clears progress for currently indexed files and preserves feedback. Removed files retain their records in the database but disappear from API results. Keep the database private. Renaming a file or moving it to another directory changes its identity. Replacing a file in place retains its progress.
 
 Optionally append `-openlist https://storage.example -dir /demo`. Set LUMA_OPENLIST_TOKEN in the process environment from a restricted read-only account. Never use an administrator token. The adapter uses POST /api/fs/list and streams via /p with the listing signature. Redirects are rejected. Restart to renew the index if links expire. Live server compatibility is pending.
 

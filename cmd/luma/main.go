@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"mime"
 	"net/http"
@@ -49,24 +50,24 @@ func identify(source, folder, name string) string {
 func video(name string) bool {
 	return name != "" && !strings.ContainsAny(name, "/\\:") && strings.Contains("|.mp4|.mkv|.webm|.mov|.m4v|.avi|.ts|", "|"+strings.ToLower(path.Ext(name))+"|") && !strings.Contains(name, "|")
 }
-func local(root *os.Root) ([]item, error) {
-	d, e := root.Open(".")
-	if e != nil {
-		return nil, e
-	}
-	defer d.Close()
-	files, e := d.ReadDir(-1)
-	if e != nil {
-		return nil, e
-	}
+func local(root *os.Root, recursive bool) ([]item, error) {
 	var out []item
-	for _, f := range files {
+	err := fs.WalkDir(root.FS(), ".", func(rel string, f fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if f.IsDir() {
+			if rel != "." && (!recursive || strings.HasPrefix(f.Name(), ".")) {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		name := f.Name()
 		if !f.Type().IsRegular() || !video(name) {
-			continue
+			return nil
 		}
-		out = append(out, item{metadata{}, nil, name, "Local", identify("Local", root.Name(), name), func(w http.ResponseWriter, r *http.Request) {
-			file, e := root.Open(name)
+		out = append(out, item{Name: name, Source: "Local", ID: identify("Local", root.Name(), rel), open: func(w http.ResponseWriter, r *http.Request) {
+			file, e := root.Open(rel)
 			if e != nil {
 				http.NotFound(w, r)
 				return
@@ -79,7 +80,11 @@ func local(root *os.Root) ([]item, error) {
 			}
 			http.ServeContent(w, r, name, info.ModTime(), file)
 		}})
-		describe(root, &out[len(out)-1])
+		describe(root, &out[len(out)-1], rel)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -236,7 +241,11 @@ func main() {
 	tv := flag.Bool("tv", false, "enable paired device API on loopback port 18097")
 	nfo := flag.String("nfo", "", "standalone directory of metadata-only NFO files")
 	art := flag.String("art", "", "optional artwork folder for NFO preview")
+	recursive := flag.Bool("recursive", false, "include non-hidden subdirectories under -local")
 	flag.Parse()
+	if *recursive && *folder == "" {
+		log.Fatal("-recursive requires -local")
+	}
 	if *art != "" && *nfo == "" {
 		log.Fatal("-art requires -nfo")
 	}
@@ -280,7 +289,7 @@ func main() {
 			log.Fatal("Cannot open media folder")
 		}
 		defer root.Close()
-		items, e = local(root)
+		items, e = local(root, *recursive)
 		if e != nil {
 			log.Fatal("Cannot list folder")
 		}
