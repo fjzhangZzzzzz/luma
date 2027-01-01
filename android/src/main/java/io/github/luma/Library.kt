@@ -377,7 +377,8 @@ class Library : Activity() {
                 val state = states.getJSONObject(id)
                 PreferenceItem(id, titleOf(item), item.tags("actors"), item.tags("genres"),
                     state.optBoolean("favorite"), state.optString("rating"), state.optString("reason"),
-                    recommendationExcluded = item.opt("recommendationExcluded") == true)
+                    recommendationExcluded = item.opt("recommendationExcluded") == true,
+                    plot = item.opt("plot") as? String ?: "")
             }.associateByTo(linkedMapOf()) { it.id }
             fun rank() = recommendations(profile) { request("/api/v1/recommendations") }
             var ranked = rank()

@@ -86,3 +86,34 @@ test('synthetic leave-one-out story retrieval',t=>{
  t.diagnostic('Synthetic story Hit@1 (strict, no ties): '+hits+'/'+(pairs.length*2))
  assert.equal(hits,pairs.length*2)
 })
+
+test('refresh failure drops stale feedback scores, including malformed responses',async()=>{
+ const row={id:'a',score:1,why:['genre']}
+ const replies=[[row],null,{},[row,row],[{...row,why:[1]}],[{...row,score:'1'}],[]]
+ const load=vm.runInNewContext(fs.readFileSync(join(__dirname,'recommend.js'),'utf8')+'\nrankingLoader',{
+  fetch:async()=>{const list=replies.shift();return {ok:list!==null,json:async()=>list}}
+ })
+ const results=[],refresh=load(v=>results.push(v))
+ while(replies.length)await refresh()
+ assert.equal(results[0].get('a').order,0)
+ assert.deepEqual(results.slice(1,6),Array(5).fill(null))
+ assert.equal(results[6].size,0)
+})
+
+test('only the most recent ranking request can render',async()=>{
+ const pending=[],results=[]
+ const load=vm.runInNewContext(fs.readFileSync(join(__dirname,'recommend.js'),'utf8')+'\nrankingLoader',{
+  fetch:()=>new Promise(resolve=>pending.push(resolve))
+ })
+ const refresh=load(v=>results.push(v))
+ for(const success of [true,false]){
+  const old=refresh(),latest=refresh()
+  pending.pop()({ok:success,json:async()=>[]})
+  await latest
+  pending.pop()({ok:!success,json:async()=>[]})
+  await old
+ }
+ assert.equal(results.length,2)
+ assert.equal(results[0].size,0)
+ assert.equal(results[1],null)
+})
