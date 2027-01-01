@@ -94,3 +94,87 @@ func TestPrefixMissDiagnostics(t *testing.T) {
 		t.Fatalf("unexpected diagnostics %q", header)
 	}
 }
+
+// Exercise an actual TCP close during probing, followed by a tail lookup
+// and a second read near the beginning on a fresh connection.
+func TestLoopbackPrefixReopen(t *testing.T) {
+	data := bytes.Repeat([]byte("synthetic-video"), 1100000)
+	var calls atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.ServeContent(w, r, "test.mkv", time.Time{}, bytes.NewReader(data))
+	}))
+	defer origin.Close()
+	target, _ := url.Parse(origin.URL)
+	timing := &startupTiming{started: time.Now()}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	proxy := strmProxy(target, nil)
+	firstDone := make(chan struct{})
+	source, stop, err := loopbackMedia(ctx, func(w http.ResponseWriter, r *http.Request) {
+		proxy(w, r)
+		if r.Header.Get("Range") == "bytes=0-" {
+			close(firstDone)
+		}
+	}, timing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	read := func(off, n int) {
+		req, err := http.NewRequestWithContext(ctx, "GET", source, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", off))
+		req.Close = true
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		got := make([]byte, n)
+		if _, err = io.ReadFull(res.Body, got); err != nil || res.StatusCode != 206 || !bytes.Equal(got, data[off:off+n]) {
+			t.Fatal("incorrect partial response", err)
+		}
+	}
+	read(0, 4096)
+	read(len(data)-1200, 1200)
+	select {
+	case <-firstDone:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	read(423123, 64000)
+	if calls.Load() != 2 || timing.prefix.hit.Load() != 1 {
+		t.Fatalf("upstream=%d %s", calls.Load(), timing.header())
+	}
+}
+
+func TestPrefixForwardsShortProbeBeforeNextRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	p := &startupPrefix{ctx: ctx, body: reader, cancel: cancel, size: 65536}
+	defer p.close()
+	go func() { _, _ = writer.Write(bytes.Repeat([]byte{7}, 4096)) }()
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		defer close(done)
+		p.copy(&stopAfter{rec, 1024}, httptest.NewRequestWithContext(ctx, "GET", "/", nil), 0)
+	}()
+	select {
+	case <-done:
+		if rec.Body.Len() != 1024 || len(p.data) != 4096 {
+			t.Fatal("probe was not forwarded and retained")
+		}
+	case <-time.After(2 * time.Second):
+		writer.Close()
+		<-done
+		t.Fatal("forwarding blocked waiting for the next upstream packet")
+	}
+}

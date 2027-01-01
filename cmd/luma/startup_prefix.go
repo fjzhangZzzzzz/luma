@@ -113,7 +113,7 @@ func (p *startupPrefix) serve(w http.ResponseWriter, r *http.Request, open http.
 		}
 		return false
 	}
-	if err := p.fill(int(off)); err != nil {
+	if err := p.fill(int(off), int(off)); err != nil {
 		if p.timing != nil {
 			p.timing.prefix.disabled.Add(1)
 		}
@@ -149,18 +149,18 @@ func (w *prefixResponse) take(res *http.Response) bool {
 	w.p.copy(w.ResponseWriter, w.request, 0)
 	return true
 }
-func (p *startupPrefix) fill(end int) error {
-	if len(p.data) >= end {
+func (p *startupPrefix) fill(minimum, end int) error {
+	if len(p.data) >= minimum {
 		return nil
 	}
 	// Bound stalled reads after the demuxer has disconnected.
 	deadline := time.AfterFunc(30*time.Second, p.cancel)
 	defer deadline.Stop()
-	for len(p.data) < end {
+	for len(p.data) < minimum {
 		start := len(p.data)
 		n, err := p.body.Read(p.data[start:end])
 		p.data = p.data[:start+n]
-		if err != nil && len(p.data) < end {
+		if err != nil && len(p.data) < minimum {
 			return err
 		}
 		if n == 0 {
@@ -179,10 +179,12 @@ func (p *startupPrefix) copy(w http.ResponseWriter, r *http.Request, pos int) {
 			break
 		}
 		end := min(pos+32768, limit)
-		if err := p.fill(end); err != nil {
+		// Send available bytes immediately, even if the next upstream packet stalls.
+		if err := p.fill(pos+1, end); err != nil {
 			p.closeLocked()
 			return
 		}
+		end = min(end, len(p.data))
 		if _, err := w.Write(p.data[pos:end]); err != nil {
 			break
 		}
