@@ -192,14 +192,29 @@ func checkSnapshot(path string, restore bool) error {
 		return err
 	}
 	defer tx.Rollback()
+	// trusted_schema does not stop ordinary SQL triggers from modifying
+	// owner feedback during the deletes. Only allow the trigger created by Luma.
+	var unexpected bool
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND sql IS NOT ?)", "CREATE TRIGGER "+removeDeviceScope).Scan(&unexpected); err != nil {
+		return err
+	}
+	if unexpected {
+		return errors.New("unexpected trigger in restore database")
+	}
 	var cleared []string
 	for _, table := range []string{"guest_state", "device_scopes", "linked_devices", "paired_device"} {
-		var exists bool
-		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)", table).Scan(&exists); err != nil {
+		// SQLite resolves identifiers case-insensitively. Reject views and
+		// virtual tables rather than assuming the device state is absent.
+		var kind string
+		err = tx.QueryRow("SELECT type FROM pragma_table_list WHERE schema='main' AND name=? COLLATE NOCASE", table).Scan(&kind)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
 			return err
 		}
-		if !exists {
-			continue
+		if kind != "table" {
+			return errors.New("unexpected device object in restore database")
 		}
 		if _, err = tx.Exec("DELETE FROM " + table); err != nil {
 			return err
