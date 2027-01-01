@@ -77,6 +77,10 @@ func initQueue(db *sql.DB) error {
  CREATE TABLE IF NOT EXISTS candidate_events(
  seq INTEGER PRIMARY KEY, candidate INTEGER NOT NULL REFERENCES candidates(id),
  action TEXT NOT NULL,status TEXT NOT NULL,at INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS preview_decisions(
+ candidate INTEGER NOT NULL REFERENCES candidates(id),media_id TEXT NOT NULL,
+ decision TEXT NOT NULL CHECK(decision IN ('keep','archive','upgrade')),
+ version INTEGER NOT NULL CHECK(version>0),PRIMARY KEY(candidate,media_id));
  CREATE TABLE IF NOT EXISTS dispatch_outbox(
  candidate INTEGER PRIMARY KEY REFERENCES candidates(id),source_id TEXT NOT NULL UNIQUE,
  target TEXT NOT NULL UNIQUE,request_id TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('unknown','accepted')),at INTEGER NOT NULL);`)

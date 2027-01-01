@@ -53,6 +53,7 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 	if e := initQueue(db); e != nil {
 		return e
 	}
+	registerPreviewDecisions(mux, db)
 	mux.HandleFunc("GET /api/v1/dispatch", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		rows, e := db.QueryContext(r.Context(), "SELECT candidate,source_id,target,status,at, EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=dispatch_outbox.candidate AND e.action='dispatch-reconciled') FROM dispatch_outbox ORDER BY at DESC")
@@ -63,6 +64,7 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 		defer rows.Close()
 		type record struct {
 			acquisitionMatch
+			previewDecision
 			CanReconcile bool `json:"canReconcile,omitempty"`
 			Reconciled   bool `json:"reconciled,omitempty"`
 			dispatchPayload
@@ -89,9 +91,22 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 			w.WriteHeader(500)
 			return
 		}
+		var decisions map[previewKey]previewDecision
+		if localAdminRequest(r) {
+			decisions, err = readDecisions(db)
+			if err != nil {
+				w.WriteHeader(500)
+				return
+			}
+		}
 		for i, v := range result {
 			if v.Status == "accepted" {
-				result[i].acquisitionMatch = matches[v.Target]
+				match := matches[v.Target]
+				result[i].acquisitionMatch = match
+				if decisions != nil && match.MediaID != "" {
+					result[i].previewDecision = decisions[previewKey{v.ID, match.MediaID}]
+					result[i].CanDecide = true
+				}
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
