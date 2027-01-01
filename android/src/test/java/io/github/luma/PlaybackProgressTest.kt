@@ -49,4 +49,56 @@ class PlaybackProgressTest {
         assertFalse(requests.current(resume))
         assertTrue(requests.current(afterReturn))
     }
+
+    @Test fun uninterruptedPlaybackKeepsLastCheckpointAfterFailure() {
+        var now = 0L
+        var playing = true
+        val writes = mutableListOf<Long>()
+        val tasks = mutableMapOf<Runnable, Long>()
+        val timer = PlaybackCheckpoints(
+            schedule = { task, delay -> tasks[task] = now + delay },
+            cancel = { tasks.remove(it) },
+            active = { playing },
+            write = { writes.add(now) }
+        )
+        timer.update()
+        timer.update()
+        repeat(3) {
+            val next = tasks.keys.single()
+            now = tasks.remove(next)!!
+            next.run()
+        }
+        now = 65_000L
+        playing = false
+        tasks.keys.single().also { tasks.remove(it) }.run()
+        assertTrue(tasks.isEmpty())
+        assertEquals(listOf(20_000L, 40_000L, 60_000L), writes)
+    }
+
+    @Test fun cancelledTickCannotOverwriteCompletionOrWriteToAnotherVersion() {
+        var version = "a"
+        val saved = mutableMapOf<String, Long>()
+        val tasks = mutableListOf<Runnable>()
+        val timer = PlaybackCheckpoints(
+            schedule = { task, _ -> tasks.add(task) },
+            cancel = { tasks.remove(it) },
+            active = { true },
+            write = { saved[version] = 20_000L }
+        )
+        timer.update()
+        val stale = tasks.single()
+        timer.stop()
+        assertTrue(tasks.isEmpty())
+        saved[version] = 0L
+        stale.run()
+        assertEquals(0L, saved.getValue(version))
+        version = "b"
+        timer.update()
+        stale.run()
+        assertFalse(saved.containsKey(version))
+        tasks.removeAt(0).run()
+        assertEquals(20_000L, saved.getValue(version))
+        timer.stop()
+        assertTrue(tasks.isEmpty())
+    }
 }

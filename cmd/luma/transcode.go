@@ -43,13 +43,14 @@ func compatibleCommand(ctx context.Context, binary, source string, startMS int64
 
 // Do not let upstream redirects or cookies reach FFmpeg.
 type startupTiming struct {
+	prefix    prefixStats
 	started   time.Time
 	firstByte atomic.Int64
 	requests  atomic.Int64
 }
 
 func (s *startupTiming) header() string {
-	return fmt.Sprintf("source;dur=%d, mux;dur=%d, reads;desc=\"%d\"", s.firstByte.Load()/int64(time.Millisecond), time.Since(s.started).Milliseconds(), s.requests.Load())
+	return fmt.Sprintf("source;dur=%d, mux;dur=%d, reads;desc=\"%d\"", s.firstByte.Load()/int64(time.Millisecond), time.Since(s.started).Milliseconds(), s.requests.Load()) + s.prefix.header()
 }
 
 type sourceWriter struct {
