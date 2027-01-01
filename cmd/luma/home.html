@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Luma · 私人影院</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b0e16;color:#f2f5fa;font:16px system-ui,sans-serif;color-scheme:dark}
+main{width:min(1320px,92%);margin:auto;padding-bottom:80px}header,nav,section,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;padding:24px 0}strong{font-size:28px;letter-spacing:-1px}strong:before{content:"◢";color:#80ebce;margin-right:9px}
+button,input,select{font:inherit;color:inherit;background:#1c2230;border:1px solid #303747;border-radius:12px;padding:10px 16px;max-width:100%}button,select{cursor:pointer}
+button:hover,:focus-visible{outline:2px solid #80ebce}button[aria-pressed=true],#play{background:#80ebce;color:#10201d}
+article{padding:clamp(22px,5vw,72px);border-radius:22px;background:radial-gradient(ellipse at 90% 120%,#207461,transparent 56%),linear-gradient(112deg,#20263d,#12192a);overflow-wrap:anywhere}
+h1{font-size:clamp(23px,4vw,46px);letter-spacing:-.04em;margin:14px 0 22px}small,footer,#status{color:#a8b6ca}h2{font-size:21px;margin-right:auto}
+section{margin:22px 0 10px}nav{gap:8px}#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(245px,100%),1fr));gap:16px}
+.card{text-align:left;display:grid;gap:12px;padding:0 0 16px;overflow:hidden;background:#151b27}
+.card b,.card small{padding:0 15px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.art{position:relative;aspect-ratio:2;display:grid;place-items:center;background:radial-gradient(ellipse at 88% 5%,hsl(var(--h) 46% 43%),transparent 75%),#232d44;font-size:28px}
+progress{position:absolute;bottom:0;width:100%;height:5px;accent-color:#80ebce}
+#now{overflow-wrap:anywhere;max-width:100%}video{width:100%;max-height:62vh;background:black;border-radius:14px}footer{margin-top:32px;font-size:13px}footer button{font-size:13px}
+[hidden]{display:none!important}
+</style>
+<main>
+<header><strong>Luma</strong><input type="search" id="q" aria-label="搜索视频" placeholder="搜索片名或文件名"></header>
+<article hidden id="hero"><small id="label"></small><h1 id="title"></h1><button id="play"></button></article>
+<div id="watch" hidden><video controls playsinline></video><section><h2 id="now"></h2><button id="close">返回媒体库</button></section></div>
+<p id="status" role="status">正在加载媒体库…</p>
+<section><h2 id="count">媒体库</h2><nav><button id="all" aria-pressed="true">全部</button><button id="resume" aria-pressed="false">继续观看</button>
+<select id="source" aria-label="来源"><option value="">所有来源</option><option value="Local">本地</option><option>OpenList</option></select></nav></section>
+<div id="grid"></div>
+<footer>观看进度仅保存在当前浏览器<button id="clear">清除本库进度</button></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id), video=document.querySelector('video')
+let items=[], current=null, resume=false, ready=false
+const key=x=>'luma.v1.'+x.id
+const source=x=>x.source==='Local'?'本地':x.source
+const title=x=>x.name.replace(/\.[^.]+$/,'')
+const seconds=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
+const msg=t=>$('status').textContent=t
+function read(x){
+ try{return JSON.parse(localStorage.getItem(key(x)))||{}}catch{return {}}
+}
+function save(){
+ if(!ready||!current||!Number.isFinite(video.duration)||video.seeking)return
+ const t=video.currentTime
+ try{
+  if(video.ended||t<1)localStorage.removeItem(key(current))
+  else localStorage.setItem(key(current),JSON.stringify({t,d:video.duration,at:Date.now()}))
+ }catch{msg('浏览器无法保存进度')}
+}
+function render(){
+ const query=$('q').value.trim().toLowerCase()
+ const list=items.filter(x=>(!resume||x.p.t)&&(!$('source').value||x.source===$('source').value)&&x.name.toLowerCase().includes(query))
+ list.sort((a,b)=>(b.p.at||0)-(a.p.at||0)||a.name.localeCompare(b.name,'zh',{numeric:true}))
+ $('count').textContent='媒体库 · '+list.length
+ $('hero').hidden=!!current||!list.length
+ if(!current)msg(!items.length?'当前目录没有视频':list.length?'':'没有匹配的视频')
+ if(list.length){
+  const x=list[0]
+  $('label').textContent=(x.p.t?'继续观看 · '+seconds(x.p.t):'从这里开始')+'　/　'+source(x)
+  $('title').textContent=title(x)
+  $('play').textContent=x.p.t?'▶  继续播放':'▶  播放'
+  $('play').onclick=()=>play(x)
+ }
+ const cards=list.map(x=>{
+  const b=document.createElement('button')
+  b.className='card';b.title=x.name;b.onclick=()=>play(x)
+  b.innerHTML='<span class="art">▶</span><b></b><small></small>'
+  b.style.setProperty('--h',parseInt(x.id.slice(0,4),16)%360)
+  b.children[1].textContent=title(x)
+  b.lastChild.textContent=source(x)+' · '+x.name.split('.').pop().toUpperCase()+(x.p.t?' · '+seconds(x.p.t):'')
+  if(x.p.t){const bar=document.createElement('progress');bar.value=x.p.t/x.p.d;b.firstChild.append(bar)}
+  return b
+ })
+ $('grid').replaceChildren(...cards)
+}
+function play(x){
+ save();items.forEach(row=>row.p=read(row));ready=false;current=x;msg('')
+ $('hero').hidden=true;$('watch').hidden=false;$('now').textContent=x.name
+ video.src=x.stream
+ video.onloadedmetadata=()=>{
+  const pos=read(x).t; if(pos>0&&pos<video.duration)video.currentTime=pos
+  ready=true
+ }
+ video.play().catch(e=>{if(e.name!=='AbortError'&&current===x)msg('无法播放，请检查来源与浏览器格式支持。')})
+ video.scrollIntoView({block:'nearest'})
+}
+function refresh(){items.forEach(x=>x.p=read(x));render()}
+video.onpause=video.onended=()=>{if(ready){save();refresh()}}
+video.ontimeupdate=save
+window.addEventListener('pagehide',save)
+$('close').onclick=()=>{
+ save();ready=false;current=null;video.removeAttribute('src');video.load()
+ $('watch').hidden=true;refresh()
+}
+$('clear').onclick=()=>{
+ if(current){msg('请先返回媒体库再清除进度');return}
+ if(confirm('清除当前媒体库在此浏览器的观看进度？')){
+  try{items.forEach(x=>localStorage.removeItem(key(x)));refresh()}catch{msg('无法访问浏览器存储')}
+ }
+}
+$('source').onchange=$('q').oninput=render
+for(const id of ['all','resume'])$(id).onclick=()=>{
+ resume=id==='resume'
+ $('all').setAttribute('aria-pressed',String(!resume))
+ $('resume').setAttribute('aria-pressed',String(resume));render()
+}
+fetch('/api/v1/library').then(r=>r.json()).then(rows=>{items=rows;refresh()}).catch(()=>msg('目录加载失败，请刷新重试。'))
+</script>
+</html>

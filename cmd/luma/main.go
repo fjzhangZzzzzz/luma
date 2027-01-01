@@ -2,11 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"html/template"
 	"io"
 	"log"
 	"mime"
@@ -14,19 +15,29 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
 type item struct {
-	Name, Source string
-	open         http.HandlerFunc
+	Name, Source, ID string
+	open             http.HandlerFunc
 }
 
-var page = template.Must(template.New("home").Parse(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Luma</title>
-<style>body{background:#10131d;color:white;max-width:900px;margin:3% auto;padding:16px;font:16px system-ui}h1{color:#9bafff}video{width:100%;max-height:54vh;background:black}button{display:block;text-align:left;width:100%;padding:16px;background:#202737;color:white;border:0;margin:6px 0;font:inherit;cursor:pointer}button:hover,button:focus{background:#394976}small{color:#b3c6ff}</style>
-<h1>Luma</h1><video controls playsinline></video><h2>媒体库</h2>{{range $i,$v:=.}}<button data-src="/media/{{$i}}"><small>{{$v.Source}}</small>　{{$v.Name}}</button>{{else}}没有找到视频{{end}}
-<script>const v=document.querySelector('video');for(const b of document.querySelectorAll('button'))b.onclick=()=>{v.src=b.dataset.src;v.play()}</script>`))
+//go:embed home.html
+var home []byte
+
+type entry struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Source string `json:"source"`
+	Stream string `json:"stream"`
+}
+
+func identify(source, folder, name string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(source+"\x00"+folder+"\x00"+name)))
+}
 
 func video(name string) bool {
 	return name != "" && !strings.ContainsAny(name, "/\\:") && strings.Contains("|.mp4|.mkv|.webm|.mov|.m4v|.avi|.ts|", "|"+strings.ToLower(path.Ext(name))+"|") && !strings.Contains(name, "|")
@@ -47,7 +58,7 @@ func local(root *os.Root) ([]item, error) {
 		if !f.Type().IsRegular() || !video(name) {
 			continue
 		}
-		out = append(out, item{name, "Local", func(w http.ResponseWriter, r *http.Request) {
+		out = append(out, item{name, "Local", identify("Local", root.Name(), name), func(w http.ResponseWriter, r *http.Request) {
 			file, e := root.Open(name)
 			if e != nil {
 				http.NotFound(w, r)
@@ -66,10 +77,21 @@ func local(root *os.Root) ([]item, error) {
 }
 func server(items []item) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { page.Execute(w, items) })
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(home)
+	})
+	catalog := make([]entry, 0, len(items))
 	for i, v := range items {
+		route := "/api/v1/media/" + v.ID
+		catalog = append(catalog, entry{v.ID, v.Name, v.Source, route})
+		mux.HandleFunc("GET "+route, v.open)
 		mux.HandleFunc(fmt.Sprintf("GET /media/%d", i), v.open)
 	}
+	mux.HandleFunc("GET /api/v1/library", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(catalog)
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != "127.0.0.1:18096" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 			http.Error(w, "Forbidden", 403)
@@ -136,7 +158,7 @@ func remote(base, dir, token string) ([]item, error) {
 			if f.Sign != "" {
 				stream.RawQuery = url.Values{"sign": {f.Sign}}.Encode()
 			}
-			out = append(out, item{f.Name, "OpenList", func(w http.ResponseWriter, r *http.Request) {
+			out = append(out, item{f.Name, "OpenList", identify("OpenList", base+dir, f.Name), func(w http.ResponseWriter, r *http.Request) {
 				q, e := http.NewRequestWithContext(r.Context(), r.Method, stream.String(), nil)
 				if e != nil {
 					http.Error(w, "Invalid media", 502)
@@ -186,7 +208,11 @@ func main() {
 	flag.Parse()
 	var items []item
 	if *folder != "" {
-		root, e := os.OpenRoot(*folder)
+		abs, e := filepath.Abs(*folder)
+		if e != nil {
+			log.Fatal("Invalid media folder")
+		}
+		root, e := os.OpenRoot(abs)
 		if e != nil {
 			log.Fatal("Cannot open media folder")
 		}

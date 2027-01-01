@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -47,13 +48,13 @@ func TestPlayback(t *testing.T) {
 		t.Fatal("remote")
 	}
 	h := server(append(items, more...))
-	for _, route := range []string{"/", "/media/0", "/media/1"} {
+	for _, route := range []string{"/api/v1/library", "/media/0", "/media/1", "/api/v1/media/" + more[0].ID} {
 		req := httptest.NewRequest("GET", "http://127.0.0.1:18096"+route, nil)
 		req.Header.Set("Range", "bytes=1-3")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		body := w.Body.String()
-		if route == "/" {
+		if route == "/api/v1/library" {
 			if !strings.Contains(body, "电影") || strings.Contains(body, "hidden") || strings.Contains(body, "private") {
 				t.Fatal("index")
 			}
@@ -65,6 +66,47 @@ func TestPlayback(t *testing.T) {
 		h.ServeHTTP(w, req)
 		if w.Code != 403 {
 			t.Fatal("host")
+		}
+	}
+}
+
+func TestCatalogIdentity(t *testing.T) {
+	makeItem := func(folder string) item {
+		return item{"same.mp4", "Local", identify("Local", folder, "same.mp4"), func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, folder) }}
+	}
+	a, b := makeItem("first"), makeItem("second")
+	if a.ID == b.ID || a.ID == identify("OpenList", "first", "same.mp4") {
+		t.Fatal("id collision")
+	}
+	for _, items := range [][]item{{a, b}, {b, a}, {}} {
+		h := server(items)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:18096/api/v1/library", nil))
+		var catalog []entry
+		if json.Unmarshal(w.Body.Bytes(), &catalog) != nil || catalog == nil || len(catalog) != len(items) {
+			t.Fatal("bad catalog")
+		}
+		if strings.Contains(w.Body.String(), "first") {
+			t.Fatal("folder leaked")
+		}
+		for i, x := range catalog {
+			if x.ID != items[i].ID || x.Stream != "/api/v1/media/"+x.ID {
+				t.Fatal("bad stream id")
+			}
+		}
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:18096/api/v1/media/"+a.ID, nil))
+		if len(items) > 0 && w.Body.String() != "first" || len(items) == 0 && w.Code != 404 {
+			t.Fatal("wrong media after reorder")
+		}
+		for _, route := range []string{"/", "/api/v1/library", "/api/v1/media/" + a.ID} {
+			req := httptest.NewRequest("GET", "http://127.0.0.1:18096"+route, nil)
+			req.Header.Set("Sec-Fetch-Site", "cross-site")
+			w = httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != 403 {
+				t.Fatal("cross-site access")
+			}
 		}
 	}
 }

@@ -24,7 +24,7 @@ Never attach account credentials, signed URLs, personal catalogs or viewing hist
 
 ## Loopback media browser
 
-Run `go run ./cmd/luma -local "/path/to/videos"` and open http://127.0.0.1:18096 on the same machine. Use a trusted single-user machine. Other local processes can access the selected videos. The index covers one directory level at startup. Playback depends on browser codec support.
+Run `go run ./cmd/luma -local "/path/to/videos"` and open http://127.0.0.1:18096 on the same machine. Use a trusted single-user machine. Other local processes can access the selected videos. The index covers one directory level at startup. Playback depends on browser codec support. Search and source filters run locally. Resume positions are stored in this browser only. Use the footer to clear progress for indexed files. Renaming a file or moving it to another directory changes its identity. Replacing a file in place retains its progress.
 
 Optionally append `-openlist https://storage.example -dir /demo`. Set LUMA_OPENLIST_TOKEN in the process environment from a restricted read-only account. Never use an administrator token. The adapter uses POST /api/fs/list and streams via /p with the listing signature. Redirects are rejected. Restart to renew the index if links expire. Live server compatibility is pending.
 
@@ -59,3 +59,7 @@ The matrix uses the experimental Media3 legacy text decoder for sidecar SRT. Def
 Only on a trusted private test network, run `go run ./cmd/fixture -bind HOST_IPV4 -device TV_IPV4` from the repository root. The process binds an ephemeral port for five minutes and serves only the generated 4K clip. It checks the source address and a random path. This is cleartext test traffic and unsuitable for personal media.
 
 For a temporary debug build, save the printed URL in android/src/debug/assets/fixture-url.txt and allow only the test host alongside loopback in the debug network security XML. Keep both changes private. Build, install and select the LAN test before expiry. The SRT sidecar stays local. Stop the process, remove the URL file, restore the XML and rebuild before sharing an APK.
+
+### Read-only library API
+
+GET /api/v1/library returns an array of id, name, source and stream fields. Use the returned relative stream URL for GET or HEAD with optional byte ranges. IDs derive from source, folder and filename and survive directory reordering. The numeric /media/0 route is retained for earlier probes and can change between launches. This loopback development API has no authentication. Do not expose it to a network.
