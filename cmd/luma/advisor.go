@@ -62,7 +62,20 @@ func advisorObject(d *json.Decoder, fields map[string]any) bool {
 }
 
 func advisorCandidates(ctx context.Context, db *sql.DB, key string) ([]advisorCandidate, []int64, error) {
-	rows, e := db.QueryContext(ctx, "SELECT id,code,title,height FROM candidates WHERE status='pending' ORDER BY id DESC LIMIT 12")
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		return nil, nil, e
+	}
+	defer tx.Rollback()
+	plans, e := plansForStatus(tx, "pending")
+	if e != nil {
+		return nil, nil, e
+	}
+	choices := make(map[int64]planEntry, len(plans))
+	for _, p := range plans {
+		choices[p.ID] = p
+	}
+	rows, e := tx.QueryContext(ctx, "SELECT id,code,title,height FROM candidates WHERE status='pending' ORDER BY id DESC LIMIT 12")
 	if e != nil {
 		return nil, nil, e
 	}
@@ -75,6 +88,12 @@ func advisorCandidates(ctx context.Context, db *sql.DB, key string) ([]advisorCa
 		var v advisorCandidate
 		if e = rows.Scan(&id, &code, &v.Title, &v.Quality); e != nil {
 			return nil, nil, e
+		}
+		if p, ok := choices[id]; ok {
+			if p.Blocked {
+				continue
+			}
+			v.Quality = p.Height
 		}
 		// The catalog code and database identity never become model fields.
 		if !advisorText(v.Title, key) {

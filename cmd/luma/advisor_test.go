@@ -238,3 +238,34 @@ func TestAdvisorBusyDoesNotHoldDatabase(t *testing.T) {
 		t.Fatal("simultaneous request accepted")
 	}
 }
+
+func TestAdvisorSelectedVersion(t *testing.T) {
+	db, _ := setupDispatch(t, t.TempDir()+"/test.db", "")
+	if _, e := db.Exec(`UPDATE candidates SET story=1,height=720;
+ INSERT INTO plan_versions VALUES('TEST-1','private-source','mp4',2160,0);
+ INSERT INTO candidates(code,title,height,classic,qualified,story,subtitles) VALUES('TEST-2','Blocked',2160,0,0,0,0)`); e != nil {
+		t.Fatal(e)
+	}
+	check := func(height int) {
+		t.Helper()
+		options, ids, e := advisorCandidates(context.Background(), db, "")
+		if e != nil {
+			t.Fatal(e)
+		}
+		if height == 0 && len(options) == 0 && len(ids) == 0 {
+			return
+		}
+		if len(options) != 1 || len(ids) != 1 || ids[0] != 1 || options[0].Quality != height || options[0].Index != 1 {
+			t.Fatal(options, ids)
+		}
+	}
+	check(1080)
+	if _, e := db.Exec("UPDATE candidates SET story=0"); e != nil {
+		t.Fatal(e)
+	}
+	check(2160)
+	if _, e := db.Exec("DELETE FROM plan_versions"); e != nil {
+		t.Fatal(e)
+	}
+	check(0)
+}
