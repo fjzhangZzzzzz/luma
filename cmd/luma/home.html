@@ -314,6 +314,7 @@ function change(x,a,r){
  const action=favorite?'favorite':r?'reason-only':'rating-only'
  function apply(v){
   Object.assign(p,v);update(x);write(action,x,v)
+  if(favorite&&x.workId)for(const y of items)if(y!==x&&y.workId===x.workId){y.p.favorite=v.favorite;update(y)}
   if(!current)rebuild(document.activeElement)
  }
  apply(fields)
@@ -477,6 +478,15 @@ function detail(x,focus){
  const actions=controls(x,true)
  if(x.stream){const b=btn(x.p.t?'▶ 续播 '+seconds(x.p.t):'▶ 播放',()=>play(x),'primary');b.id='play';actions.prepend(b);if(compatible)actions.append(btn('兼容播放 · 从头开始',()=>play(x,true),''))}
  ribbon.append(name,actions)
+ const versions=x.workId?items.filter(y=>y.workId===x.workId&&y.stream):[]
+ if(versions.length>1){
+  const picker=el('div','chips');picker.append(el('small','','选择版本 · 各自续播'))
+  versions.forEach((v,i)=>{
+   const label=[String(i+1),v.name,v.p.t?'续播 '+seconds(v.p.t):''].filter(Boolean).join(' · ')
+   const b=btn(label,()=>detail(v,focus));b.disabled=v===x;b.setAttribute('aria-pressed',String(v===x));picker.append(b)
+  })
+  copy.append(picker)
+ }
  const tags=el('div','tags')
  for(const g of x.genres||[])tags.append(btn(g,()=>go('search',g)))
  copy.append(ribbon,tags,el('p','',x.plot||'暂无简介'))

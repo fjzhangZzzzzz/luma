@@ -37,6 +37,28 @@ It opens no HTTP listener and accepts no real media or database paths.
 Run it on each target OS to qualify that binary. Cross-compiling alone does
 not verify runtime behavior.
 
+## Upgrade from a previous release
+
+Keep the previous and candidate ZIPs in separate trusted release directories,
+each with its matching SHA256SUMS. From the repository root run
+
+    python scripts/release.py drill cache/server-002 --from-release cache/server-001
+
+The positional directory is the candidate. Both native ZIPs must pass checksum,
+layout and attribution checks before either executable runs. The command rejects
+identical executables and prints both executable hashes in upgrade order.
+Choose the intended versions using your trusted release records. The script
+does not infer chronology from directory names.
+
+The previous executable indexes the synthetic library. The drill seeds SQLite
+directly, snapshots it, restores to a second database and clears simulated
+pairings on the restored copy. The candidate then reindexes the same media
+root. The drill checks database integrity, stable identity, favorite, rating,
+reason, progress, duration, empty pairing state and an unchanged snapshot.
+This verifies the offline recovery path. The drill itself revokes pairings.
+It does not test live device authentication, automatic revocation on a normal
+upgrade or changes that run only when HTTP listeners start.
+
 ## Native Linux smoke test
 
 On a Linux amd64 or arm64 host, run the following from the repository root.

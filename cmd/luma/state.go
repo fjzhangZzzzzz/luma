@@ -40,23 +40,27 @@ func indexLibrary(db *sql.DB, items []item) error {
  id TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL,
  favorite INTEGER NOT NULL DEFAULT 0, rating TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '',
  position REAL NOT NULL DEFAULT 0,duration REAL NOT NULL DEFAULT 0,updated INTEGER NOT NULL DEFAULT 0);
- CREATE TEMP TABLE IF NOT EXISTS active(id TEXT PRIMARY KEY); DELETE FROM temp.active;`)
+ CREATE TABLE IF NOT EXISTS work_favorites(work TEXT PRIMARY KEY, favorite INTEGER NOT NULL);
+ CREATE TEMP TABLE IF NOT EXISTS active(id TEXT PRIMARY KEY, work TEXT); DELETE FROM temp.active;`)
 	if err != nil {
 		return err
 	}
 	for _, x := range items {
-		if _, err = tx.Exec("INSERT INTO active VALUES(?)", x.ID); err != nil {
+		if _, err = tx.Exec("INSERT INTO active VALUES(?,NULLIF(?,''))", x.ID, workID(x.details)); err != nil {
 			return err
 		}
 		if _, err = tx.Exec("INSERT INTO media(id,name,source) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,source=excluded.source", x.ID, x.Name, x.Source); err != nil {
 			return err
 		}
 	}
+	if _, err = tx.Exec(`INSERT OR IGNORE INTO work_favorites SELECT work,MAX(favorite) FROM media JOIN active USING(id) WHERE work IS NOT NULL GROUP BY work`); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
 func readStates(db *sql.DB) (map[string]state, error) {
-	rows, e := db.Query("SELECT id,favorite,rating,reason,position,duration,updated FROM media JOIN active USING(id)")
+	rows, e := db.Query("SELECT id,COALESCE(w.favorite,media.favorite),rating,reason,position,duration,updated FROM media JOIN active USING(id) LEFT JOIN work_favorites w USING(work)")
 	if e != nil {
 		return nil, e
 	}
@@ -103,7 +107,12 @@ func stateAPI(mux *http.ServeMux, db *sql.DB) {
 		const scope = " WHERE id=? AND id IN (SELECT id FROM active)"
 		switch v.Action {
 		case "favorite":
-			res, err = db.Exec("UPDATE media SET favorite=?"+scope, v.Favorite, v.ID)
+			res, err = db.Exec("UPDATE work_favorites SET favorite=? WHERE work=(SELECT work FROM active WHERE id=?)", v.Favorite, v.ID)
+			if err == nil {
+				if n, _ := res.RowsAffected(); n == 0 {
+					res, err = db.Exec("UPDATE media SET favorite=?"+scope, v.Favorite, v.ID)
+				}
+			}
 		case "rating", "rating-only", "reason-only":
 			if v.Rating != "" && v.Rating != "like" && v.Rating != "dislike" {
 				w.WriteHeader(400)

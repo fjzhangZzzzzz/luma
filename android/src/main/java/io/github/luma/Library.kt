@@ -56,6 +56,9 @@ class Library : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     @Volatile private var token = ""
     private var player: ExoPlayer? = null
+    private var versions = emptyMap<String, List<MediaVersion>>()
+    private var versionDialog: android.app.AlertDialog? = null
+    private lateinit var switchVersion: Button
     private var query = ""
     private var filter = LibraryFilter.ALL
     private var firstHome = true
@@ -77,6 +80,8 @@ class Library : Activity() {
         episodeDialog?.dismiss()
         selectedSeries = null
         selectedSeason = null
+        versionDialog?.dismiss()
+        versions = emptyMap()
         session.delete()
         server = null
         token = ""
@@ -171,11 +176,15 @@ class Library : Activity() {
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll = ScrollView(this).apply { addView(list) }
         screen = PlayerView(this).apply { visibility = View.GONE }
+        switchVersion = button("版本") { chooseVersion(playing) }
         tracks = LinearLayout(this).apply {
             visibility = View.GONE
             addView(button("音轨") { chooseTrack(C.TRACK_TYPE_AUDIO) })
             addView(button("字幕") { chooseTrack(C.TRACK_TYPE_TEXT) })
+            addView(switchVersion)
             addView(button("返回片库") { returnToLibrary() })
+            if (!television) for (i in 0 until childCount)
+                getChildAt(i).layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -347,6 +356,13 @@ class Library : Activity() {
                 list.map { it.season }.distinct().sorted()
             }.toSortedMap()
             fun titleOf(item: JSONObject) = episodes[item.getString("id")]?.label ?: nameOf(item)
+            val grouped = versionGroups(items.mapNotNull { item ->
+                val workId = item.opt("workId") as? String ?: return@mapNotNull null
+                val id = item.getString("id")
+                val position = states.getJSONObject(id).optDouble("t", 0.0)
+                MediaVersion(id, workId, titleOf(item), item.optString("name"), item.optString("source"),
+                    (position * 1000).toLong().coerceAtLeast(0))
+            })
             // Only the serial worker reads or changes this profile.
             val profile = items.map { item ->
                 val id = item.getString("id")
@@ -358,6 +374,7 @@ class Library : Activity() {
             var ranked = rank()
             runOnUiThread {
                 if (ticket != epoch || isDestroyed) return@runOnUiThread
+                versions = grouped
                 if (firstHome && ranked.isNotEmpty()) filter = LibraryFilter.SUGGEST
                 firstHome = false
                 if (selectedSeries?.let { it !in shows } == true) selectedSeries = null
@@ -496,6 +513,14 @@ class Library : Activity() {
                             row.addView(header)
                             row.addView(detail)
                         }
+                        versions[id]?.let { group ->
+                            val current = group.indexOfFirst { it.id == id }
+                            val caption = "版本 ${current + 1}/${group.size}"
+                            val description = group[current].description
+                            row.addView(button(if (television) caption else "$caption · $description") {
+                                chooseVersion(id)
+                            })
+                        }
                         val favorite = Button(this)
                         val like = Button(this)
                         val dislike = Button(this)
@@ -525,6 +550,9 @@ class Library : Activity() {
                                     "reason-only" -> before.copy(reason = choice)
                                     else -> before.copy(rating = next)
                                 }
+                                if (action == "favorite") grouped[id]?.forEach { file ->
+                                    profile[file.id] = profile.getValue(file.id).copy(favorite = body.getBoolean("favorite"))
+                                }
                                 val updated = rank()
                                 runOnUiThread saved@{
                                     if (ticket != epoch || isDestroyed) return@saved
@@ -535,12 +563,15 @@ class Library : Activity() {
                                         else -> rating = next
                                     }
                                     when (action) {
-                                        "favorite" -> s.put("favorite", fav)
+                                        "favorite" -> {
+                                            s.put("favorite", fav)
+                                            grouped[id]?.forEach { states.getJSONObject(it.id).put("favorite", fav) }
+                                        }
                                         "reason-only" -> s.put("reason", reason)
                                         else -> s.put("rating", rating)
                                     }
                                     ranked = updated
-                                    if (filter == LibraryFilter.SUGGEST ||
+                                    if ((action == "favorite" && grouped.containsKey(id)) || filter == LibraryFilter.SUGGEST ||
                                         (row.isAttachedToWindow && !filter.matches(pos, s.optDouble("d", 0.0), fav, rating)))
                                         page(current)
                                     else render()
@@ -660,13 +691,38 @@ class Library : Activity() {
             .show()
     }
 
+    private fun chooseVersion(id: String) {
+        val group = versions[id] ?: return
+        val ticket = epoch
+        val active = player?.let { playing }
+        val choices = versionChoices(group, active)
+        val current = group.indexOfFirst { it.id == id }
+        versionDialog = android.app.AlertDialog.Builder(this)
+            .setTitle("选择版本 · 当前 ${current + 1}/${group.size}")
+            .setItems(choices.map { it.label }.toTypedArray()) { dialog, index ->
+                dialog.dismiss()
+                if (ticket == epoch) {
+                    val choice = choices[index]
+                    if (player != null) closePlayer()
+                    play(choice.file.id, choice.file.title, choice.startMs)
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
     private fun play(id: String, title: String, pos: Long) {
         if (!id.matches(MEDIA_ID)) return
         epoch++
         playing = id
         resumePoint = pos
         hasStarted = false
-        note.text = title
+        val group = versions[id]
+        switchVersion.visibility = if (group == null) View.GONE else View.VISIBLE
+        note.text = if (group == null) title else {
+            val current = group.indexOfFirst { it.id == id }
+            "$title · 版本 ${current + 1}/${group.size} · ${group[current].description}"
+        }
         tracks.visibility = View.VISIBLE
         screen.visibility = View.VISIBLE
         scroll.visibility = View.GONE
@@ -710,6 +766,7 @@ class Library : Activity() {
         if (!p.isCurrentMediaItemSeekable && p.currentPosition < resumePoint &&
             p.playbackState != Player.STATE_ENDED) return
         val t = if (p.playbackState == Player.STATE_ENDED) 0.0 else p.currentPosition / 1000.0
+        versions[playing]?.first { it.id == playing }?.positionMs = (t * 1000).toLong()
         val body = JSONObject().put("action", "progress").put("id", playing).put("t", t).put("d", p.duration / 1000.0)
         work {
             request("/api/v1/state", body)
@@ -744,6 +801,8 @@ class Library : Activity() {
 
     private fun closePlayer() {
         save()
+        versionDialog?.dismiss()
+        versionDialog = null
         trackDialog?.dismiss()
         trackDialog = null
         tracks.visibility = View.GONE
@@ -777,6 +836,7 @@ class Library : Activity() {
         handler.removeCallbacksAndMessages(null)
         reasonDialog?.dismiss()
         episodeDialog?.dismiss()
+        versionDialog?.dismiss()
         images.shutdownNow()
         worker.shutdown()
         super.onDestroy()

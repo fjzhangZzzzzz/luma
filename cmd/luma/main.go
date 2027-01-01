@@ -38,6 +38,7 @@ var home []byte
 var ranking []byte
 
 type entry struct {
+	WorkID string `json:"workId,omitempty"`
 	metadata
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -121,7 +122,7 @@ func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey stri
 		if v.Source == "NFO" {
 			route = ""
 		}
-		catalog = append(catalog, entry{v.details, v.ID, v.Name, v.Source, route})
+		catalog = append(catalog, entry{workID(v.details), v.details, v.ID, v.Name, v.Source, route})
 		if v.details.background != nil {
 			mux.HandleFunc("GET "+v.details.Backdrop, v.details.background)
 		}
