@@ -156,10 +156,32 @@ func (a *webAccess) login(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(303)
 }
 
+// An authenticated browser shares family playback state, not the private
+// review console. New management routes must never become remote by default.
+func familyWebRoute(method, route string) bool {
+	if method == http.MethodPost {
+		return route == "/api/v1/state"
+	}
+	if method != http.MethodGet && method != http.MethodHead {
+		return false
+	}
+	switch route {
+	case "/", "/recommend.js", "/subtitles.js", "/api/v1/library", "/api/v1/state", "/api/v1/recommendations":
+		return true
+	}
+	dir, id := path.Split(route)
+	switch dir {
+	case "/api/v1/media/", "/api/v1/compatible/", "/api/v1/poster/", "/api/v1/backdrop/":
+		return id != ""
+	}
+	return false
+}
+
 func (a *webAccess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	// Browser form submissions need a non-null Origin for login and logout.
+	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if r.TLS == nil || !strings.EqualFold(r.Host, a.host) || (r.URL.IsAbs() && (r.URL.Scheme != "https" || !strings.EqualFold(r.URL.Host, a.host) || r.URL.User != nil)) || r.URL.RawPath != "" || path.Clean(r.URL.Path) != r.URL.Path {
 		w.WriteHeader(403)
@@ -210,8 +232,7 @@ func (a *webAccess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
-	endpoint, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/v1/"), "/")
-	if endpoint == "device" || endpoint == "pair" || endpoint == "linked" {
+	if !familyWebRoute(r.Method, r.URL.Path) {
 		w.WriteHeader(403)
 		return
 	}

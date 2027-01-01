@@ -100,7 +100,7 @@ func TestDeviceLibrary(t *testing.T) {
 		method, path string
 		status       int
 	}{
-		{"GET", "queue", 403}, {"GET", "library", 200}, {"GET", "media/demo", 200}, {"GET", "state", 200}, {"POST", "state", 204},
+		{"GET", "queue", 403}, {"POST", "queue", 403}, {"GET", "plan", 403}, {"GET", "shortlist", 403}, {"GET", "candidate-cover/1", 403}, {"GET", "candidate-details/1", 403}, {"GET", "dispatch", 403}, {"POST", "dispatch", 403}, {"GET", "library", 200}, {"GET", "media/demo", 200}, {"GET", "state", 200}, {"POST", "state", 204},
 	} {
 		for _, auth := range []bool{false, true} {
 			req := httptest.NewRequest(test.method, "http://127.0.0.1:18097/api/v1/"+test.path, strings.NewReader(`{"action":"favorite","favorite":true,"id":"demo"}`))

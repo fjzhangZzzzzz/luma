@@ -174,7 +174,7 @@ func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey stri
 	}
 	mux.HandleFunc("GET /api/v1/library", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if dispatchURL != "" {
+		if dispatchURL != "" && privateReview(r) {
 			w.Header().Set("X-Luma-Dispatch", "1")
 		}
 		if ffmpeg != "" {

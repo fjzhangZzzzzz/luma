@@ -268,7 +268,7 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <div id="details"></div>
 </section>
 <p id="status" role="status">正在加载媒体库…</p>
-<footer><span id="privacy">单用户 · 进度与评价保存在此服务器</span><form method="post" action="/logout" id="signout" hidden><button>退出登录</button></form><button id="insightOpen" hidden>推荐统计</button><button id="inbox">候选审核</button><button id="clear">清除本库进度</button></footer>
+<footer><span id="privacy">单用户 · 进度与评价保存在此服务器</span><form method="post" action="/logout" id="signout" hidden><button>退出登录</button></form><button id="insightOpen" hidden>推荐统计</button><button id="inbox" hidden>候选审核</button><button id="clear">清除本库进度</button></footer>
 <dialog id="insights" aria-labelledby="insightTitle">
 <form method="dialog"><button style="float:right">关闭</button><h2 id="insightTitle">推荐统计</h2></form>
 <p class="muted">仅统计此 Web 入口的「为你推荐」中由服务器推荐的作品，不含手机和电视客户端。默认关闭。</p>
@@ -1462,6 +1462,7 @@ $('candidates').onclose=()=>{
  configureReviewFilters(null)
 }
 function openReview(focusId){
+ if($('inbox').hidden)return
  if(focusId==null)clearReviewFilters()
  $('reviewCount').textContent=''
  clearAdvice();$('decisions').replaceChildren();$('candidates').showModal()
@@ -1773,6 +1774,7 @@ async function load(){
   $('clear').hidden=true
   $('privacy').textContent='仅资料预览 · 反馈保存在本机'
  }else $('pair').hidden=location.protocol==='https:'
+ $('inbox').hidden=location.protocol==='https:'
  $('signout').hidden=location.protocol!=='https:'
  items=rows;render();refreshRanking()
  if(history.state?.reopenCandidates){

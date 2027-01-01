@@ -60,7 +60,9 @@ func TestWebAccessTLS(t *testing.T) {
 		return resp
 	}
 	call("GET", "/", "", "", 303)
-	call("GET", "/login", "", "", 200)
+	if call("GET", "/login", "", "", 200).Header.Get("Referrer-Policy") != "same-origin" {
+		t.Fatal("login form policy")
+	}
 	call("GET", "/api/v1/library", "", "", 401)
 	call("POST", "/login", "", testWebPassword, 403)
 	call("POST", "/login", "https://elsewhere.invalid", testWebPassword, 403)
@@ -71,7 +73,11 @@ func TestWebAccessTLS(t *testing.T) {
 	call("POST", "/login", s.URL, testWebPassword, 429)
 	now.Add(60)
 	login := func() {
+		call("POST", "/login", "null", testWebPassword, 403)
 		res := call("POST", "/login", s.URL, testWebPassword, 303)
+		if res.Header.Get("Referrer-Policy") != "same-origin" {
+			t.Fatal("form origin policy")
+		}
 		if len(res.Cookies()) != 1 {
 			t.Fatal("missing session cookie")
 		}
@@ -81,12 +87,21 @@ func TestWebAccessTLS(t *testing.T) {
 		}
 	}
 	login()
-	call("GET", "/", "", "", 204)
+	if call("GET", "/", "", "", 204).Header.Get("Referrer-Policy") != "same-origin" {
+		t.Fatal("logout form policy")
+	}
 	call("POST", "/api/v1/state", "", "", 403)
 	call("POST", "/api/v1/state", "https://cross-site.invalid", "", 403)
 	call("POST", "/api/v1/state", s.URL, "", 204)
-	for _, p := range []string{"device", "linked", "pair", "device/1", "%64evice", "a/../device"} {
+	for _, p := range []string{"device", "linked", "pair", "device/1", "%64evice", "a/../device", "queue", "plan", "shortlist", "dispatch", "dispatch/reconcile", "review/actors", "candidate-details/1", "candidate-cover/1", "staging/1/id", "advisor", "receiver", "insights", "media/id/extra", "future-admin"} {
 		call("GET", "/api/v1/"+p, "", "", 403)
+	}
+	for _, p := range []string{"/recommend.js", "/subtitles.js", "/api/v1/recommendations", "/api/v1/media/id", "/api/v1/compatible/id?start=15", "/api/v1/backdrop/id", "/api/v1/poster/id"} {
+		call("GET", p, "", "", 204)
+	}
+	call("HEAD", "/api/v1/media/id", "", "", 204)
+	for _, p := range []string{"queue", "plan", "dispatch", "dispatch/reconcile", "review/actors", "candidate-details/1/translate", "staging/import", "media/id"} {
+		call("POST", "/api/v1/"+p, s.URL, "", 403)
 	}
 	call("GET", "/logout", "", "", 405)
 	call("POST", "/logout", "https://cross-site.invalid", "", 403)
