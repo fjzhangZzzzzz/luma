@@ -73,7 +73,13 @@ dialog button{margin:12px 4px}dialog::backdrop{background:#000a}
 #toast,#warning:not(:empty){position:fixed;z-index:20;bottom:22px;left:50%;transform:translateX(-50%);background:#eef6ff;color:#132336;border-radius:8px;padding:12px 18px;box-shadow:0 6px 30px #0006;white-space:nowrap}
 #toast{max-width:96vw}#quick{max-width:280px;white-space:normal}#quick button{padding:9px 0}#toast button{margin-left:12px;color:#006298;font-weight:bold}
 #warning:not(:empty){bottom:86px;background:#ffdbd4}
-footer{margin:38px 0;display:flex;gap:18px}
+footer{margin:38px 0;display:flex;gap:18px;flex-wrap:wrap}
+#insights{width:min(92vw,480px);max-width:92vw;padding:22px}
+#insights h2{margin:6px 0 14px}
+#insights dl{display:grid;grid-template-columns:1fr auto;gap:10px 16px}
+#insights dd{margin:0;font-variant-numeric:tabular-nums;color:#96d4eb}
+#insights :disabled{opacity:.55;cursor:not-allowed}
+#insightRate{font-size:1.1em;color:#96d4eb}
 [hidden]{display:none!important}
 @media(max-width:1200px){:root{--n:6}}
 @media(max-width:960px){:root{--n:5}}
@@ -199,7 +205,19 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <div id="details"></div>
 </section>
 <p id="status" role="status">正在加载媒体库…</p>
-<footer><span id="privacy">单用户 · 进度与评价保存在此服务器</span><form method="post" action="/logout" id="signout" hidden><button>退出登录</button></form><button id="inbox">候选审核</button><button id="clear">清除本库进度</button></footer>
+<footer><span id="privacy">单用户 · 进度与评价保存在此服务器</span><form method="post" action="/logout" id="signout" hidden><button>退出登录</button></form><button id="insightOpen" hidden>推荐统计</button><button id="inbox">候选审核</button><button id="clear">清除本库进度</button></footer>
+<dialog id="insights" aria-labelledby="insightTitle">
+<form method="dialog"><button style="float:right">关闭</button><h2 id="insightTitle">推荐统计</h2></form>
+<p class="muted">仅统计此 Web 入口的「为你推荐」中由服务器推荐的作品，不含手机和电视客户端。默认关闭。</p>
+<p id="insightStatus" role="status"></p>
+<div id="insightData" hidden>
+<b id="insightRate"></b>
+<dl id="insightCounts"></dl>
+<p class="muted">按作品去重，以当前评价为准。不同版本评价相反时，只计入已评价，不计入喜欢或不喜欢。技术原因包括画质、字幕和内容重复。首次推荐后发生的播放或评价不一定由推荐带来。</p>
+</div>
+<p>开启后，推荐卡片在前台连续显示至少一半满 1 秒才会记录。每次加载页面，同一作品最多记录一次。关闭后保留已有记录。</p>
+<button id="insightToggle" disabled>开启统计</button><button id="insightReset" disabled>清空并关闭</button>
+</dialog>
 <dialog id="candidates">
 <form method="dialog"><button style="float:right">关闭</button><h2>候选审核</h2></form>
 <p class="muted">选择入库只记录决定。派发需另行确认。</p>
@@ -399,6 +417,7 @@ function card(x,why,wide=false){
   const quick=btn('▶',()=>{detail(x,b);play(x)},'quickPlay')
   quick.setAttribute('aria-label','播放 '+title(x));c.append(quick)
  }
+ if(why&&central?.has(x.id))c.dataset.recommended='1'
  if(why&&x.why.length){const t=el('span','why',x.why[0]);t.title=x.why.join(' / ');c.append(t)}
  return c
 }
@@ -486,6 +505,7 @@ function render(){
   if(!list.length)msg('暂无匹配作品')
  }
  for(const g of grid.querySelectorAll('[data-item]'))paint(g)
+ watchRecommendations()
 }
 function leave(){
  playbackEpoch++;video.onloadedmetadata=null;save();ready=false;current=null;video.removeAttribute('src');video.load();video.hidden=true
@@ -567,7 +587,7 @@ history.scrollRestoration='manual'
 window.onpopstate=back
 $('close').onclick=()=>history.state?.detail?history.back():back()
 document.addEventListener('keydown',e=>{
- if(e.key==='Escape'&&!$('device').open&&!document.fullscreenElement){
+ if(e.key==='Escape'&&!document.querySelector('dialog[open]')&&!document.fullscreenElement){
   if(current)$('close').click()
   else if(page==='search')go('home')
  }
@@ -834,9 +854,122 @@ for(const id of ['link','unlink'])$(id).onclick=async()=>{
  }catch{$('result').textContent='未能确认结果，请核对已连接设备后重试'}
  finally{$('pairFields').disabled=false;$('unlink').disabled=false}
 }
+// Only server-ranked cards in the local Web recommendation shelf and its full list qualify.
+let insightAvailable=false,insightEnabled=false,insightEpoch=0,exposureObserver,exposureTimer
+const exposed=new Set(),visibleSince=new Map()
+function canMeasure(){
+ return insightAvailable&&insightEnabled&&central&&!current&&['home','suggest'].includes(page)&&
+  document.visibilityState==='visible'&&document.hasFocus()&&!document.fullscreenElement&&
+  !document.querySelector('dialog[open]')&&$('toast').hidden&&!$('warning').textContent&&!$('browse').hidden
+}
+function stopMeasuring(){
+ exposureObserver?.disconnect();exposureObserver=null
+ clearTimeout(exposureTimer);visibleSince.clear()
+}
+function updateVisibility(entries){
+ const now=performance.now()
+ for(const entry of entries){
+  const card=entry.target
+  if(!entry.isIntersecting||entry.intersectionRatio<.5||!entry.boundingClientRect.width||!entry.boundingClientRect.height){
+   visibleSince.delete(card)
+  }else if(!visibleSince.has(card)&&!exposed.has(card.dataset.id))visibleSince.set(card,now)
+ }
+}
+function scheduleExposure(){
+ clearTimeout(exposureTimer)
+ if(!visibleSince.size)return
+ const due=Math.min(...visibleSince.values())+1000
+ exposureTimer=setTimeout(flushExposure,Math.max(0,due-performance.now())+40)
+}
+function flushExposure(){
+ if(!canMeasure()||!exposureObserver)return stopMeasuring()
+ updateVisibility(exposureObserver.takeRecords())
+ const ids=[],now=performance.now()
+ for(const [card,since] of visibleSince){
+  if(now-since<1000)continue
+  visibleSince.delete(card)
+  const id=card.dataset.id
+  if(!card.isConnected||!central.has(id)||exposed.has(id))continue
+  exposed.add(id);ids.push(id)
+  if(ids.length===12)break
+ }
+ scheduleExposure()
+ if(!ids.length)return
+ const ticket=insightEpoch
+ postInsights({action:'show',ids}).then(r=>{
+  if(ticket===insightEpoch&&r.status===409){insightEnabled=false;stopMeasuring()}
+ }).catch(()=>{}) // Never retry or interrupt playback for an uncertain observation.
+}
+function watchRecommendations(){
+ stopMeasuring()
+ if(!canMeasure()||!window.IntersectionObserver)return
+ const header=document.querySelector('header').getBoundingClientRect().height
+ exposureObserver=new IntersectionObserver((entries,observer)=>{
+  if(observer!==exposureObserver)return
+  if(!canMeasure())return stopMeasuring()
+  updateVisibility(entries);scheduleExposure()
+ },{threshold:.5,rootMargin:'-'+header+'px 0px 0px 0px'})
+ for(const card of $('grid').querySelectorAll('[data-recommended]')){
+  if(!exposed.has(card.dataset.id))exposureObserver.observe(card)
+ }
+}
+function postInsights(data){
+ return fetch('/api/v1/insights',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+}
+async function readInsights(action){
+ if(!insightAvailable)return
+ const ticket=++insightEpoch
+ insightEnabled=false;stopMeasuring()
+ $('insightToggle').disabled=$('insightReset').disabled=true
+ $('insightStatus').textContent='正在核对统计状态…'
+ $('insightData').hidden=true
+ try{
+  if(action){
+   const write=await postInsights({action})
+   if(!write.ok)throw Error()
+  }
+  const response=await fetch('/api/v1/insights',{cache:'no-store'})
+  if(!response.ok)throw Error()
+  const data=await response.json()
+  if(ticket!==insightEpoch)return
+  const counts={shown:'已展示的推荐作品',rated:'已评价',liked:'喜欢',disliked:'不喜欢',technical:'含技术原因的评价',
+   discovered:'首次推荐时无进度，之后已播放或评价',repeated:'至少展示两次且当前不喜欢'}
+  if(typeof data.enabled!=='boolean'||!Object.keys(counts).every(k=>Number.isSafeInteger(data[k])&&data[k]>=0))throw Error()
+  const root=$('insightCounts');root.replaceChildren()
+  for(const [key,label] of Object.entries(counts))root.append(el('dt','',label),el('dd','',data[key]+' 部'))
+  $('insightRate').textContent=data.rated?'喜欢 / 已评价 · '+data.liked+' / '+data.rated+'（'+(100*data.liked/data.rated).toFixed(1)+'%）':'暂无已评价样本'
+  $('insightData').hidden=false
+  insightEnabled=data.enabled
+  $('insightStatus').textContent=insightEnabled?'已开启':'已关闭'
+  $('insightToggle').textContent=insightEnabled?'关闭统计':'开启统计'
+  $('insightToggle').disabled=$('insightReset').disabled=false
+  watchRecommendations()
+ }catch{
+  if(ticket!==insightEpoch)return
+  insightEnabled=false;stopMeasuring()
+  $('insightStatus').textContent='无法确认统计状态，本页已暂停记录。请重新打开核对。'
+ }
+}
+function initInsights(){
+ $('insightOpen').hidden=false
+ $('insightOpen').onclick=()=>{$('insights').showModal();readInsights()}
+ $('insightToggle').onclick=()=>readInsights(insightEnabled?'disable':'enable')
+ $('insightReset').onclick=()=>{
+  if(confirm('清空所有 Web 推荐曝光记录并关闭统计？播放进度、收藏和评价会保留。'))readInsights('reset')
+ }
+ const overlays=new MutationObserver(watchRecommendations)
+ for(const node of document.querySelectorAll('dialog'))overlays.observe(node,{attributes:true,attributeFilter:['open']})
+ for(const node of [$('toast'),$('browse')])overlays.observe(node,{attributes:true,attributeFilter:['hidden']})
+ overlays.observe($('warning'),{childList:true})
+ for(const event of ['visibilitychange','fullscreenchange'])document.addEventListener(event,watchRecommendations)
+ for(const event of ['focus','pageshow','resize'])window.addEventListener(event,watchRecommendations)
+ for(const event of ['blur','pagehide'])window.addEventListener(event,stopMeasuring)
+ readInsights()
+}
 async function load(){
  const [rows,states]=await Promise.all(['/api/v1/library','/api/v1/state'].map(async url=>{
   const r=await fetch(url);if(!r.ok)throw Error()
+  if(url==='/api/v1/library')insightAvailable=r.headers.get('X-Luma-Insights')==='1'
   if(url==='/api/v1/library')guestEnabled=r.headers.get('X-Luma-Guest')==='1'
   if(url==='/api/v1/library')$('advise').hidden=r.headers.get('X-Luma-Advisor')!=='1'
   if(url==='/api/v1/library')dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
@@ -850,6 +983,7 @@ async function load(){
  }else $('pair').hidden=location.protocol==='https:'
  $('signout').hidden=location.protocol!=='https:'
  items=rows;render();refreshRanking()
+ if(insightAvailable)initInsights()
 }
 load().catch(()=>msg('目录加载失败，请刷新重试。'))
 </script>

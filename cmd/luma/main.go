@@ -95,12 +95,34 @@ func local(root *os.Root, recursive bool) ([]item, error) {
 func server(items []item, db *sql.DB) http.Handler {
 	return mediaServer(items, db, "", "", "")
 }
+
+// The public HTTPS and paired device handlers never receive this marker.
+// Mark only the final loopback UI so a rescan also uses the current index.
+type insightsAdmin struct{}
+
+func localInsights(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), insightsAdmin{}, true)))
+	})
+}
+
 func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey string) http.Handler {
 	mux := http.NewServeMux()
 	registerTranscode(mux, items, ffmpeg)
 	if db != nil {
 		stateAPI(mux, db)
 		registerRanking(mux, items, db)
+		insights := http.NewServeMux()
+		if err := registerInsights(insights, db, items); err != nil {
+			panic("Cannot initialize local recommendation statistics")
+		}
+		mux.HandleFunc("/api/v1/insights", func(w http.ResponseWriter, r *http.Request) {
+			if r.Context().Value(insightsAdmin{}) != true {
+				w.WriteHeader(404)
+				return
+			}
+			insights.ServeHTTP(w, r)
+		})
 		registerPlanner(mux, db)
 		if err := registerDispatch(mux, db, dispatchURL, dispatchKey); err != nil {
 			panic("Invalid dispatch configuration")
@@ -154,6 +176,9 @@ func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey stri
 			}
 			json.NewEncoder(w).Encode(selected)
 			return
+		}
+		if db != nil && r.Context().Value(insightsAdmin{}) == true {
+			w.Header().Set("X-Luma-Insights", "1")
 		}
 		w.Header().Set("X-Luma-Guest", "1")
 		hidden, err := recommendationExclusions(db, items)
@@ -604,6 +629,9 @@ func main() {
 			next.ServeHTTP(w, r)
 		})
 		handler = localMux
+	}
+	if !*containerHTTP {
+		handler = localInsights(handler)
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", *webPort)
 	log.Print("http://" + addr)
