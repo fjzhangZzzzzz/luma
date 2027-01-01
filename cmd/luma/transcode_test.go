@@ -94,7 +94,7 @@ func TestTranscode(t *testing.T) {
 func TestTranscodeSource(t *testing.T) {
 	source, stop, e := loopbackMedia(context.Background(), func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://example.invalid/secret", 302)
-	})
+	}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -160,6 +160,9 @@ func TestTranscodeReal(t *testing.T) {
 			}}}, binary)
 			w := &firstFragmentWriter{ResponseRecorder: httptest.NewRecorder(), start: time.Now()}
 			mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/api/v1/compatible/test", nil))
+			if timing := w.Header().Get("Server-Timing"); !strings.Contains(timing, "source;dur=") || !strings.Contains(timing, "mux;dur=") || strings.Contains(timing, "http") {
+				t.Fatal("invalid timing header")
+			}
 			t.Logf("first mdat %s, total %s, fragments %d", w.first, time.Since(w.start), bytes.Count(w.Body.Bytes(), []byte("moof")))
 			for _, atom := range []string{"ftyp", "moof", "mdat", "avc1", "mp4a"} {
 				if w.Code != 200 || !bytes.Contains(w.Body.Bytes(), []byte(atom)) {

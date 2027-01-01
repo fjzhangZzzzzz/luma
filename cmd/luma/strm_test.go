@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -110,5 +111,119 @@ func TestSTRMRejectsUnsafeTargets(t *testing.T) {
 	}
 	if !validSTRMOrigin("http://192.168.1.5:5555") {
 		t.Fatal("private origin rejected")
+	}
+}
+
+func TestSTRMSignatureRefresh(t *testing.T) {
+	const prefix = "/d/videos/Movies/"
+	trap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("request escaped original origin")
+		w.WriteHeader(500)
+	}))
+	defer trap.Close()
+	for _, tc := range []struct {
+		name        string
+		status      int
+		method      string
+		replacement string
+		want        int
+		calls       int32
+	}{
+		{"changed", 403, "GET", "clip.mp4?sign=fresh%2Bsecret", 206, 2},
+		{"changed-head", 401, "HEAD", "clip.mp4?sign=fresh%2Bsecret", 206, 2},
+		{"gone", 410, "GET", "clip.mp4?sign=fresh%2Bsecret", 206, 2},
+		{"same", 403, "GET", "clip.mp4?sign=old", 502, 1},
+		{"unsigned", 403, "GET", "clip.mp4", 502, 1},
+		{"missing", 403, "GET", "", 502, 1},
+		{"wrong-path", 403, "GET", "other.mp4?sign=fresh", 502, 1},
+		{"wrong-origin", 403, "GET", trap.URL + prefix + "clip.mp4?sign=fresh", 502, 1},
+		{"traversal", 403, "GET", "%2e%2e/clip.mp4?sign=fresh", 502, 1},
+		{"other-key", 403, "GET", "clip.mp4?sign=fresh&token=x", 502, 1},
+		{"double-sign", 403, "GET", "clip.mp4?sign=fresh&sign=second", 502, 1},
+		{"second-rejected", 403, "GET", "clip.mp4?sign=bad", 502, 2},
+		{"redirect", 403, "GET", "clip.mp4?sign=redirect", 502, 2},
+		{"not-expiry", 500, "GET", "clip.mp4?sign=fresh%2Bsecret", 502, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := calls.Add(1)
+				if r.Method != tc.method || r.URL.Path != "/p/videos/Movies/clip.mp4" || r.Header.Get("Range") != "bytes=4-6" || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || len(r.URL.Query()) != 1 {
+					t.Error("unsafe request or lost range")
+					w.WriteHeader(500)
+					return
+				}
+				w.Header().Set("Set-Cookie", "secret")
+				sign := r.URL.Query().Get("sign")
+				if n == 1 && sign != "old" {
+					t.Error("initial signature unexpectedly changed")
+				}
+				switch sign {
+				case "old", "bad":
+					http.Error(w, "secret "+r.URL.String(), tc.status)
+				case "redirect":
+					http.Redirect(w, r, trap.URL+"/secret", 302)
+				case "fresh+secret":
+					w.Header().Set("Content-Length", "3")
+					w.Header().Set("Content-Range", "bytes 4-6/10")
+					w.WriteHeader(206)
+					if r.Method == "GET" {
+						w.Write([]byte("abc"))
+					}
+				default:
+					t.Error("untrusted signature")
+					w.WriteHeader(500)
+				}
+			}))
+			defer srv.Close()
+			root := t.TempDir()
+			pointer := filepath.Join(root, "sample.strm")
+			write := func(v string) {
+				if e := os.WriteFile(pointer, []byte(v), 0600); e != nil {
+					t.Fatal(e)
+				}
+			}
+			write(srv.URL + prefix + "clip.mp4?sign=old")
+			items, e := scanSTRM(root, srv.URL, prefix)
+			if e != nil || len(items) != 1 {
+				t.Fatal("scan failed")
+			}
+			replacement := tc.replacement
+			if replacement != "" && !strings.HasPrefix(replacement, "http:") {
+				replacement = srv.URL + prefix + replacement
+			}
+			write(replacement)
+			check := func(expected int32) {
+				t.Helper()
+				r := httptest.NewRequest(tc.method, "/media?sign=injected", nil)
+				r.Header.Set("Cookie", "private=1")
+				r.Header.Set("Authorization", "Bearer private")
+				r.Header.Set("Range", "bytes=4-6")
+				w := httptest.NewRecorder()
+				items[0].open(w, r)
+				if w.Code != tc.want || calls.Load() != expected || w.Header().Get("Location") != "" || w.Header().Get("Set-Cookie") != "" {
+					t.Fatalf("status %d, calls %d", w.Code, calls.Load())
+				}
+				wantBody := ""
+				if tc.want == 206 {
+					if w.Header().Get("Content-Range") != "bytes 4-6/10" {
+						t.Fatal("lost response range")
+					}
+					if tc.method == "GET" {
+						wantBody = "abc"
+					}
+				}
+				if w.Body.String() != wantBody {
+					t.Fatal("unexpected body")
+				}
+			}
+			check(tc.calls)
+			if tc.want == 206 {
+				check(tc.calls + 1)
+			}
+			if b, e := os.ReadFile(pointer); e != nil || string(b) != replacement {
+				t.Fatal("modified source pointer")
+			}
+		})
 	}
 }

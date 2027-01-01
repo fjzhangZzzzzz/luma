@@ -78,19 +78,45 @@ The native process runs twice with -index-only -local <temporary-media>
 listeners. A successful drill prints PASS linux-amd64 or PASS linux-arm64.
 Use an executable temporary filesystem. A noexec mount prevents startup.
 
-## Recovery checklist
+## Back up and restore a standalone installation
 
-For a real recovery, keep media, application configuration and a consistent
-SQLite snapshot separately from the release. Preserve the original media root
-and relative paths because local IDs depend on them. Start with a separate
-restored database and the matching trusted server version. Before starting
-any listener, clear only the **offline restored copy** in a single transaction.
-Delete all rows from guest_state, device_scopes, linked_devices and paired_device,
-in that order. Skip absent tables on older releases. Confirm every existing
-table in this list has zero rows before committing. Keep the owner media
-table and SQLite sequence counters intact. Preserve the original snapshot.
-Pair devices again even on rollback and explicitly regrant guest access.
-Verify identity,
-feedback and playback before switching. Keep the previous binary and its
-matching pre-upgrade snapshot for rollback. This synthetic drill does not
-exercise a production backup, decoder, HTTP endpoint or remote storage.
+The server binary includes both commands. Use a trusted local filesystem and
+an existing private parent directory outside the media tree. Choose a fresh
+output directory each time. Set restrictive access on the parent, especially
+on Windows where permissions are inherited. Replace the example paths with
+your actual database and storage locations.
+
+    luma backup -db "/private/state/library.sqlite" -out "/private/pre-upgrade"
+    luma restore -from "/private/pre-upgrade" -out "/private/recovered"
+
+Backup opens the source read-only and uses SQLite VACUUM INTO to capture a
+consistent committed view, including committed WAL transactions. A busy
+database can delay or fail the operation. For a cutover, stop new writes
+before the final snapshot. The commands run without starting listeners or
+contacting providers. They refuse existing destinations and symbolic links
+as source files. Use a new output name after an interrupted command.
+
+Keep library.sqlite and SHA256SUMS together. The backup is **unencrypted**
+and includes private history, device credentials in digest form and guest
+data. Keep it access-controlled. Do not start Luma against the backup.
+SHA256SUMS detects corruption only. Restore only from a trusted snapshot.
+Store media, configuration, TLS material and the matching binary separately.
+
+Restore hashes the copied bytes before opening them, checks SQLite integrity,
+then clears guest_state, device_scopes, linked_devices and paired_device in one
+transaction on the restored copy. Absent legacy tables are skipped. It checks
+that no access rows remain and rechecks database integrity. Owner favorites,
+ratings, playback progress and device ID counters remain intact.
+
+Before switching, stop the old process. Use the original media root and relative
+paths to preserve IDs. For an offline local-only check run
+
+    luma -index-only -local "/original/videos" -db "/private/recovered/library.sqlite"
+
+Retain the original recursive setting. After validation, change the database
+path in the local configuration or startup arguments to the recovered file.
+Check the library, favorites, feedback and resume positions. Pair devices
+again and explicitly regrant guest access. For rollback, restore the original
+pre-upgrade snapshot to another new directory and use the matching old binary.
+The synthetic drill covers database recovery and leaves live authentication,
+decoding and external storage for separate checks.

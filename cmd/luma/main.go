@@ -95,12 +95,34 @@ func local(root *os.Root, recursive bool) ([]item, error) {
 func server(items []item, db *sql.DB) http.Handler {
 	return mediaServer(items, db, "", "", "")
 }
+
+// The public HTTPS and paired device handlers never receive this marker.
+// Mark only the final loopback UI so a rescan also uses the current index.
+type insightsAdmin struct{}
+
+func localInsights(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), insightsAdmin{}, true)))
+	})
+}
+
 func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey string) http.Handler {
 	mux := http.NewServeMux()
 	registerTranscode(mux, items, ffmpeg)
 	if db != nil {
 		stateAPI(mux, db)
 		registerRanking(mux, items, db)
+		insights := http.NewServeMux()
+		if err := registerInsights(insights, db, items); err != nil {
+			panic("Cannot initialize local recommendation statistics")
+		}
+		mux.HandleFunc("/api/v1/insights", func(w http.ResponseWriter, r *http.Request) {
+			if r.Context().Value(insightsAdmin{}) != true {
+				w.WriteHeader(404)
+				return
+			}
+			insights.ServeHTTP(w, r)
+		})
 		registerPlanner(mux, db)
 		if err := registerDispatch(mux, db, dispatchURL, dispatchKey); err != nil {
 			panic("Invalid dispatch configuration")
@@ -154,6 +176,9 @@ func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey stri
 			}
 			json.NewEncoder(w).Encode(selected)
 			return
+		}
+		if db != nil && r.Context().Value(insightsAdmin{}) == true {
+			w.Header().Set("X-Luma-Insights", "1")
 		}
 		w.Header().Set("X-Luma-Guest", "1")
 		hidden, err := recommendationExclusions(db, items)
@@ -326,6 +351,21 @@ func scanMounted(root, origin, prefix, catalog string) ([]item, error) {
 }
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "backup", "restore":
+			if err := runBackupCommand(os.Args[1:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "setup", "-config":
+			args, err := setupArgs(os.Args[1:], os.Stdin, os.Stdout)
+			if err != nil {
+				log.Fatal(err)
+			}
+			os.Args = append([]string{os.Args[0]}, args...)
+		}
+	}
 	folder := flag.String("local", "", "local media folder")
 	base := flag.String("openlist", "", "OpenList origin without trailing slash")
 	dir := flag.String("dir", "", "OpenList folder")
@@ -336,7 +376,7 @@ func main() {
 	recursive := flag.Bool("recursive", false, "include non-hidden subdirectories under -local")
 	remoteRecursive := flag.Bool("openlist-recursive", false, "include nested OpenList folders")
 	containerHTTP := flag.Bool("container-http", false, "listen on all container interfaces; publish only on host loopback")
-	indexOnly := flag.Bool("index-only", false, "index and close without listening")
+	indexOnly := flag.Bool("index-only", false, "index local inputs offline and exit")
 	webPort := flag.Int("web-port", 18096, "loopback web port")
 	strmOrigin := flag.String("strm-origin", "", "trusted OpenList origin for signed STRM pointers")
 	strmRoot := flag.String("strm-root", "", "root containing only Movies and TV mounts")
@@ -365,6 +405,9 @@ func main() {
 	advisorModel := flag.String("advisor-model", "", "candidate advisor model")
 	remoteAdvisor := flag.Bool("allow-remote-advisor", false, "allow sending pending candidate metadata to an HTTPS advisor")
 	flag.Parse()
+	if *indexOnly && (*base != "" || *feedURL != "" || *endpoint != "" || *dispatchURL != "" || *advisorURL != "") {
+		log.Fatal("Offline indexing excludes network providers. Use local media, NFO or mounted STRM only.")
+	}
 	dispatchKey := ""
 	if *dispatchURL != "" {
 		dispatchKey = os.Getenv("LUMA_DISPATCH_KEY")
@@ -604,6 +647,9 @@ func main() {
 			next.ServeHTTP(w, r)
 		})
 		handler = localMux
+	}
+	if !*containerHTTP {
+		handler = localInsights(handler)
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", *webPort)
 	log.Print("http://" + addr)

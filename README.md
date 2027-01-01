@@ -4,6 +4,18 @@
 
 Luma is a pilot release for a self-hosted personal cinema. The goal is a single experience across Web, Android and Android TV, from discovering a film to playing it and shaping future recommendations.
 
+## Start with a local library
+
+Run `luma setup PATH` with a new configuration filename in a private directory.
+Select a media directory, database and loopback port when prompted. Restart with
+`luma -config PATH`. Keep the directory private, especially on Windows where
+files inherit access permissions. See [backup and recovery](docs/release.md)
+before upgrading. Database backups are unencrypted and exclude media files.
+
+Web compatibility playback uses MediaSource when supported and otherwise
+uses the browser's native player. It retains a rolling buffer during long
+transcodes. Resume from saved progress to restart outside that window.
+
 ## Try the storage prototype
 
 With Go 1.24 or later, run `go test ./...` and `go vet ./...`. Use Node 22 or newer to run `node --test cmd/luma/recommend.test.cjs`. Tests use synthetic responses and require no cloud account. The prototypes below are for development only.
@@ -129,3 +141,9 @@ Use the version buttons on Web or Android to choose a file. Playback positions, 
 Open pairing on the loopback Web interface. Family pairing shares the entire owner library, history and feedback. For a guest, choose the restricted list **before confirming** the six-digit code. Select 1 to 100 playable files and review the count. Each version is a separate grant. Existing devices keep their current access. To change a grant, disconnect that device and pair it again.
 
 Guest progress, ratings, favorites and recommendations belong to that device. The server filters file and image requests as well as the catalog. Grants follow file IDs, so replacing content at the same path can make the replacement available. Revoke access before reusing a shared path. Removing the pairing deletes its guest state. Revocation blocks new requests, but cannot recall data already delivered or stop every in-flight response. For recovery, follow [the offline checklist](docs/release.md).
+
+## Measuring recommendations
+
+The loopback Web footer offers optional recommendation statistics. Recording is off by default. Once enabled, only centrally ranked cards that remain at least half visible in the foreground for a continuous second count. A page load counts a card at most once. Opening a dialog or switching away interrupts the timer. Device and guest requests cannot access this endpoint.
+
+The local SQLite database stores a work key, exposure count and whether the work already had progress when first shown. The report uses current family feedback, including later corrections. It shows distinct works, likes among rated suggestions, technical complaints, repeated exposure with a current dislike, and works with no initial progress that now have progress or a rating. These are observations, not proof that a recommendation caused a viewing. Disabling stops recording and retains the sample. Reset clears the sample and disables recording without clearing ratings.
