@@ -416,6 +416,8 @@ func main() {
 	relinkFrom := flag.String("relink-from", "", "missing media ID to inspect for owner state transfer")
 	relinkTo := flag.String("relink-to", "", "active replacement media ID")
 	relinkApply := flag.Bool("relink-apply", false, "commit the inspected owner state transfer")
+	var rules ratingRules
+	flag.Var(&rules, "rating-rule", "allow 720p for new feed ratings meeting SOURCE:SCORE:VOTES (repeat per source)")
 	flag.Parse()
 	relinking := *relinkList || *relinkFrom != "" || *relinkTo != "" || *relinkApply
 	if relinking {
@@ -583,7 +585,7 @@ func main() {
 		}
 		return
 	}
-	if *feeds != "" && importFeeds(db, *feeds) != nil {
+	if *feeds != "" && importFeeds(db, *feeds, rules...) != nil {
 		log.Fatal("Invalid candidate feed")
 	}
 	if *versions != "" && importVersions(db, *versions) != nil {
@@ -594,7 +596,7 @@ func main() {
 	}
 	if *feedURL != "" {
 		poll := func() {
-			if discover(context.Background(), db, *feedURL) != nil {
+			if discover(context.Background(), db, *feedURL, rules...) != nil {
 				log.Print("Candidate discovery failed; existing decisions preserved")
 			}
 		}

@@ -18,7 +18,7 @@ import (
 
 var errFeed = errors.New("invalid or unreadable local candidate feed")
 
-func importFeeds(db *sql.DB, root string) error {
+func importFeeds(db *sql.DB, root string, rules ...ratingRule) error {
 	info, e := os.Lstat(root)
 	if e != nil || !info.IsDir() {
 		return errFeed
@@ -42,7 +42,7 @@ func importFeeds(db *sql.DB, root string) error {
 		if !f.Type().IsRegular() {
 			return errFeed
 		}
-		if e = importFeed(db, sidecar(dir, f.Name(), 4<<20)); e != nil {
+		if e = importFeed(db, sidecar(dir, f.Name(), 4<<20), rules...); e != nil {
 			return e
 		}
 	}
@@ -125,7 +125,7 @@ func (v candidateFeatures) valid() bool {
 	return true
 }
 
-func importFeed(db *sql.DB, data []byte) error {
+func importFeed(db *sql.DB, data []byte, rules ...ratingRule) error {
 	if !utf8.Valid(data) {
 		return errFeed
 	}
@@ -153,6 +153,9 @@ func importFeed(db *sql.DB, data []byte) error {
 	}
 	defer tx.Rollback()
 	for _, in := range inputs {
+		if len(rules) > 0 {
+			in.Qualified = false
+		}
 		id, e := insertCandidate(tx, in.queueInput)
 		if e != nil && e != sql.ErrNoRows {
 			return e
@@ -162,7 +165,7 @@ func importFeed(db *sql.DB, data []byte) error {
 				return e
 			}
 		}
-		if e = saveCandidateFeatures(tx, in.Code, in.candidateFeatures); e != nil {
+		if e = saveCandidateFeatures(tx, in.Code, in.candidateFeatures, rules...); e != nil {
 			return e
 		}
 	}
@@ -171,7 +174,7 @@ func importFeed(db *sql.DB, data []byte) error {
 
 // Older pending entries can be enriched once. A repeated import cannot
 // replace existing evidence or modify a reviewed candidate.
-func saveCandidateFeatures(tx *sql.Tx, code string, v candidateFeatures) error {
+func saveCandidateFeatures(tx *sql.Tx, code string, v candidateFeatures, rules ...ratingRule) error {
 	if len(v.Actors)+len(v.Genres)+len(v.Plot)+len(v.Ratings) == 0 {
 		return nil
 	}
@@ -180,9 +183,16 @@ func saveCandidateFeatures(tx *sql.Tx, code string, v candidateFeatures) error {
 		return e
 	}
 	code = queueSeparator.ReplaceAllString(strings.ToUpper(strings.TrimSpace(code)), "-")
-	_, e = tx.Exec(`INSERT INTO candidate_features(candidate,features)
+	result, e := tx.Exec(`INSERT INTO candidate_features(candidate,features)
  SELECT id,? FROM candidates WHERE code=? AND status='pending'
  ON CONFLICT(candidate) DO UPDATE SET features=json_set(candidate_features.features,'$.ratings',json_extract(excluded.features,'$.ratings'))
  WHERE json_type(candidate_features.features,'$.ratings') IS NULL AND json_type(excluded.features,'$.ratings')='array'`, string(raw), code)
-	return e
+	if e != nil || len(rules) == 0 || len(v.Ratings) == 0 {
+		return e
+	}
+	changed, e := result.RowsAffected()
+	if e != nil || changed == 0 {
+		return e
+	}
+	return qualifyRating(tx, code, v.Ratings, rules)
 }

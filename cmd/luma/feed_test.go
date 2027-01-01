@@ -107,3 +107,17 @@ func TestFeedFeaturesAtomic(t *testing.T) {
 		t.Fatal("partial import")
 	}
 }
+
+func TestRatingRuleFlags(t *testing.T) {
+	var rules ratingRules
+	for _, value := range []string{"Survey:8.3:60", "Panel:10:0"} {
+		if err := rules.Set(value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, value := range []string{"survey:1:0", "bad name:8:10", "X:8", "X:8:1:2", "X:NaN:0", "X:10.01:99", "X:8:-1", "X:0:2147483648", "X:9:", "X:1e1:10"} {
+		if rules.Set(value) == nil || len(rules) != 2 {
+			t.Errorf("invalid rule accepted: %s", value)
+		}
+	}
+}

@@ -111,3 +111,27 @@ func TestDiscoveryLimits(t *testing.T) {
 		t.Fatal("invalid feed wrote data")
 	}
 }
+
+func TestDiscoveryRatingRules(t *testing.T) {
+	db, err := openStore(":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `[{"code":"DEMO-1","height":720,"ratings":[{"source":"Survey","score":8.5,"votes":50}]}]`)
+	}))
+	defer srv.Close()
+	var rules ratingRules
+	if err := rules.Set("Survey:8.2:50"); err != nil {
+		t.Fatal(err)
+	}
+	if err := discover(t.Context(), db, srv.URL+"/feed.json", rules...); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM candidates WHERE qualified=1 AND status='pending'").Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+}
