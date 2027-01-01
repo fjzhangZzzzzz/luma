@@ -973,6 +973,40 @@ function candidateDetails(id){
  panel.ontoggle=read
  return panel
 }
+function receiptPanel({id,sourceId,target}){
+ const panel=el('details','candidateDetails reconcile'),fields=el('dl')
+ fields.append(el('dt','','派发目标'),el('dd','',target),el('dt','','来源 ID'),el('dd','',sourceId))
+ const input=el('input'),status=el('p','muted')
+ input.name='receipt';input.type='password';input.autocomplete='off';input.spellcheck=false
+ input.placeholder='粘贴接收端的 Idempotency-Key'
+ input.setAttribute('aria-label','接收回执 Idempotency-Key')
+ status.setAttribute('role','status')
+ const check=btn('确认核对回执',async()=>{
+  if(check.disabled)return
+  const receipt=input.value.trim()
+  if(!receipt){status.textContent='请先填写接收端对应的 Idempotency-Key。';input.focus();return}
+  if(!confirm('已在接收端确认以下任务已受理，并核对了对应的 Idempotency-Key？\n目标 · '+target+'\n来源 ID · '+sourceId+'\n仅核对本地记录，不会重新派发。'))return
+  check.disabled=true;input.value='';input.disabled=true;status.textContent='正在核对回执…'
+  try{
+   const response=await fetch('/api/v1/dispatch/reconcile',{
+    method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({id,sourceId,target,receipt,confirm:true}),signal:AbortSignal.timeout(10000)
+   })
+   if(response.status!==204)throw Error()
+   status.textContent='回执核对已提交，请以刷新后的记录为准。'
+   if(panel.isConnected&&$('candidates').open)await queueUpdate()
+  }catch{
+   status.textContent='未能确认回执，派发结果仍未知。请重新打开核对状态，勿重复派发。'
+   check.disabled=false;input.disabled=false
+  }
+ })
+ check.type='button'
+ panel.ontoggle=()=>{if(!panel.open)input.value=''}
+ panel.append(el('summary','','核对接收回执'),fields,
+  el('p','muted','请在接收端找到目标和来源 ID 均匹配且已受理的任务，再复制该任务的 Idempotency-Key。此操作不会重新派发。'),
+  input,check,status)
+ return panel
+}
 async function queueUpdate(change){
  const ticket=++reviewEpoch
  const note=$('queueNote'),root=$('decisions')
@@ -1027,14 +1061,19 @@ async function queueUpdate(change){
    if(plan)row.append(el('p','',(plan.blocked?'待补充来源':plan.target+' · '+plan.height+'p')+' · '+plan.reason))
    if(sent.has(x.id)){
     const record=sent.get(x.id)
-    if(record.status!=='accepted')row.append(el('p','','派发结果未知，请在接收端核实，禁止重复发送'))
-    else if(record.ambiguous)row.append(el('p','','发现多个同名文件，请先核对版本'))
-    else if(record.mediaId){
-     const file=items.find(v=>v.id===record.mediaId&&v.name===record.target&&v.stream)
-     row.append(el('p','','片库中有同名文件，请核对内容。'+({like:'已喜欢',dislike:'已不喜欢'}[record.rating]||'')))
-     if(file)row.append(btn('查看并评价',e=>{$('candidates').close();detail(file,$('inbox'))}))
-     else row.append(btn('刷新片库',()=>location.reload()))
-    }else row.append(el('p','','接收端已受理，片库中尚未找到目标文件'))
+    if(record.status!=='accepted'){
+     row.append(el('p','','派发结果未知，请在接收端核实，禁止重复发送'))
+     if(record.status==='unknown'&&record.canReconcile===true)row.append(receiptPanel(record))
+    }else{
+     row.append(el('p','',record.reconciled===true?'接收端已受理 · 人工回执核对':'接收端已受理 · 直接确认'))
+     if(record.ambiguous)row.append(el('p','','发现多个同名文件，请先核对版本'))
+     else if(record.mediaId){
+      const file=items.find(v=>v.id===record.mediaId&&v.name===record.target&&v.stream)
+      row.append(el('p','','片库中有同名文件，请核对内容。'+({like:'已喜欢',dislike:'已不喜欢'}[record.rating]||'')))
+      if(file)row.append(btn('查看并评价',e=>{$('candidates').close();detail(file,$('inbox'))}))
+      else row.append(btn('刷新片库',()=>location.reload()))
+     }else row.append(el('p','','片库中尚未找到目标文件'))
+    }
    }else if(dispatchEnabled&&plan&&!plan.blocked){
     const send=btn('确认派发',async()=>{
      if(!confirm('向已配置的下载服务提交 '+plan.target+'？接收端可能立即执行。'))return
@@ -1054,7 +1093,10 @@ async function queueUpdate(change){
   }
  }catch{note.textContent='未能确认结果，请重新打开核对。'}
 }
-$('candidates').onclose=()=>{clearAdvice();reviewEpoch++}
+$('candidates').onclose=()=>{
+ clearAdvice();reviewEpoch++
+ for(const input of $('decisions').querySelectorAll('[name=receipt]'))input.value=''
+}
 $('inbox').onclick=()=>{clearAdvice();$('decisions').replaceChildren();$('candidates').showModal();queueUpdate()}
 $('candidate').onsubmit=e=>{
  e.preventDefault()
