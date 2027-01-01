@@ -97,7 +97,9 @@ function render(){
  const query=$('q').value.trim().toLowerCase()
  const list=items.filter(x=>(resume==="all"||(resume==="resume"?x.p.t:resume==="suggest"?x.score>0&&!x.p.favorite&&!x.p.rating:x.p.favorite))&&(!$('source').value||x.source===$('source').value)&&[x.name,x.title,x.year,x.plot,...(x.actors||[]),...(x.genres||[])].join(' ').toLowerCase().includes(query))
  list.sort((a,b)=>(resume==="suggest"?b.score-a.score:0)||(b.p.at||0)-(a.p.at||0)||a.name.localeCompare(b.name,'zh',{numeric:true}))
- $('count').textContent='媒体库 · '+list.length
+ const total=list.length
+ if(resume==='suggest'&&list.length>12)list.length=12
+ $('count').textContent=resume==='suggest'?'推荐 · '+list.length+' / '+total:'媒体库 · '+list.length
  $('hero').hidden=!!current||!list.length
  if(!current)msg(!items.length?'当前目录没有视频':list.length?'':resume==='suggest'?'收藏或评价带有演员、题材信息的作品后，这里会显示有共同点的未评价作品。':'没有匹配的视频')
  if(list.length){
@@ -185,7 +187,7 @@ async function load(){
  for(const x of rows)x.p=states[x.id]
  if(rows.some(x=>x.source==='NFO')){
   $('pair').hidden=true;$('resume').hidden=true;$('clear').hidden=true
-  document.querySelector('footer').textContent='仅资料预览 · 默认仅本次运行保留反馈'
+  document.querySelector('footer').textContent='仅资料预览 · 反馈保留期限取决于本机数据库设置'
  }
  items=rows;refresh()
 }

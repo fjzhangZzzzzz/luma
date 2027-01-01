@@ -23,3 +23,10 @@ test('reason scopes the vote',()=>{
         assert.deepEqual(rank({rating:'dislike',reason}),[0,0])
     }
 })
+
+test('rare shared genres outrank ubiquitous ones',()=>{
+ const seed={genres:['Common','Rare'],p:{favorite:true}}
+ const a={genres:['Common'],p:{}},b={genres:['Rare'],p:{}}
+ recommend([seed,a,b,{genres:['Common'],p:{}}])
+ assert.ok(b.score>a.score && a.score>0)
+})
