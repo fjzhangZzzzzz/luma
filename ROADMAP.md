@@ -11,9 +11,9 @@ The first usable release should let someone find a title, play it, switch device
 
 ## 1. A playable library
 
-**Today** · The server scans local, OpenList and signed STRM media, can refresh a dedicated STRM library on a timer and accepts a private Jellyfin catalog. Series metadata drives episode navigation. IDs still depend on source paths.
+**Today** · The server scans local, OpenList and signed STRM media, can refresh a dedicated STRM library on a timer and accepts a private Jellyfin catalog. Series metadata drives episode navigation. File IDs still depend on source paths. Metadata-matched films share favorites and offer explicit version selection with separate positions.
 
-**Next** · Separate titles, episodes and file versions. Record stable external identifiers when available, with manual review for ambiguous matches. Support repeatable imports, refreshing expired links, rescans and explicit version selection. Start with local media and OpenList. Keep direct 115 integration optional until independent application authorization is available.
+**Next** · Record stable external identifiers when available, with manual review for ambiguous matches. Support repeatable imports, refreshing expired links, rescans and explicit version selection. Start with local media and OpenList. Keep direct 115 integration optional until independent application authorization is available.
 
 **Acceptance** · Import two versions of one film and two episodes with the same filename in different directories. Rename a file and replace a version. Favorites stay with the title, episodes retain independent positions and mismatched cuts require confirmation. An expired link recovers without exposing credentials. A failed scan cannot remove records.
 

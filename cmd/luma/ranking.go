@@ -215,7 +215,7 @@ func rankLibrary(items []item) func(map[string]state) []recommendation {
 }
 
 func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
-	rank := rankLibrary(items)
+	rank := groupRanking(items)
 	mux.HandleFunc("GET /api/v1/recommendations", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" {
 			w.WriteHeader(405)

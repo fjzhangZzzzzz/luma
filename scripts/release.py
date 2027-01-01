@@ -2,6 +2,7 @@
 import argparse
 from contextlib import closing
 import hashlib
+import io
 import os
 from pathlib import Path
 import platform
@@ -54,7 +55,9 @@ def build(out, targets):
 
 def index(binary, media, db):
     subprocess.run([str(binary), "-index-only", "-local", str(media), "-db", str(db)],
-                   cwd=media.parent, check=True, timeout=15)
+                   cwd=media.parent, check=True, timeout=15,
+                   env={k: v for k, v in os.environ.items()
+                        if k.upper() in ("SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR")})
     with closing(sqlite3.connect(db)) as conn:
         rows = conn.execute("SELECT id,name FROM media").fetchall()
         if len(rows) != 1 or rows[0][1] != "fixture.mp4":
@@ -75,34 +78,49 @@ def clear_pairings(conn):
             conn.execute(f"DELETE FROM {table}")
 
 
-def drill(out):
+def unpack_native(out, target, directory):
+    archive = out / f"luma-{target}.zip"
+    data = archive.read_bytes()
+    checksum = hashlib.sha256(data).hexdigest()
+    lines = (out / "SHA256SUMS").read_text("ascii").splitlines()
+    matches = [line for line in lines if line.endswith("  " + archive.name)]
+    if matches != [f"{checksum}  {archive.name}"]:
+        raise RuntimeError("Native archive checksum mismatch or duplicate entry")
+    directory.mkdir()
+    binary = directory / executable(target)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        if z.namelist() != [binary.name, "LICENSE", "THIRD-PARTY-NOTICES.txt"]:
+            raise RuntimeError("Unexpected archive contents")
+        license_text = z.read("LICENSE")
+        notices = z.read("THIRD-PARTY-NOTICES.txt")
+        if (b"Apache License" not in license_text or b"Version 2.0" not in license_text
+                or b"--- Go " not in notices or b"modernc.org/sqlite@" not in notices):
+            raise RuntimeError("Missing project license or server attributions")
+        binary.write_bytes(z.read(binary.name))
+    binary.chmod(0o700)
+    return binary
+
+
+def drill(out, previous=None):
     machine = platform.machine().lower()
     arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
     target = platform.system().lower() + "-" + arch
     if target not in TARGETS:
         raise RuntimeError("Unsupported native target")
-    archive = out / f"luma-{target}.zip"
-    lines = (out / "SHA256SUMS").read_text("ascii").splitlines()
-    if lines.count(f"{digest(archive)}  {archive.name}") != 1:
-        raise RuntimeError("Native archive checksum mismatch")
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        binary = base / executable(target)
-        with zipfile.ZipFile(archive) as z:
-            if z.namelist() != [binary.name, "LICENSE", "THIRD-PARTY-NOTICES.txt"]:
-                raise RuntimeError("Unexpected archive contents")
-            license_text = z.read("LICENSE")
-            notices = z.read("THIRD-PARTY-NOTICES.txt")
-            if (b"Apache License" not in license_text or b"Version 2.0" not in license_text
-                    or b"--- Go " not in notices or b"modernc.org/sqlite@" not in notices):
-                raise RuntimeError("Missing project license or server attributions")
-            binary.write_bytes(z.read(binary.name))
-        binary.chmod(0o700)
+        binary = unpack_native(out, target, base / "current")
+        initial = binary
+        if previous is not None:
+            initial = unpack_native(previous, target, base / "previous")
+            if digest(initial) == digest(binary):
+                raise RuntimeError("Upgrade requires two distinct native executables")
+            print("Upgrade executable SHA256:", digest(initial), "->", digest(binary))
         media = base / "media"
         media.mkdir()
         (media / "fixture.mp4").write_bytes(b"synthetic indexing fixture")
         original = base / "original.sqlite"
-        stable_id = index(binary, media, original)
+        stable_id = index(initial, media, original)
         snapshot = base / "backup.sqlite"
         restored = base / "restored.sqlite"
         with closing(sqlite3.connect(original)) as src, closing(sqlite3.connect(snapshot)) as backup:
@@ -117,7 +135,11 @@ def drill(out):
             src.execute("INSERT INTO paired_device VALUES(1,zeroblob(32),4102444800)")
             src.commit()
             src.backup(backup)
+        before = digest(snapshot)
         with closing(sqlite3.connect(snapshot)) as backup, closing(sqlite3.connect(restored)) as dst:
+            if [backup.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                    for table in ("linked_devices", "paired_device")] != [2, 1]:
+                raise RuntimeError("Incomplete synthetic pairing fixture")
             backup.backup(dst)
             clear_pairings(dst)
             if dst.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
@@ -128,13 +150,18 @@ def drill(out):
         if index(binary, media, restored) != stable_id:
             raise RuntimeError("Media identity changed")
         with closing(sqlite3.connect(restored)) as conn:
+            if conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise RuntimeError("SQLite integrity check failed after reindexing")
             if any(conn.execute(f"SELECT count(*) FROM {table}").fetchone() != (0,)
-                   for table in ("linked_devices", "paired_device")):
+                   for table in pairing_tables(conn)):
                 raise RuntimeError("Restored device pairing survived")
             rows = conn.execute("SELECT favorite,rating,reason,position,duration FROM media").fetchall()
             if rows != [(1, "like", "story", 12, 90)]:
                 raise RuntimeError("Feedback or playback position lost")
-    print("PASS", target, "native archive, SQLite restore, pairing cleanup, reindex and feedback retention")
+        if digest(snapshot) != before:
+            raise RuntimeError("Pre-upgrade snapshot changed")
+    print("PASS", target, "upgrade" if previous is not None else "recovery",
+          "SQLite restore, pairing cleanup, reindex and feedback retention")
 
 
 if __name__ == "__main__":
@@ -145,8 +172,10 @@ if __name__ == "__main__":
     package.add_argument("--target", action="append", choices=TARGETS)
     restore = subs.add_parser("drill")
     restore.add_argument("out", type=Path)
+    restore.add_argument("--from-release", type=Path, metavar="PREVIOUS",
+                         help="Seed the synthetic database with a different trusted native release")
     args = parser.parse_args()
     if args.action == "build":
         build(args.out, list(dict.fromkeys(args.target or TARGETS)))
     else:
-        drill(args.out)
+        drill(args.out, args.from_release)

@@ -12,7 +12,7 @@ The first experiment connects a narrow playback interface to the [115 Go SDK](ht
 
 ## Roadmap
 
-See the [functional roadmap](ROADMAP.md) for current limits, implementation order and acceptance criteria. The next milestone connects catalog entries to playable media while preserving feedback across version changes.
+See the [functional roadmap](ROADMAP.md) for current limits, implementation order and acceptance criteria. The clients can switch between versions of a movie. See [version matching](#version-matching) for the matching rules and their limits.
 
 ## Privacy and licensing
 
@@ -117,3 +117,9 @@ Web and paired Android clients request `GET /api/v1/recommendations`. Ranking ru
 For optional review on the loopback Web UI, set `-advisor-url` to a local chat completions endpoint and specify `-advisor-model`. Supply a key through `LUMA_ADVISOR_KEY` only when required. HTTPS endpoints require explicit `-allow-remote-advisor`. Leave these options unset for offline use.
 
 Each confirmed request can disclose up to 12 pending titles, their resolution, positional indexes and your preference text to the configured provider. Titles may identify your interests. The server caches results in SQLite and limits new requests to six per hour. Advice cannot approve, download or rename media. Review the queue manually before dispatch.
+
+## Version matching
+
+For movies with an identical trimmed title, four-digit release year and original synopsis of at least 20 characters, the library returns a shared `workId`. This is a metadata heuristic. Correct a mistaken match in the source metadata and rescan. Episodes and incomplete records keep independent identities. A change to the original synopsis can break a match.
+
+Use the version buttons on Web or Android to choose a file. Playback positions, ratings and technical complaints remain file-specific. A favorite applies to all matches and survives a rename if the same metadata is available. On first import an existing favorite on any matching file initializes the shared favorite. Central ranking counts each work once and ignores conflicting taste votes. A different cut never inherits another file's timestamp. Keep a matching SQLite backup before upgrading, since older servers cannot read shared favorites.
