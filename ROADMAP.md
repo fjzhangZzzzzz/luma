@@ -35,9 +35,9 @@ The first usable release should let someone find a title, play it, switch device
 
 ## 4. Discovery and acquisition
 
-**Today** · Optional local or HTTPS feeds populate a review queue with explainable local ranking before acquisition. Quality rules and declared versions produce a proposed selection and filename. Optional source-specific thresholds use both ratings and vote counts for the 720p exception. A local operator can reconcile an uncertain dispatch using a receiver receipt without replaying it. Approval and undo are audited. A complete live inventory can be subscribed separately. Optional read-only staging supports loopback preview before indexing and separately confirmed copies into a local library. Local refresh and preview decisions support review without restarting the server. Archive hides the matched work from recommendations. Upgrade records intent only. Optional candidate advice is review-only. No provider download or file mutation runs automatically.
+**Today** · Optional local or HTTPS feeds populate a review queue with explainable local ranking before acquisition. Quality rules and declared versions produce a proposed selection and filename. Optional source-specific thresholds use both ratings and vote counts for the 720p exception. A local operator can reconcile an uncertain dispatch using a receiver receipt without replaying it. Approval and undo are audited. A complete live inventory can be subscribed separately. Loopback review supports local and read-only OpenList staging. An optional verified receiver downloads allowlisted direct files into private local staging. A separate confirmation can copy a kept file into a local library. Local refresh and preview decisions support review without restarting the server. Archive hides the matched work from recommendations. Upgrade records intent only. Optional candidate advice is review-only. No provider download or file mutation runs automatically.
 
-**Next** · Verify permitted catalog providers and authorized acquisition against a real receiver. Verify receiver integration and recovery on real storage. Treat the agent as a planner with scoped tools. Enforce quotas, deduplication, approval boundaries and a durable operation history outside the model.
+**Next** · Verify permitted catalog providers and production storage with scoped credentials. Treat the agent as a planner with scoped tools. Enforce quotas, deduplication, approval boundaries and a durable operation history outside the model.
 
 **Acceptance** · A candidate can reach preview and feedback without a second UI. A duplicate job, failed provider or restart cannot overwrite a file or repeat an acquisition. A rejected candidate stays out of ordinary recommendations unless explicitly reconsidered.
 
@@ -45,6 +45,6 @@ The first usable release should let someone find a title, play it, switch device
 
 **Today** · Source builds include a release Android client and offline server archive tooling. The restoration drill checks indexing, playback state, ratings and revoked access. Distribution inventory is tracked separately.
 
-**Next** · Extend Linux clean-build verification and the native setup and upgrade drills to additional platforms. Exercise restore on each target architecture.
+**Next** · Retain native restore and upgrade coverage for all five server targets and extend independent clean-build verification beyond Linux amd64.
 
 **Acceptance** · A new installation can be configured without private infrastructure. Upgrade and restore preserve library mappings, permissions and feedback. Test recovery with no external model available.

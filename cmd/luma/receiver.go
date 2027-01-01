@@ -1,0 +1,217 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+type delivery struct {
+	dispatchPayload
+	Bytes int64  `json:"bytes"`
+	SHA   string `json:"sha256"`
+	url   string
+}
+
+type receiver struct {
+	files map[string]delivery
+	stage *os.Root
+	busy  atomic.Bool
+}
+
+var deliveryHash = regexp.MustCompile("^[0-9a-f]{64}$")
+
+func newReceiver(file string, stage *os.Root, budget int64) (*receiver, error) {
+	if stage == nil || budget <= 0 {
+		return nil, os.ErrInvalid
+	}
+	st, err := os.Lstat(file)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > 4<<20 {
+		return nil, os.ErrInvalid
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, os.ErrInvalid
+	}
+	defer f.Close()
+	d := json.NewDecoder(io.LimitReader(f, (4<<20)+1))
+	if t, e := d.Token(); e != nil || t != json.Delim('[') {
+		return nil, os.ErrInvalid
+	}
+	x := &receiver{files: map[string]delivery{}, stage: stage}
+	urls := map[string]bool{}
+	for d.More() {
+		var v delivery
+		fields := map[string]any{"sourceId": &v.SourceID, "target": &v.Target, "bytes": &v.Bytes, "sha256": &v.SHA, "url": &v.url}
+		if !advisorObject(d, fields) || len(fields) != 0 {
+			return nil, os.ErrInvalid
+		}
+		code := strings.TrimSuffix(v.Target, filepath.Ext(v.Target))
+		if !sourceIDPattern.MatchString(v.SourceID) || code == "" || planCode(code) != code || !video(v.Target) || !filepath.IsLocal(v.Target) || !validDiscoveryURL(v.url) || !deliveryHash.MatchString(v.SHA) || v.Bytes <= 0 || v.Bytes > budget || urls[v.url] || x.files[v.SourceID].Bytes != 0 {
+			return nil, os.ErrInvalid
+		}
+		x.files[v.SourceID] = v
+		urls[v.url] = true
+		budget -= v.Bytes
+	}
+	if t, e := d.Token(); e != nil || t != json.Delim(']') || d.Decode(new(any)) != io.EOF || len(x.files) == 0 {
+		return nil, os.ErrInvalid
+	}
+	return x, nil
+}
+
+func (x *receiver) wrap(next http.Handler, db *sql.DB) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/receiver":
+			if !localAdminRequest(r) || r.Method != "GET" {
+				w.WriteHeader(403)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			list := make([]delivery, 0, len(x.files))
+			for _, v := range x.files {
+				list = append(list, v)
+			}
+			json.NewEncoder(w).Encode(list)
+			return
+		case "/api/v1/dispatch":
+			if r.Method == "POST" {
+				w.Header().Set("Cache-Control", "no-store")
+				if !localJSONPost(r) {
+					w.WriteHeader(403)
+					return
+				}
+				w.WriteHeader(x.receive(r, db))
+				return
+			}
+			fallthrough
+		case "/api/v1/library":
+			if localAdminRequest(r) {
+				w.Header().Set("X-Luma-Receiver", "verified")
+				w.Header().Set("X-Luma-Dispatch", "1")
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (x *receiver) receive(r *http.Request, db *sql.DB) int {
+	var v dispatchRequest
+	if !v.decode(json.NewDecoder(http.MaxBytesReader(nil, r.Body, 2048))) || !v.Confirm || v.ID <= 0 {
+		return 400
+	}
+	source, ok := x.files[v.SourceID]
+	if !ok || source.Target != v.Target || len(r.Header.Values("X-Luma-Expected-SHA256")) != 1 || r.Header.Get("X-Luma-Expected-SHA256") != source.SHA {
+		return 409
+	}
+	if !x.busy.CompareAndSwap(false, true) {
+		return 409
+	}
+	defer x.busy.Store(false)
+	if _, err := x.stage.Lstat(v.Target); !errors.Is(err, os.ErrNotExist) {
+		return 409
+	}
+	if !persistentDispatchDB(db) {
+		return 500
+	}
+	if status := reserveDispatch(db, v, source.receipt()); status != 0 {
+		return status
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Hour)
+	defer cancel()
+	if status := source.transfer(ctx, x.stage); status != 204 {
+		return status
+	}
+	if !acceptDispatch(db, v.ID) {
+		return 502
+	}
+	return 204
+}
+
+// Bind crash recovery to this particular operator-approved content. This
+// namespace cannot be accepted as an external webhook receipt.
+func (v delivery) receipt() string { return "verified:" + identify(v.SourceID, v.Target, v.SHA) }
+func (v delivery) transfer(ctx context.Context, stage *os.Root) int {
+	req, err := http.NewRequestWithContext(ctx, "GET", v.url, nil)
+	if err != nil {
+		return 502
+	}
+	req.Header.Set("Accept-Encoding", "identity")
+	c := http.Client{Transport: &http.Transport{DisableKeepAlives: true, DisableCompression: true, ResponseHeaderTimeout: 30 * time.Second, MaxResponseHeaderBytes: 32 << 10}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := c.Do(req)
+	if err != nil {
+		return 502
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 || res.ContentLength >= 0 && res.ContentLength != v.Bytes {
+		return 502
+	}
+	tmp := ".luma-" + rand.Text() + ".part"
+	out, err := stage.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return 409
+	}
+	defer stage.Remove(tmp)
+	defer out.Close()
+	h := sha256.New()
+	n, err := io.CopyN(io.MultiWriter(out, h), res.Body, v.Bytes)
+	if err != nil || n != v.Bytes || fmt.Sprintf("%x", h.Sum(nil)) != v.SHA {
+		return 502
+	}
+	var extra [1]byte
+	if n, e := res.Body.Read(extra[:]); n != 0 || e != io.EOF {
+		return 502
+	}
+	if out.Sync() != nil || out.Close() != nil || ctx.Err() != nil {
+		return 502
+	}
+	return publishCopy(stage, tmp, v.Target)
+}
+
+// Startup may finish the database transition after a crash between publishing
+// and acceptance. It never initiates network requests or retries downloads.
+func (x *receiver) recoverPublished(db *sql.DB) error {
+	for _, v := range x.files {
+		var id int64
+		err := db.QueryRow("SELECT candidate FROM dispatch_outbox WHERE status='unknown' AND request_id=? AND target=? AND source_id=?", v.receipt(), v.Target, v.SourceID).Scan(&id)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		info, _ := stagedInfo(x.stage, v.Target)
+		if info == nil || info.Size() != v.Bytes {
+			continue
+		}
+		f, err := x.stage.Open(v.Target)
+		if err != nil {
+			continue
+		}
+		h := sha256.New()
+		n, e := io.CopyN(h, f, v.Bytes)
+		f.Close()
+		after, _ := stagedInfo(x.stage, v.Target)
+		if e == nil && n == v.Bytes && after != nil && os.SameFile(info, after) && after.Size() == v.Bytes && after.ModTime().Equal(info.ModTime()) && fmt.Sprintf("%x", h.Sum(nil)) == v.SHA {
+			if !acceptDispatch(db, id) {
+				return os.ErrInvalid
+			}
+		}
+	}
+	return nil
+}

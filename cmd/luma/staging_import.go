@@ -134,6 +134,17 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, stage, library *os.
 	if current == nil || key != v.media || !os.SameFile(info, current) || ctx.Err() != nil {
 		return 409
 	}
+	if code := publishCopy(library, tmp, v.target); code != 204 {
+		return code
+	}
+	// Never undo a published file. After a crash its presence prevents replay.
+	if tx.Commit() != nil {
+		return 202
+	}
+	return 204
+}
+
+func publishCopy(library *os.Root, tmp, target string) int {
 	// Use a trusted, stable local directory. Only the completed private copy
 	// is linked, never the receiver's source. Link fails if a target appeared.
 	dir, e := library.Stat(".")
@@ -141,15 +152,11 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, stage, library *os.
 	if e != nil || err != nil || !os.SameFile(dir, pathInfo) {
 		return 409
 	}
-	if err := os.Link(filepath.Join(library.Name(), tmp), filepath.Join(library.Name(), v.target)); err != nil {
+	if err := os.Link(filepath.Join(library.Name(), tmp), filepath.Join(library.Name(), target)); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return 409
 		}
 		return 500
-	}
-	// Never undo a published file. After a crash its presence prevents replay.
-	if tx.Commit() != nil {
-		return 202
 	}
 	return 204
 }

@@ -141,6 +141,41 @@ Each confirmed request can disclose up to 12 pending titles, their resolution, p
 
 ### After preview
 
+### Receive a verified file locally
+
+For authorized direct downloads, start the native server with a dedicated
+private staging directory and a separate receiver manifest, for example
+
+    luma -local /media/library -staging /media/incoming -feeds /private/feeds -versions /private/versions -receiver-manifest /private/sources.json -receiver-max-bytes 10737418240
+
+Keep the manifest outside the library, staging directory and feed directories.
+Use an operator-owned JSON array. For each version, supply the exact opaque
+`sourceId`, planned `target`, trusted direct HTTPS `url`, positive integer
+`bytes` and lowercase hexadecimal `sha256` from the provider. For example,
+replace the illustrative values below with the trusted file's actual details.
+
+    [{"sourceId":"source_1","target":"DEMO-123.mkv","url":"https://media.example/clip.mkv","bytes":6,"sha256":"bef57ec7f53a6d40beb640a780a639c83bc29ac8a9816f1fc6c5c6dcd93c4721"}]
+
+Only explicit local review can start a transfer. The server loads the manifest
+at startup and limits the sum of declared sizes to the configured byte budget.
+One transfer can run at a time. The browser sees the expected digest and size,
+never the source URL. Use HTTPS without credentials, query strings or redirects.
+Loopback HTTP is available for a trusted local source. The receiver cannot run
+alongside a dispatch webhook or cloud staging. No model or feed supplies URLs.
+Keep the review tab open until the transfer finishes. On a verified download
+the queue opens the staged preview. Import requires a separate confirmation
+and the import settings below.
+
+The server reserves the dispatch before connecting and publishes only the
+complete verified file without overwriting an existing path. If the server
+stops after publication, restarting with the same manifest verifies the file
+locally before accepting it. Failed or interrupted requests remain unresolved
+and are never automatically retried. Inspect the destination and the audit
+record before taking further action. Review leftover hidden partial files
+with the service stopped. The receiver does not process torrents or magnets.
+
+### Review staging
+
 To review deliveries before indexing, pass `-staging DIRECTORY` on the native
 server. Use a dedicated flat directory outside all library roots and mounts.
 Only a trusted receiver should publish finished files here, using atomic
