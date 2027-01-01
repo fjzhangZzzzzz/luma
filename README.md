@@ -39,13 +39,13 @@ Never attach account credentials, signed URLs, personal catalogs or viewing hist
 
 ## Separate private library
 
-On a trusted single-user computer, start a second instance with its own absolute paths and a distinct loopback port. Create a dedicated directory named `.luma-private` outside shared trees and keep it and its parent accessible only to your account. Use a new database.
+On a trusted single-user computer, start a second instance with its own absolute paths and a distinct loopback port. Create a dedicated directory named `.luma-private` outside shared trees and keep it and its parent accessible only to your account. Use a new database. Supply a trusted TLS certificate valid for 127.0.0.1 and set a distinct random `LUMA_PRIVATE_PASSWORD` in the process environment (at least 32 printable non-space ASCII characters with 12 distinct characters). Do not reuse the family password.
 
-    luma -private-library -local /absolute/personal/.luma-private -db /absolute/personal/private.sqlite -web-port 18198 -local-rescan
+    luma -private-library -local /absolute/personal/.luma-private -db /absolute/personal/private.sqlite -web-port 18198 -local-rescan -tls-cert /absolute/personal/cert.pem -tls-key /absolute/personal/key.pem
 
-Open http://127.0.0.1:18198. Local review, search, playback, favorites and feedback use this instance. For confirmed copies use a separate staging directory and the normal staging import flags. Use separate feeds, covers and backups. Keep remote providers disabled unless you intend to share data with them.
+Open https://127.0.0.1:18198 and sign in. Sessions expire after 12 hours or on restart. Signing out revokes the current session, cancels active transfers and notifies other tabs in the same browser. Already buffered or saved data cannot be recalled. Local review, search, playback, favorites and feedback use this instance. For confirmed copies use a separate staging directory and the normal staging import flags. Use separate feeds, covers and backups. Keep remote providers disabled unless you intend to share data with them.
 
-Private mode rejects device pairing, network listeners, container mode and shared library databases. The private database marker survives backup and restore. Ordinary scans skip the hidden folder and refuse explicit roots inside it. Never mount the private tree inside another media service. Do not open the private database or folder with older builds that lack these checks. This is local separation, not encryption or user authentication. Local processes can access loopback. Stop the process when finished.
+Private mode rejects device pairing, non-loopback listeners, container mode and shared library databases. The private database marker survives backup and restore. Ordinary scans skip the hidden folder and refuse explicit roots inside it. Never mount the private tree inside another media service. Do not open the private database or folder with older builds that lack these checks. Keep the host and browser trusted. Login does not encrypt media or the database at rest. Local processes running as your user can read your files. Stop the process when finished.
 
 ## Loopback media browser
 

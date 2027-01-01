@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -461,8 +462,19 @@ func main() {
 	var rules ratingRules
 	flag.Var(&rules, "rating-rule", "allow 720p for new feed ratings meeting SOURCE:SCORE:VOTES (repeat per source)")
 	flag.Parse()
+	var privateTLS *tls.Config
+	if *privateLibrary && !*indexOnly {
+		identity, err := tls.LoadX509KeyPair(*cert, *keyFile)
+		if err != nil {
+			log.Fatal("Private mode requires a TLS certificate and key")
+		}
+		if _, err = authenticatedWeb(http.NotFoundHandler(), "127.0.0.1", os.Getenv("LUMA_PRIVATE_PASSWORD")); err != nil {
+			log.Fatal("Private mode requires a strong LUMA_PRIVATE_PASSWORD")
+		}
+		privateTLS = &tls.Config{Certificates: []tls.Certificate{identity}, MinVersion: tls.VersionTLS12}
+	}
 	if *privateLibrary {
-		if !validPrivateRoot(*folder, *dbPath) || *tv || *containerHTTP || *secureAddr != "" || *secureHost != "" || *cert != "" || *keyFile != "" || *base != "" || *strmRoot != "" || *nfo != "" || *webPort == 18096 {
+		if !validPrivateRoot(*folder, *dbPath) || *tv || *containerHTTP || *secureAddr != "" || *secureHost != "" || *base != "" || *strmRoot != "" || *nfo != "" || *webPort == 18096 {
 			log.Fatal("Private mode requires a dedicated absolute .luma-private folder, absolute database, separate web port and no sharing")
 		}
 	} else {
@@ -794,7 +806,7 @@ func main() {
 			}()
 		}
 	}
-	if *secureAddr != "" || *secureHost != "" || *cert != "" || *keyFile != "" {
+	if !*privateLibrary && (*secureAddr != "" || *secureHost != "" || *cert != "" || *keyFile != "") {
 		protected, err := authenticatedWeb(handler, *secureHost, os.Getenv("LUMA_WEB_PASSWORD"))
 		if err != nil || *secureAddr == "" || *cert == "" || *keyFile == "" || *containerHTTP {
 			log.Fatal("Invalid HTTPS options")
@@ -875,10 +887,19 @@ func main() {
 			}
 		}
 	}
-	if *privateLibrary {
-		handler = privateLibraryUI(handler)
-	}
 	addr := fmt.Sprintf("127.0.0.1:%d", *webPort)
+	if *privateLibrary {
+		protected, err := privateWeb(handler, addr, os.Getenv("LUMA_PRIVATE_PASSWORD"))
+		if err != nil || privateTLS == nil {
+			log.Fatal("Private mode requires TLS certificate, key and a strong LUMA_PRIVATE_PASSWORD")
+		}
+		s := http.Server{Addr: addr, TLSConfig: privateTLS, Handler: protected, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
+		log.Print("https://" + addr)
+		if s.ListenAndServeTLS("", "") != nil {
+			log.Fatal("Cannot serve private library")
+		}
+		return
+	}
 	log.Print("http://" + addr)
 	if *webPort != 18096 {
 		handler = loopbackPort(addr, handler)
