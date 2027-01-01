@@ -40,6 +40,7 @@ progress{position:absolute;bottom:0;width:100%;height:5px;accent-color:#80ebce}
 <div id="grid"></div>
 <footer>单用户 · 进度与评价保存在此服务器<button id="clear">清除本库进度</button></footer>
 </main>
+<script src="/recommend.js"></script>
 <script>
 const $=id=>document.getElementById(id), video=document.querySelector('video')
 let items=[], current=null, resume="all", ready=false
@@ -91,33 +92,8 @@ for(const id of ['like','dislike','reason']){
  if(id==='reason')$(id).onchange=update
  else $(id).onclick=update
 }
-function recommend(){
- const weights=new Map()
- const fields=x=>[['cast',x.actors||[]],['theme',x.genres||[]]]
- for(const x of items){
-  const p=x.p
-  for(const [kind,names] of fields(x)){
-   const vote=p.rating==='like'?1:p.rating==='dislike'?-1:0
-   const signal=(p.favorite?2:0)+(p.reason===kind||!p.reason?vote:0)
-   for(const name of new Set(names)){
-    const k=kind+'|'+name
-    if(name.trim())weights.set(k,(weights.get(k)||0)+signal)
-   }
-  }
- }
- for(const x of items){
-  x.why=[];x.score=0
-  for(const [kind,names] of fields(x)){
-   for(const name of new Set(names)){
-    const w=weights.get(kind+'|'+name)||0
-    x.score+=w*(kind==='cast'?2:1)
-    if(w>0)x.why.push((kind==='cast'?'演员 · ':'题材 · ')+name)
-   }
-  }
- }
-}
 function render(){
- recommend()
+ recommend(items)
  const query=$('q').value.trim().toLowerCase()
  const list=items.filter(x=>(resume==="all"||(resume==="resume"?x.p.t:resume==="suggest"?x.score>0&&!x.p.favorite&&!x.p.rating:x.p.favorite))&&(!$('source').value||x.source===$('source').value)&&[x.name,x.title,x.year,x.plot,...(x.actors||[]),...(x.genres||[])].join(' ').toLowerCase().includes(query))
  list.sort((a,b)=>(resume==="suggest"?b.score-a.score:0)||(b.p.at||0)-(a.p.at||0)||a.name.localeCompare(b.name,'zh',{numeric:true}))

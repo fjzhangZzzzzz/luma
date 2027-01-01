@@ -31,6 +31,9 @@ type item struct {
 //go:embed home.html
 var home []byte
 
+//go:embed recommend.js
+var ranking []byte
+
 type entry struct {
 	metadata
 	ID     string `json:"id"`
@@ -88,6 +91,10 @@ func server(items []item, db *sql.DB) http.Handler {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(home)
+	})
+	mux.HandleFunc("GET /recommend.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write(ranking)
 	})
 	catalog := make([]entry, 0, len(items))
 	for i, v := range items {

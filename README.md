@@ -6,7 +6,7 @@ Luma is an early prototype for a self-hosted personal cinema. The goal is a sing
 
 ## Try the storage prototype
 
-With Go 1.24 or later, run `go test ./...` and `go vet ./...`. Tests use synthetic responses and require no cloud account. The prototypes below are for development only.
+With Go 1.24 or later, run `go test ./...` and `go vet ./...`. Use Node 22 or newer to run `node --test cmd/luma/recommend.test.cjs`. Tests use synthetic responses and require no cloud account. The prototypes below are for development only.
 
 The first experiment connects a narrow playback interface to the [115 Go SDK](https://github.com/OpenListTeam/115-sdk-go). It preserves signed URLs and rejects mismatched or ambiguous responses. Live compatibility remains unverified.
 
