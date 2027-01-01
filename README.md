@@ -137,7 +137,7 @@ Web and paired Android clients request `GET /api/v1/recommendations`. Ranking ru
 
 For optional review on the loopback Web UI, set `-advisor-url` to a local chat completions endpoint and specify `-advisor-model`. Supply a key through `LUMA_ADVISOR_KEY` only when required. HTTPS endpoints require explicit `-allow-remote-advisor`. Leave these options unset for offline use.
 
-Each confirmed request can disclose up to 12 pending titles, their resolution, positional indexes and your preference text to the configured provider. Titles may identify your interests. The server caches results in SQLite and limits new requests to six per hour. Advice cannot approve, download or rename media. Review the queue manually before dispatch.
+Each confirmed request can disclose up to 12 pending titles, their resolution, positional indexes and your preference text to the configured provider. With a version inventory, Luma uses the selected resolution and skips blocked entries within the latest 12 pending titles. Titles may identify your interests. The server caches results in SQLite and limits new requests to six per hour. Advice cannot approve, download or rename media. Review the queue manually before dispatch.
 
 ### After preview
 
