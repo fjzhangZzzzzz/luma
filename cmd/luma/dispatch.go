@@ -108,6 +108,10 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 	})
 	mux.HandleFunc("POST /api/v1/dispatch", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		if len(r.Header.Values("X-Luma-Expected-SHA256")) != 0 {
+			w.WriteHeader(409)
+			return
+		}
 		if r.Header.Get("Content-Type") != "application/json" || len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != "http://127.0.0.1:18096" {
 			w.WriteHeader(403)
 			return
@@ -153,6 +157,10 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 	return nil
 }
 
+func (v dispatchRequest) matches(p planEntry) bool {
+	return p.ID == v.ID && p.Revision == v.Revision && !p.Blocked && p.SourceID == v.SourceID && p.Target == v.Target
+}
+
 // Revalidate the approved plan and durably record an uncertain result before
 // issuing the one external request. No process restart can replay this entry.
 func reserveDispatch(db *sql.DB, v dispatchRequest, requestID string) int {
@@ -166,7 +174,7 @@ func reserveDispatch(db *sql.DB, v dispatchRequest, requestID string) int {
 		return 500
 	}
 	for _, p := range plan {
-		if p.ID != v.ID || p.Revision != v.Revision || p.Blocked || p.SourceID != v.SourceID || p.Target != v.Target {
+		if !v.matches(p) {
 			continue
 		}
 		now := time.Now().UnixMilli()
@@ -185,7 +193,8 @@ func reserveDispatch(db *sql.DB, v dispatchRequest, requestID string) int {
 	return 409
 }
 
-func acceptDispatch(db *sql.DB, id int64) bool {
+func acceptDispatch(db *sql.DB, id int64) bool { return acceptWithReceipt(db, id, "", "", "") }
+func acceptWithReceipt(db *sql.DB, id int64, scope, taskID, filename string) bool {
 	tx, e := db.Begin()
 	if e != nil {
 		return false
@@ -198,6 +207,11 @@ func acceptDispatch(db *sql.DB, id int64) bool {
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return false
+	}
+	if scope != "" {
+		if _, e = tx.Exec("INSERT INTO offline_receipts(candidate,scope,task_id,filename) VALUES(?,?,?,?)", id, scope, taskID, filename); e != nil {
+			return false
+		}
 	}
 	_, e = tx.Exec("INSERT INTO candidate_events(candidate,action,status,at) SELECT id,'dispatch-accepted',status,? FROM candidates WHERE id=?", now, id)
 	return e == nil && tx.Commit() == nil
@@ -239,15 +253,17 @@ func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, sourc
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
-		rows, e := db.QueryContext(r.Context(), "SELECT candidate,source_id,target,status,at, EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=dispatch_outbox.candidate AND e.action='dispatch-reconciled'), EXISTS(SELECT 1 FROM candidates c WHERE c.id=dispatch_outbox.candidate AND c.status='approved'), EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=dispatch_outbox.candidate AND e.action='staged-import') FROM dispatch_outbox ORDER BY at DESC")
+		rows, e := db.QueryContext(r.Context(), "SELECT candidate,source_id,target,status,at,filename,scope, CASE WHEN request_id LIKE 'openlist115:%' THEN 'openlist115' WHEN request_id LIKE 'verified:%' THEN 'verified' ELSE '' END, EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=dispatch_outbox.candidate AND e.action='dispatch-reconciled'), EXISTS(SELECT 1 FROM candidates c WHERE c.id=dispatch_outbox.candidate AND c.status='approved'), EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=dispatch_outbox.candidate AND e.action='staged-import') FROM dispatch_outbox JOIN staged_targets USING(candidate) ORDER BY at DESC")
 		if e != nil {
 			w.WriteHeader(500)
 			return
 		}
 		defer rows.Close()
 		type record struct {
-			approved bool
-			Imported bool `json:"imported,omitempty"`
+			approved        bool
+			filename, scope string
+			Receiver        string `json:"receiver,omitempty"`
+			Imported        bool   `json:"imported,omitempty"`
 			acquisitionMatch
 			previewDecision
 			Staged       *stagedMedia `json:"staged,omitempty"`
@@ -261,11 +277,11 @@ func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, sourc
 		result := []record{}
 		for rows.Next() {
 			var v record
-			if e = rows.Scan(&v.ID, &v.SourceID, &v.Target, &v.Status, &v.At, &v.Reconciled, &v.approved, &v.Imported); e != nil {
+			if e = rows.Scan(&v.ID, &v.SourceID, &v.Target, &v.Status, &v.At, &v.filename, &v.scope, &v.Receiver, &v.Reconciled, &v.approved, &v.Imported); e != nil {
 				w.WriteHeader(500)
 				return
 			}
-			v.CanReconcile = enabled && v.Status == "unknown" && localAdminRequest(r)
+			v.CanReconcile = v.Receiver == "" && enabled && v.Status == "unknown" && localAdminRequest(r)
 			result = append(result, v)
 		}
 		if rows.Err() != nil {
@@ -289,7 +305,7 @@ func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, sourc
 		var loaded bool
 		for i, v := range result {
 			if v.Status == "accepted" {
-				if source != nil && decisions != nil && v.approved && !v.Imported {
+				if source != nil && decisions != nil && v.approved && !v.Imported && (v.scope == "" || v.scope == source.scope()) {
 					if !loaded {
 						loaded = true
 						files, err = source.snapshot(r.Context())
@@ -297,7 +313,7 @@ func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, sourc
 							w.Header().Set("X-Luma-Staging-Unavailable", "1")
 						}
 					}
-					if id, ok := source.identity(files, v.Target); ok {
+					if id, ok := source.identity(files, v.filename); ok {
 						d := decisions[previewKey{v.ID, id}]
 						d.CanDecide = true
 						result[i].Staged = &stagedMedia{id, d}

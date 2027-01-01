@@ -83,7 +83,14 @@ func initQueue(db *sql.DB) error {
  version INTEGER NOT NULL CHECK(version>0),PRIMARY KEY(candidate,media_id));
  CREATE TABLE IF NOT EXISTS dispatch_outbox(
  candidate INTEGER PRIMARY KEY REFERENCES candidates(id),source_id TEXT NOT NULL UNIQUE,
- target TEXT NOT NULL UNIQUE,request_id TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('unknown','accepted')),at INTEGER NOT NULL);`)
+ target TEXT NOT NULL UNIQUE,request_id TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('unknown','accepted')),at INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS offline_receipts(
+ candidate INTEGER PRIMARY KEY REFERENCES dispatch_outbox(candidate),
+ scope TEXT NOT NULL,task_id TEXT NOT NULL,filename TEXT NOT NULL,
+ UNIQUE(scope,task_id),UNIQUE(scope,filename));
+ CREATE VIEW IF NOT EXISTS staged_targets AS
+ SELECT d.candidate,coalesce(o.filename,d.target) AS filename,coalesce(o.scope,'') AS scope
+ FROM dispatch_outbox d LEFT JOIN offline_receipts o USING(candidate);`)
 	return err
 }
 

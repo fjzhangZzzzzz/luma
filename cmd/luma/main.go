@@ -228,10 +228,10 @@ func remote(base, dir, token string) ([]item, error) {
 }
 
 func remotePage(base, dir, token string, onDir func(string) error) ([]item, error) {
-	return remoteListing(context.Background(), base, dir, token, onDir, false)
+	return remoteListing(context.Background(), base, dir, token, onDir, false, nil)
 }
 
-func remoteListing(parent context.Context, base, dir, token string, onDir func(string) error, staging bool) ([]item, error) {
+func remoteListing(parent context.Context, base, dir, token string, onDir func(string) error, staging bool, seen map[string]bool) ([]item, error) {
 	u, e := url.Parse(base)
 	if e != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "127.0.0.1")) || !strings.HasPrefix(dir, "/") || path.Clean(dir) != dir {
 		return nil, unavailable
@@ -239,7 +239,9 @@ func remoteListing(parent context.Context, base, dir, token string, onDir func(s
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	var out []item
-	seen := map[string]bool{}
+	if seen == nil {
+		seen = map[string]bool{}
+	}
 	total := -1
 	for n := 1; n <= 100; n++ {
 		b, _ := json.Marshal(map[string]any{"path": dir, "page": n, "per_page": 100, "refresh": false})
@@ -255,8 +257,8 @@ func remoteListing(parent context.Context, base, dir, token string, onDir func(s
 		}
 		var v struct {
 			Code int
-			Data struct {
-				Total   int
+			Data *struct {
+				Total   *int
 				Content []struct {
 					Name, Sign string
 					Size       int64
@@ -267,10 +269,10 @@ func remoteListing(parent context.Context, base, dir, token string, onDir func(s
 		}
 		e = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&v)
 		resp.Body.Close()
-		if e != nil || resp.StatusCode != 200 || v.Code != 200 || n > 1 && total != v.Data.Total {
+		if e != nil || resp.StatusCode != 200 || v.Code != 200 || v.Data == nil || v.Data.Total == nil || n > 1 && total != *v.Data.Total {
 			return nil, unavailable
 		}
-		total = v.Data.Total
+		total = *v.Data.Total
 		for _, f := range v.Data.Content {
 			if seen[f.Name] {
 				return nil, unavailable
@@ -429,6 +431,8 @@ func main() {
 	allowedDevices := flag.String("device-allow", "", "comma-separated permitted device IPs")
 	mobileCert := flag.String("device-cert", "", "device TLS server certificate")
 	mobileKey := flag.String("device-key", "", "device TLS server private key")
+	offlineFile := flag.String("offline-manifest", "", "private allowlist for explicitly confirmed OpenList 115 Open tasks")
+	offlineLimit := flag.Int64("offline-max-tasks", 0, "maximum entries in the offline allowlist")
 	receiverFile := flag.String("receiver-manifest", "", "private allowlist of verified downloads for loopback review")
 	receiverBudget := flag.Int64("receiver-max-bytes", 0, "total allowed bytes across the receiver manifest")
 	dispatchURL := flag.String("dispatch-url", "", "optional approved-plan webhook with explicit second confirmation")
@@ -474,6 +478,16 @@ func main() {
 		downloads, err = newReceiver(*receiverFile, stage, *receiverBudget)
 		if err != nil {
 			log.Fatal("Invalid verified download manifest or budget")
+		}
+	}
+	if *offlineFile != "" || *offlineLimit != 0 {
+		if previews == nil || previews.root != nil || downloads != nil || *dispatchURL != "" {
+			log.Fatal("Offline tasks require dedicated OpenList staging without another receiver")
+		}
+		var err error
+		downloads, err = newOfflineReceiver(*offlineFile, previews, os.Getenv("LUMA_OFFLINE_TOKEN"), *offlineLimit)
+		if err != nil {
+			log.Fatal("Invalid offline allowlist, credentials or task budget")
 		}
 	}
 	relinking := *relinkList || *relinkFrom != "" || *relinkTo != "" || *relinkApply
@@ -789,7 +803,7 @@ func main() {
 			handler = local
 			if downloads != nil {
 				if !persistentDispatchDB(db) {
-					log.Fatal("Verified receiver requires a persistent database")
+					log.Fatal("Receiver requires a persistent database")
 				}
 				if err := downloads.recoverPublished(db); err != nil {
 					log.Fatal("Cannot reconcile verified deliveries")

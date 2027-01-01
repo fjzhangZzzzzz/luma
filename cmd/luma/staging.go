@@ -36,7 +36,7 @@ func (s *previewSource) snapshot(ctx context.Context) (map[string]item, error) {
 	if s == nil || s.root != nil {
 		return nil, nil
 	}
-	files, err := remoteListing(ctx, s.base, s.dir, s.token, nil, true)
+	files, err := remoteListing(ctx, s.base, s.dir, s.token, nil, true, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -122,8 +122,8 @@ func registerStaging(mux *http.ServeMux, db *sql.DB, source *previewSource) {
 			return
 		}
 		var name string
-		err = db.QueryRowContext(r.Context(), `SELECT d.target FROM dispatch_outbox d JOIN candidates c ON c.id=d.candidate
- WHERE d.candidate=? AND c.status='approved' AND d.status='accepted' AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=d.candidate AND e.action='staged-import')`, id).Scan(&name)
+		err = db.QueryRowContext(r.Context(), `SELECT t.filename FROM dispatch_outbox d JOIN staged_targets t ON t.candidate=d.candidate JOIN candidates c ON c.id=d.candidate
+ WHERE (t.scope='' OR t.scope=?) AND d.candidate=? AND c.status='approved' AND d.status='accepted' AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=d.candidate AND e.action='staged-import')`, source.scope(), id).Scan(&name)
 		if err != nil {
 			w.WriteHeader(404)
 			return

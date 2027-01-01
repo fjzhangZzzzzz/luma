@@ -20,15 +20,18 @@ import (
 
 type delivery struct {
 	dispatchPayload
-	Bytes int64  `json:"bytes"`
-	SHA   string `json:"sha256"`
-	url   string
+	Bytes    int64  `json:"bytes"`
+	SHA      string `json:"sha256"`
+	url      string
+	filename string
 }
 
 type receiver struct {
-	files map[string]delivery
-	stage *os.Root
-	busy  atomic.Bool
+	files      map[string]delivery
+	stage      *os.Root
+	busy       atomic.Bool
+	cloud      *previewSource
+	writeToken string
 }
 
 var deliveryHash = regexp.MustCompile("^[0-9a-f]{64}$")
@@ -37,6 +40,10 @@ func newReceiver(file string, stage *os.Root, budget int64) (*receiver, error) {
 	if stage == nil || budget <= 0 {
 		return nil, os.ErrInvalid
 	}
+	return loadReceiver(file, &receiver{stage: stage}, budget)
+}
+
+func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 	st, err := os.Lstat(file)
 	if err != nil || !st.Mode().IsRegular() || st.Size() > 4<<20 {
 		return nil, os.ErrInvalid
@@ -50,21 +57,52 @@ func newReceiver(file string, stage *os.Root, budget int64) (*receiver, error) {
 	if t, e := d.Token(); e != nil || t != json.Delim('[') {
 		return nil, os.ErrInvalid
 	}
-	x := &receiver{files: map[string]delivery{}, stage: stage}
+	x.files = map[string]delivery{}
 	urls := map[string]bool{}
+	names := map[string]bool{}
 	for d.More() {
 		var v delivery
-		fields := map[string]any{"sourceId": &v.SourceID, "target": &v.Target, "bytes": &v.Bytes, "sha256": &v.SHA, "url": &v.url}
-		if !advisorObject(d, fields) || len(fields) != 0 {
+		fields := map[string]any{"sourceId": &v.SourceID, "target": &v.Target}
+		if x.cloud != nil {
+			fields["infoHash"] = &v.url
+			fields["deliveredName"] = &v.filename
+		} else {
+			fields["bytes"] = &v.Bytes
+			fields["sha256"] = &v.SHA
+			fields["url"] = &v.url
+		}
+		if !advisorObject(d, fields) {
+			return nil, os.ErrInvalid
+		}
+		delete(fields, "deliveredName")
+		if len(fields) != 0 {
 			return nil, os.ErrInvalid
 		}
 		code := strings.TrimSuffix(v.Target, filepath.Ext(v.Target))
-		if !sourceIDPattern.MatchString(v.SourceID) || code == "" || planCode(code) != code || !video(v.Target) || !filepath.IsLocal(v.Target) || !validDiscoveryURL(v.url) || !deliveryHash.MatchString(v.SHA) || v.Bytes <= 0 || v.Bytes > budget || urls[v.url] || x.files[v.SourceID].Bytes != 0 {
+		if !sourceIDPattern.MatchString(v.SourceID) || code == "" || planCode(code) != code || !video(v.Target) || !filepath.IsLocal(v.Target) || urls[v.url] || x.files[v.SourceID].SourceID != "" {
 			return nil, os.ErrInvalid
+		}
+		if x.cloud != nil {
+			if budget <= 0 || !infoHashPattern.MatchString(v.url) {
+				return nil, os.ErrInvalid
+			}
+			if v.filename == "" {
+				v.filename = v.Target
+			}
+			if !video(v.filename) || !validRemoteSegment(v.filename) || !validSTRMPath(v.filename) || strings.HasPrefix(v.filename, ".") || !strings.EqualFold(filepath.Ext(v.filename), filepath.Ext(v.Target)) || names[strings.ToLower(v.filename)] {
+				return nil, os.ErrInvalid
+			}
+			names[strings.ToLower(v.filename)] = true
+			v.SHA = identify("openlist115", x.cloud.base+x.cloud.dir, v.url+"/"+v.filename)
+			budget--
+		} else {
+			if !validDiscoveryURL(v.url) || !deliveryHash.MatchString(v.SHA) || v.Bytes <= 0 || v.Bytes > budget {
+				return nil, os.ErrInvalid
+			}
+			budget -= v.Bytes
 		}
 		x.files[v.SourceID] = v
 		urls[v.url] = true
-		budget -= v.Bytes
 	}
 	if t, e := d.Token(); e != nil || t != json.Delim(']') || d.Decode(new(any)) != io.EOF || len(x.files) == 0 {
 		return nil, os.ErrInvalid
@@ -75,6 +113,9 @@ func newReceiver(file string, stage *os.Root, budget int64) (*receiver, error) {
 func (x *receiver) wrap(next http.Handler, db *sql.DB) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/api/v1/receiver/status":
+			x.offlineStatus(w, r, db)
+			return
 		case "/api/v1/receiver":
 			if !localAdminRequest(r) || r.Method != "GET" {
 				w.WriteHeader(403)
@@ -102,7 +143,11 @@ func (x *receiver) wrap(next http.Handler, db *sql.DB) http.Handler {
 			fallthrough
 		case "/api/v1/library":
 			if localAdminRequest(r) {
-				w.Header().Set("X-Luma-Receiver", "verified")
+				mode := "verified"
+				if x.cloud != nil {
+					mode = "openlist115"
+				}
+				w.Header().Set("X-Luma-Receiver", mode)
 				w.Header().Set("X-Luma-Dispatch", "1")
 			}
 		}
@@ -123,6 +168,9 @@ func (x *receiver) receive(r *http.Request, db *sql.DB) int {
 		return 409
 	}
 	defer x.busy.Store(false)
+	if x.cloud != nil {
+		return x.submitOffline(r.Context(), db, v, source)
+	}
 	if _, err := x.stage.Lstat(v.Target); !errors.Is(err, os.ErrNotExist) {
 		return 409
 	}
@@ -186,6 +234,9 @@ func (v delivery) transfer(ctx context.Context, stage *os.Root) int {
 // Startup may finish the database transition after a crash between publishing
 // and acceptance. It never initiates network requests or retries downloads.
 func (x *receiver) recoverPublished(db *sql.DB) error {
+	if x.cloud != nil {
+		return nil
+	}
 	for _, v := range x.files {
 		var id int64
 		err := db.QueryRow("SELECT candidate FROM dispatch_outbox WHERE status='unknown' AND request_id=? AND target=? AND source_id=?", v.receipt(), v.Target, v.SourceID).Scan(&id)

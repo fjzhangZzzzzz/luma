@@ -1,0 +1,175 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func TestOpenListOfflineDispatch(t *testing.T) {
+	const hash = "0123456789abcdef0123456789abcdef01234567"
+	const writeToken = "synthetic-writer"
+	for _, tc := range []struct {
+		name   string
+		status int
+		writes int32
+	}{
+		{"accepted", 204, 1},
+		{"business-error", 502, 1},
+		{"redirect", 502, 1},
+		{"missing-task", 502, 1},
+		{"existing", 409, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lists, writes atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "POST" || (r.URL.RawQuery != "" && r.URL.Path != "/api/task/offline_download/info") || r.Header.Get("Cookie") != "" || r.Header.Get("Origin") != "" {
+					t.Error("unexpected provider request")
+				}
+				if r.URL.Path == "/api/task/offline_download/info" {
+					if r.Method != "POST" || r.URL.RawQuery != "tid=task-1" || r.Header.Get("Authorization") != writeToken {
+						t.Error("unsafe status request")
+					}
+					fmt.Fprint(w, `{"code":200,"data":{"id":"task-1","state":1,"progress":37.2,"name":"private","error":"private"}}`)
+					return
+				}
+				var body struct {
+					Path, Tool   string
+					URLs         []string
+					DeletePolicy string `json:"delete_policy"`
+				}
+				if json.NewDecoder(r.Body).Decode(&body) != nil || body.Path != "/incoming" {
+					t.Error("invalid provider payload")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/fs/list":
+					lists.Add(1)
+					if writes.Load() != 0 || r.Header.Get("Authorization") != "read-only" || len(body.URLs) != 0 {
+						t.Error("unexpected listing request")
+					}
+					if tc.name == "existing" {
+						fmt.Fprint(w, `{"code":200,"data":{"total":1,"content":[{"name":"TEST-1.mkv"}]}}`)
+						return
+					}
+					fmt.Fprint(w, `{"code":200,"data":{"total":0,"content":[]}}`)
+				case "/api/fs/add_offline_download":
+					writes.Add(1)
+					if lists.Load() != 1 || r.Header.Get("Authorization") != writeToken || len(body.URLs) != 1 || body.URLs[0] != "magnet:?xt=urn:btih:"+hash || body.Tool != "115 Open" || body.DeletePolicy != "delete_never" {
+						t.Error("unexpected offline submission")
+					}
+					switch tc.name {
+					case "business-error":
+						fmt.Fprintf(w, `{"code":500,"message":"%s %s task-1","data":{"tasks":[{"id":"task-1"}]}}`, hash, writeToken)
+					case "redirect":
+						http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+					case "missing-task":
+						fmt.Fprint(w, `{"code":200,"data":{"tasks":[]}}`)
+					default:
+						fmt.Fprint(w, `{"code":200,"data":{"tasks":[{"id":"task-1"}]}}`)
+					}
+				default:
+					t.Error("unexpected provider endpoint")
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			dir := t.TempDir()
+			db, mux := setupDispatch(t, filepath.Join(dir, "db.sqlite"), "")
+			cfg := filepath.Join(dir, "offline.json")
+			if err := os.WriteFile(cfg, []byte(`[{"sourceId":"opaque_1","target":"TEST-1.mkv","infoHash":"`+hash+`"}]`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			x, err := newOfflineReceiver(cfg, &previewSource{base: srv.URL, dir: "/incoming", token: "read-only"}, writeToken, 1024)
+			if err != nil {
+				t.Fatal(err)
+			}
+			handler := x.wrap(mux, db)
+			digest := x.files["opaque_1"].SHA
+			post := func(confirm string, want int) {
+				t.Helper()
+				const origin = "http://127.0.0.1:18096"
+				r := httptest.NewRequest("POST", origin+"/api/v1/dispatch", strings.NewReader(dispatchTestBody))
+				r.RemoteAddr = "127.0.0.1:9000"
+				r.Header.Set("Origin", origin)
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("Authorization", "Bearer synthetic-private")
+				r.Header.Set("Cookie", "session=synthetic-private")
+				r.Header.Set("X-Luma-Expected-SHA256", confirm)
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, r)
+				reply := fmt.Sprint(w.Header()) + w.Body.String()
+				for _, secret := range []string{hash, digest, writeToken, "read-only", "task-1", srv.URL, "magnet:", "synthetic-private"} {
+					if strings.Contains(reply, secret) {
+						t.Fatal("sensitive dispatch response")
+					}
+				}
+				if w.Code != want {
+					t.Fatalf("dispatch status %d, want %d", w.Code, want)
+				}
+			}
+			post(digest, 409)
+			if _, err := db.Exec("UPDATE candidates SET status='approved'"); err != nil {
+				t.Fatal(err)
+			}
+			post(strings.Repeat("0", 64), 409)
+			if lists.Load() != 0 || writes.Load() != 0 {
+				t.Fatal("provider contacted before confirmation")
+			}
+			post(digest, tc.status)
+			if tc.status == 204 {
+				for _, id := range []string{"1", "2"} {
+					req := httptest.NewRequest("GET", "http://127.0.0.1:18096/api/v1/receiver/status?id="+id, nil)
+					req.RemoteAddr = "127.0.0.1:9000"
+					w := httptest.NewRecorder()
+					handler.ServeHTTP(w, req)
+					if id == "1" && (w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"progress":37.2,"state":"running"}`) {
+						t.Fatal("unexpected task status", w.Code)
+					}
+					if id == "2" && w.Code != 404 {
+						t.Fatal("other task exposed")
+					}
+				}
+			}
+			post(digest, 409)
+			wantLists := int32(1)
+			// A preflight collision makes no reservation. A fresh confirmation rechecks the directory.
+			if tc.name == "existing" {
+				wantLists = 2
+			}
+			if lists.Load() != wantLists || writes.Load() != tc.writes {
+				t.Fatalf("lists=%d submissions=%d", lists.Load(), writes.Load())
+			}
+		})
+	}
+}
+
+func TestOfflineLimits(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "sources.json")
+	s := &previewSource{base: "https://media.example", dir: "/incoming", token: "read"}
+	row := `{"sourceId":"one","target":"TEST-1.mp4","infoHash":"0123456789abcdef0123456789abcdef01234567"}`
+	second := strings.ReplaceAll(strings.ReplaceAll(row, "one", "two"), "01234567", "abcdefab")
+	for _, bad := range []string{row + "," + second, strings.Replace(row, "01234567", "magnet:?", 1), strings.Replace(row, "TEST-1", "../TEST-1", 1), strings.Replace(row, "infoHash", "url", 1)} {
+		if err := os.WriteFile(file, []byte("["+bad+"]"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := newOfflineReceiver(file, s, "write", 1); err == nil {
+			t.Fatal("accepted invalid input")
+		}
+	}
+	if err := os.WriteFile(file, []byte("["+row+"]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"", "read", "  "} {
+		if _, err := newOfflineReceiver(file, s, key, 1); err == nil {
+			t.Fatal("invalid credential accepted")
+		}
+	}
+}
