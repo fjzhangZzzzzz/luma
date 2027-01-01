@@ -141,6 +141,35 @@ Each confirmed request can disclose up to 12 pending titles, their resolution, p
 
 ### After preview
 
+### Match sources before approval
+
+The pending queue now uses the same version selection rules as dispatch when
+an inventory is configured. Filter pending rows to show only matched versions.
+A missing, conflicting, already indexed or ineligible version stays reviewable.
+No pending row can be dispatched. Without inventory, declared feed quality
+continues to guide review.
+
+Use `-discover-every 30m` to refresh configured local feed and version
+directories as well as subscriptions. The minimum interval is 15 minutes.
+Publish complete JSON files by atomic rename. An invalid live inventory
+withdraws previous dispatch plans until a complete refresh succeeds.
+Local feed imports are atomic per file and preserve decisions.
+
+Alternatively, include both `"height":1080` and `"subtitles":true` in every
+entry of one private receiver manifest to derive the version inventory at
+startup. Omit both version flags in that case. This works for verified direct
+files and 115 Open tasks. Update trusted manifests only while stopped.
+The version planner receives no URLs or info hashes.
+
+The loopback candidate dialog accepts up to 100 favorite actors. A matching
+cast gets two extra local points once per candidate. It cannot override
+quality eligibility. This list is stored in the private database and its
+backups. It is excluded from device, remote Web and model inputs. For equal
+quality tiers and personal scores, rank by the average of each source's
+`(rating - 5) * votes / (votes + 20)` on the 0–10 scale. Unknown or zero
+counts contribute no evidence. This tie-break does not grant the 720p
+exception or modify a rating. Clear the list to remove the boost.
+
 ### Receive a verified file locally
 
 For authorized direct downloads, start the native server with a dedicated

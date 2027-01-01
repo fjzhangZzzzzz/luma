@@ -241,13 +241,23 @@ func scoreLibrary(items []item, review map[string]int64) func(map[string]state) 
 }
 
 func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
+	registerReviewActors(mux, db)
 	mux.HandleFunc("GET /api/v1/shortlist", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if _, guest := guestFrom(r); guest {
 			w.WriteHeader(403)
 			return
 		}
-		rows, e := candidateShortlist(db, items)
+		var favorites []string
+		if privateReview(r) {
+			prefs, err := readReviewActors(db)
+			if err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			favorites = prefs.Actors
+		}
+		rows, e := rankedShortlist(db, items, favorites)
 		if e != nil {
 			w.WriteHeader(500)
 			return
@@ -290,15 +300,46 @@ func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
 	})
 }
 
+type shortlistVersion struct {
+	Height    int    `json:"height"`
+	Subtitles bool   `json:"subtitles"`
+	Blocked   bool   `json:"blocked"`
+	Reason    string `json:"reason"`
+}
+
 type shortlistEntry struct {
-	ID         int64    `json:"id"`
-	Score      float64  `json:"score"`
-	Why        []string `json:"why"`
-	Suggestion string   `json:"suggestion"`
+	Version    *shortlistVersion `json:"version,omitempty"`
+	ID         int64             `json:"id"`
+	Score      float64           `json:"score"`
+	Why        []string          `json:"why"`
+	Suggestion string            `json:"suggestion"`
 }
 
 func candidateShortlist(db *sql.DB, items []item) ([]shortlistEntry, error) {
-	rows, e := db.Query(`SELECT c.id,c.height,c.classic,c.qualified,coalesce(f.features,'{}')
+	return rankedShortlist(db, items, nil)
+}
+
+func rankedShortlist(db *sql.DB, items []item, favorites []string) ([]shortlistEntry, error) {
+	preferred := map[string]bool{}
+	for _, name := range favorites {
+		preferred[strings.ToLower(name)] = true
+	}
+	cast := map[int64]string{}
+	ratings := map[int64]float64{}
+	tx, e := db.Begin()
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback()
+	plans, e := plansForStatus(tx, "pending")
+	if e != nil {
+		return nil, e
+	}
+	matches := make(map[int64]*shortlistVersion, len(plans))
+	for _, p := range plans {
+		matches[p.ID] = &shortlistVersion{p.Height, p.Subtitles, p.Blocked, p.Reason}
+	}
+	rows, e := tx.Query(`SELECT c.id,c.height,c.classic,c.qualified,coalesce(f.features,'{}')
  FROM candidates c LEFT JOIN candidate_features f ON f.candidate=c.id WHERE c.status='pending' ORDER BY c.id`)
 	if e != nil {
 		return nil, e
@@ -318,12 +359,31 @@ func candidateShortlist(db *sql.DB, items []item) ([]shortlistEntry, error) {
 			return nil, e
 		}
 		id := "pending:" + strconv.FormatInt(q.ID, 10)
-		q.assess()
+		if choice := matches[q.ID]; choice != nil {
+			if choice.Blocked {
+				q.Suggestion = "review"
+			} else {
+				q.Height = choice.Height
+				q.assess()
+			}
+		} else {
+			q.assess()
+		}
+		for _, name := range features.Actors {
+			if preferred[strings.ToLower(strings.TrimSpace(name))] {
+				cast[q.ID] = strings.TrimSpace(name)
+				break
+			}
+		}
+		ratings[q.ID] = ratingTieBreak(features.Ratings)
 		review[id] = q.ID
 		tiers[q.ID] = q.Suggestion
 		all = append(all, item{ID: id, details: metadata{Actors: features.Actors, Genres: features.Genres, Plot: features.Plot}})
 	}
 	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	if e = tx.Commit(); e != nil {
 		return nil, e
 	}
 	result := make([]shortlistEntry, 0, len(review))
@@ -346,7 +406,14 @@ func candidateShortlist(db *sql.DB, items []item) ([]shortlistEntry, error) {
 	}
 	for _, row := range scoreWorks(all, review)(states) {
 		id := review[row.ID]
-		result = append(result, shortlistEntry{id, row.Score, row.Why, tiers[id]})
+		if name := cast[id]; name != "" {
+			row.Score += 2
+			row.Why = append([]string{"特别喜欢的演员 · " + name}, row.Why...)
+		}
+		if ratings[id] != 0 {
+			row.Why = append(row.Why, "同分参考评分及评价人数")
+		}
+		result = append(result, shortlistEntry{ID: id, Score: row.Score, Why: row.Why, Suggestion: tiers[id], Version: matches[id]})
 	}
 	priority := map[string]int{"approve": 2, "review": 1, "archive": 0}
 	sort.Slice(result, func(i, j int) bool {
@@ -356,6 +423,9 @@ func candidateShortlist(db *sql.DB, items []item) ([]shortlistEntry, error) {
 		}
 		if a.Score != b.Score {
 			return a.Score > b.Score
+		}
+		if ratings[a.ID] != ratings[b.ID] {
+			return ratings[a.ID] > ratings[b.ID]
 		}
 		return a.ID > b.ID
 	})

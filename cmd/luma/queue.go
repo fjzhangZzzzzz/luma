@@ -70,6 +70,9 @@ func initQueue(db *sql.DB) error {
  id INTEGER PRIMARY KEY,code TEXT NOT NULL UNIQUE,title TEXT NOT NULL,height INTEGER NOT NULL,
  classic INTEGER NOT NULL, qualified INTEGER NOT NULL, story INTEGER NOT NULL, subtitles INTEGER NOT NULL,
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','archived')));
+ CREATE TABLE IF NOT EXISTS review_actors(
+ id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL,actors TEXT NOT NULL);
+ INSERT OR IGNORE INTO review_actors VALUES(1,0,'[]');
  CREATE TABLE IF NOT EXISTS candidate_features(
  candidate INTEGER PRIMARY KEY REFERENCES candidates(id),features TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS rating_matches(
