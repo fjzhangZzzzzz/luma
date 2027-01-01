@@ -770,7 +770,7 @@ document.addEventListener('keydown',e=>{
   else if(page==='search')go('home')
  }
 })
-let compatible=false,dispatchEnabled=false,libraryReceiver=null,stagingImportEnabled=false
+let privateLibrary=false,compatible=false,dispatchEnabled=false,libraryReceiver=null,stagingImportEnabled=false
 let playbackEpoch=0,shelfEpoch=0,frameEpoch=-1
 async function fetchCheckpoints(){
  const response=await fetch('/api/v1/state',{cache:'no-store',signal:AbortSignal.timeout(5000)})
@@ -1186,10 +1186,11 @@ function decisionPanel(record,staged=false){
   panel.append(button)
  }
  if(staged&&stagingImportEnabled&&media.decision==='keep'&&!record.mediaId&&!record.ambiguous){
-  const importButton=btn('复制到家庭媒体库',async()=>{
-   if(importButton.disabled||!confirm('确认将「'+record.target+'」复制到家庭媒体库？入库后家人可见。将保留暂存源文件，不覆盖已有文件。'))return
+  const targetLabel=privateLibrary?'本机私有库':'家庭媒体库'
+  const importButton=btn('复制到'+targetLabel,async()=>{
+   if(importButton.disabled||!confirm('确认将「'+record.target+'」复制到'+targetLabel+'？'+(privateLibrary?'仅限本机访问。':'入库后家人可见。')+'将保留暂存源文件，不覆盖已有文件。'))return
    for(const b of controls)b.disabled=true
-   status.textContent='正在复制到家庭媒体库…'
+   status.textContent='正在复制到'+targetLabel+'…'
    try{
     const response=await fetch('/api/v1/staging/import',{
      method:'POST',headers:{'Content-Type':'application/json'},redirect:'error',
@@ -1762,6 +1763,7 @@ async function load(){
   if(url==='/api/v1/library')$('advise').hidden=r.headers.get('X-Luma-Advisor')!=='1'
   if(url==='/api/v1/library'){
    candidateCoversEnabled=r.headers.get('X-Luma-Candidate-Covers')==='1'
+   privateLibrary=r.headers.get('X-Luma-Private')==='1'
    dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
    libraryReceiver=r.headers.get('X-Luma-Receiver')
   }
@@ -1774,6 +1776,11 @@ async function load(){
   $('clear').hidden=true
   $('privacy').textContent='仅资料预览 · 反馈保存在本机'
  }else $('pair').hidden=location.protocol==='https:'
+ if(privateLibrary){
+  $('pair').hidden=true
+  $('privacy').textContent='本机私有库 · 仅在可信的单用户电脑上使用'
+  $('all').textContent='私有库'
+ }
  $('inbox').hidden=location.protocol==='https:'
  $('signout').hidden=location.protocol!=='https:'
  items=rows;render();refreshRanking()

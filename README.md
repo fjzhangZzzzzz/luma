@@ -37,6 +37,16 @@ See the [functional roadmap](ROADMAP.md) for current limits, implementation orde
 
 Never attach account credentials, signed URLs, personal catalogs or viewing history to public issues. Use synthetic fixtures. Luma is independent of the upstream projects. Luma’s original code is licensed under [Apache-2.0](LICENSE). Third-party dependencies retain their own licenses.
 
+## Separate private library
+
+On a trusted single-user computer, start a second instance with its own absolute paths and a distinct loopback port. Create a dedicated directory named `.luma-private` outside shared trees and keep it and its parent accessible only to your account. Use a new database.
+
+    luma -private-library -local /absolute/personal/.luma-private -db /absolute/personal/private.sqlite -web-port 18198 -local-rescan
+
+Open http://127.0.0.1:18198. Local review, search, playback, favorites and feedback use this instance. For confirmed copies use a separate staging directory and the normal staging import flags. Use separate feeds, covers and backups. Keep remote providers disabled unless you intend to share data with them.
+
+Private mode rejects device pairing, network listeners, container mode and shared library databases. The private database marker survives backup and restore. Ordinary scans skip the hidden folder and refuse explicit roots inside it. Never mount the private tree inside another media service. Do not open the private database or folder with older builds that lack these checks. This is local separation, not encryption or user authentication. Local processes can access loopback. Stop the process when finished.
+
 ## Loopback media browser
 
 Run `go run ./cmd/luma -local "/path/to/videos"` and open http://127.0.0.1:18096 on the same machine. Use a trusted single-user machine. Other local processes can access the selected videos. By default the index covers one directory level at startup. Pass `-recursive` with `-local` to include subdirectories except dot-prefixed directories. Only select a root whose entire subtree can be shared with this profile. Use `-openlist-recursive` with `-openlist` and a dedicated `-dir` to scan nested folders at startup. A failed subtree aborts startup. See the [isolated container trial](docs/container.md) for local videos. Playback depends on browser codec support. Search and source filters run locally. The server saves filenames, favorites, ratings, reason codes and resume positions in a single-user SQLite database. The default is Luma/library.sqlite under the OS user configuration directory. Override with `-db PATH` or use `-db :memory:` for disposable sessions. Prior browser-only progress is left untouched. Reload another browser to read changes. Concurrent updates to the same field use the last write received. The footer clears progress for currently indexed files and preserves feedback. Removed files retain their records in the database but disappear from API results. Keep the database private. Renaming a file or moving it to another directory changes its identity. Replacing a file in place retains its progress.
