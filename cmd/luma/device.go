@@ -120,6 +120,7 @@ type pairing struct {
 	sync.Mutex
 	db       *sql.DB
 	pending  map[string]pendingLink
+	streams  map[*deviceStream]struct{}
 	attempts int
 }
 
@@ -208,6 +209,7 @@ func (p *pairing) web(next http.Handler) http.Handler {
 				w.WriteHeader(500)
 				return
 			}
+			p.stopStreams(0)
 			clear(p.pending)
 			w.WriteHeader(204)
 			return
@@ -227,6 +229,7 @@ func (p *pairing) web(next http.Handler) http.Handler {
 				w.WriteHeader(404)
 				return
 			}
+			p.stopStreams(id)
 			w.WriteHeader(204)
 			return
 		}
@@ -323,6 +326,64 @@ func (p *pairing) start(w http.ResponseWriter) {
 	}
 }
 
+type deviceStream struct {
+	id     int64
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+// Registration and revocation share the same lock. Never hold it while
+// serving media or waiting on an upstream network connection.
+func (p *pairing) authorize(ctx context.Context, digest, restricted [32]byte, stream bool) (int64, sql.NullString, *deviceStream, error) {
+	if stream {
+		p.Lock()
+		defer p.Unlock()
+	}
+	var id, expires int64
+	var scope sql.NullString
+	err := p.db.QueryRowContext(ctx, `SELECT d.id,s.ids,d.expires FROM linked_devices d LEFT JOIN device_scopes s ON s.device=d.id
+ WHERE d.expires>? AND ((d.digest=? AND s.device IS NULL) OR (d.digest=? AND s.device IS NOT NULL))`,
+		time.Now().Unix(), digest[:], restricted[:]).Scan(&id, &scope, &expires)
+	if err != nil || !stream {
+		return id, scope, nil, err
+	}
+	if p.streams == nil {
+		p.streams = make(map[*deviceStream]struct{})
+	}
+	live, cancel := context.WithDeadline(ctx, time.Unix(expires, 0))
+	active := &deviceStream{id, live, cancel}
+	p.streams[active] = struct{}{}
+	return id, scope, active, nil
+}
+
+// Caller holds p.Mutex after deleting grants. Zero revokes all devices.
+func (p *pairing) stopStreams(id int64) {
+	for s := range p.streams {
+		if id == 0 || s.id == id {
+			s.cancel()
+		}
+	}
+}
+func (p *pairing) releaseStream(s *deviceStream) {
+	s.cancel()
+	p.Lock()
+	delete(p.streams, s)
+	p.Unlock()
+}
+
+// Local file reads do not automatically observe request cancellation.
+type streamWriter struct {
+	http.ResponseWriter
+	ctx context.Context
+}
+
+func (w streamWriter) Write(b []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return w.ResponseWriter.Write(b)
+}
+
 func (p *pairing) device(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -341,13 +402,8 @@ func (p *pairing) device(next http.Handler) http.Handler {
 		}
 		digest := sha256.Sum256([]byte(token))
 		restricted := selectedDigest(digest)
-		var id int64
-		var scope sql.NullString
-		// Fetch identity and permissions in one snapshot. A revoked scope must
-		// never turn a successful lookup into an unrestricted request.
-		e := p.db.QueryRow(`SELECT d.id,s.ids FROM linked_devices d LEFT JOIN device_scopes s ON s.device=d.id
- WHERE d.expires>? AND ((d.digest=? AND s.device IS NULL) OR (d.digest=? AND s.device IS NOT NULL))`,
-			time.Now().Unix(), digest[:], restricted[:]).Scan(&id, &scope)
+		stream := strings.HasPrefix(r.URL.Path, "/api/v1/media/")
+		id, scope, active, e := p.authorize(r.Context(), digest, restricted, stream)
 		if e == sql.ErrNoRows {
 			w.WriteHeader(401)
 			return
@@ -355,6 +411,11 @@ func (p *pairing) device(next http.Handler) http.Handler {
 		if e != nil {
 			w.WriteHeader(500)
 			return
+		}
+		if active != nil {
+			defer p.releaseStream(active)
+			r = r.WithContext(active.ctx)
+			w = streamWriter{ResponseWriter: w, ctx: active.ctx}
 		}
 		if scope.Valid {
 			var list []string
