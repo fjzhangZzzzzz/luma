@@ -16,24 +16,28 @@ var tmdbMovie = regexp.MustCompile(`^[1-9][0-9]{0,11}$`)
 // Prefer a movie's explicit IMDb identity, then TMDB. Conflicting or malformed
 // recognized IDs require correction in the sidecar before sharing favorites.
 func movieIdentity(m metadata) (string, bool) {
-	if m.XMLName.Local != "movie" {
+	if m.XMLName.Local != "movie" && len(m.movieKeys) == 0 {
 		return "", false
 	}
 	ids := map[string]string{}
+	for provider, key := range m.movieKeys {
+		ids[provider] = key
+	}
 	for _, v := range m.Identifiers {
 		provider := strings.ToLower(strings.TrimSpace(v.Provider))
 		value := strings.TrimSpace(v.Value)
 		if provider != "imdb" && provider != "tmdb" {
 			continue
 		}
-		if provider == "imdb" && !imdbMovie.MatchString(value) || provider == "tmdb" && !tmdbMovie.MatchString(value) || ids[provider] != "" && ids[provider] != value {
+		key := fmt.Sprintf("%x", sha256.Sum256([]byte("movie:"+provider+":"+value)))
+		if provider == "imdb" && !imdbMovie.MatchString(value) || provider == "tmdb" && !tmdbMovie.MatchString(value) || ids[provider] != "" && ids[provider] != key {
 			return "", true
 		}
-		ids[provider] = value
+		ids[provider] = key
 	}
 	for _, provider := range []string{"imdb", "tmdb"} {
 		if id := ids[provider]; id != "" {
-			return fmt.Sprintf("%x", sha256.Sum256([]byte("movie:"+provider+":"+id))), true
+			return id, true
 		}
 	}
 	return "", false

@@ -11,6 +11,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import stat
@@ -114,7 +115,24 @@ def artwork(db, owners, key, metadata, previous, stage):
             (stage / name).write_bytes(data)
 
 
-def export(database, output, metadata=None, previous=None):
+def movie_keys(db, item_id):
+    keys = {}
+    for provider, value in db.execute("""
+        SELECT lower(ProviderId), ProviderValue FROM BaseItemProviders
+        WHERE ItemId=? AND lower(ProviderId) IN ('imdb','tmdb')
+    """, (item_id,)):
+        pattern = r"tt[0-9]{7,12}" if provider == "imdb" else r"[1-9][0-9]{0,11}"
+        if not isinstance(value, str) or not re.fullmatch(pattern, value.strip()):
+            raise ValueError("Invalid movie identifier")
+        key = sha256(f"movie:{provider}:{value.strip()}".encode()).hexdigest()
+        if keys.setdefault(provider, key) != key:
+            raise ValueError("Conflicting movie identifiers")
+    return keys
+
+
+def export(database, output, metadata=None, previous=None, movie_ids=False, strm_root=None):
+    if strm_root is not None and not Path(strm_root).is_absolute():
+        raise ValueError("Expected absolute STRM root")
     database = Path(database).resolve(strict=True)
     if not database.is_file():
         raise ValueError("Expected a SQLite database")
@@ -143,7 +161,8 @@ def export(database, output, metadata=None, previous=None):
             for row in db.execute(SELECT):
                 root = MOVIES if relative(row["Path"], MOVIES) else TV
                 rel = relative(row["Path"], root)
-                key = sha256(f"STRM\0{root}\0{rel}".encode()).hexdigest()
+                folder = root if strm_root is None else os.path.normpath(os.path.join(strm_root, root.rsplit("/", 1)[1]))
+                key = sha256(f"STRM\0{folder}\0{rel}".encode()).hexdigest()
                 if key in seen:
                     raise ValueError("Duplicate STRM identity")
                 seen.add(key)
@@ -157,6 +176,10 @@ def export(database, output, metadata=None, previous=None):
                 item = dict(id=key, title=row["Name"] or "", plot=row["Overview"] or "",
                             year=int(row["ProductionYear"] or 0) or "", actors=list(dict.fromkeys(actors)),
                             genres=list(dict.fromkeys(genres)))
+                if movie_ids and root == MOVIES:
+                    keys = movie_keys(db, row["Id"])
+                    if keys:
+                        item["movieKeys"] = keys
                 if root == TV:
                     item.update(series=row["SeriesName"] or "", season=int(row["ParentIndexNumber"] or 0),
                                 episode=int(row["IndexNumber"] or 0))
@@ -184,6 +207,10 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--metadata", type=Path)
     parser.add_argument("--previous", type=Path)
+    parser.add_argument("--movie-ids", action="store_true",
+                        help="Include hashed IMDb and TMDB identifiers for movies only")
+    parser.add_argument("--strm-root", type=Path,
+                        help="Absolute Luma mount path on this OS, used only for file identity")
     args = parser.parse_args()
     try:
         print("Exported items:", export(**vars(args)))

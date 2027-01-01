@@ -38,6 +38,45 @@ class ExportTests(unittest.TestCase):
         self.movie = sha256("STRM\0/media/Movies\0电影/A.strm".encode()).hexdigest()
         self.episode = sha256(b"STRM\0/media/TV\0B.strm").hexdigest()
 
+    def test_custom_mount_identity(self):
+        mount = self.root / "unmounted"
+        export(self.db, self.out, strm_root=mount)
+        text = (self.out / "catalog.json").read_text()
+        film, episode = json.loads(text)
+        for row, folder, rel in [(film, "Movies", "电影/A.strm"), (episode, "TV", "B.strm")]:
+            self.assertEqual(row["id"], sha256(f"STRM\0{mount / folder}\0{rel}".encode()).hexdigest())
+        self.assertNotIn("unmounted", text)
+        self.assertFalse(mount.exists())
+        with self.assertRaises(ValueError):
+            export(self.db, self.root / "invalid", strm_root="relative")
+
+    def test_movie_keys_are_opt_in_and_scoped(self):
+        self.conn.executescript("""
+            CREATE TABLE BaseItemProviders(ItemId,ProviderId,ProviderValue);
+            INSERT INTO BaseItemProviders VALUES(1,'Imdb','tt1234567'),(1,'Tmdb','42'),
+                (1,'Other','ignore'),(2,'Imdb','bad'),(3,'Tmdb','bad'),(4,'Imdb','bad');
+            INSERT INTO BaseItems(Id,Type,Path) VALUES(4,'Movie','/media/Other/test.strm');
+        """)
+        export(self.db, self.out)
+        self.assertNotIn("movieKeys", (self.out / "catalog.json").read_text())
+        dest = self.root / "with-ids"
+        export(self.db, dest, movie_ids=True)
+        text = (dest / "catalog.json").read_text()
+        film, episode = json.loads(text)
+        self.assertNotIn("tt1234567", text)
+        self.assertNotIn("movieKeys", episode)
+        self.assertEqual(film["movieKeys"], {
+            "imdb": sha256(b"movie:imdb:tt1234567").hexdigest(),
+            "tmdb": sha256(b"movie:tmdb:42").hexdigest(),
+        })
+        for value in ("tt7654321", "invalid"):
+            self.conn.execute("INSERT INTO BaseItemProviders VALUES(1,'IMDB',?)", (value,))
+            self.conn.commit()
+            with self.assertRaises(ValueError):
+                export(self.db, self.root / "failed", movie_ids=True)
+            self.assertFalse((self.root / "failed").exists())
+            self.conn.execute("DELETE FROM BaseItemProviders WHERE ProviderId='IMDB'")
+
     def test_live_transaction_and_scope(self):
         paths = ["/media/AV/Other.strm", "/media/EroticMovies/X.strm", "/media/MoviesX/X.strm",
                  "/media/Movies/../Other/X.strm", "/media/Movies/a\\b.strm", "/media/Movies/.hidden/X.strm",

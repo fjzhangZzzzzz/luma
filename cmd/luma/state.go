@@ -50,7 +50,7 @@ func indexLibrary(db *sql.DB, items []item) error {
 	}
 	for _, x := range items {
 		work := workID(x.details)
-		if work != "" && len(x.details.Identifiers) > 0 {
+		if work != "" && (len(x.details.Identifiers) > 0 || len(x.details.movieKeys) > 0) {
 			if old := synopsisID(x.details); old != "" && old != work {
 				if _, err = tx.Exec("INSERT INTO upgraded_works VALUES(?,?)", x.ID, old); err != nil {
 					return err

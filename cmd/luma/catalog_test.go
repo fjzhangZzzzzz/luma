@@ -84,3 +84,39 @@ func TestCatalogRejectsInvalidSnapshot(t *testing.T) {
 		t.Fatal("oversized snapshot")
 	}
 }
+
+func TestCatalogMovieKeys(t *testing.T) {
+	const key = "60bcb332441f03332b77c762a4748c1ae7cc12d4246e51afb4563eafcf44214b"
+	dir := t.TempDir()
+	id := strings.Repeat("a", 64)
+	items := []item{{ID: id, Source: "STRM"}}
+	read := func(fields string) error {
+		t.Helper()
+		body := fmt.Sprintf(`[{"id":"%s","title":"Film",%s}]`, id, fields)
+		if err := os.WriteFile(filepath.Join(dir, "catalog.json"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return enrichCatalog(items, dir)
+	}
+	valid := `"movieKeys":{"imdb":"` + key + `"}`
+	for _, bad := range []string{`"season":1,` + valid, `"series":"Show",` + valid, `"movieKeys":{"imdb":"bad"}`, strings.Replace(valid, "imdb", "other", 1)} {
+		if read(bad) == nil || items[0].details.Title != "" {
+			t.Fatal("invalid or partial import")
+		}
+	}
+	if err := read(valid); err != nil {
+		t.Fatal(err)
+	}
+	m := items[0].details
+	if workID(m) != key {
+		t.Fatal("missing movie identity")
+	}
+	m.Identifiers = []nfoIdentifier{{Provider: "imdb", Value: "tt1234567"}}
+	if workID(m) != key {
+		t.Fatal("incompatible NFO key")
+	}
+	m.Identifiers[0].Value = "tt1234568"
+	if workID(m) != "" {
+		t.Fatal("conflicting sidecar accepted")
+	}
+}
