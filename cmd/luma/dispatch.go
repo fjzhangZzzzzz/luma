@@ -1,0 +1,185 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+	"time"
+)
+
+type dispatchPayload struct {
+	SourceID string `json:"sourceId"`
+	Target   string `json:"target"`
+}
+type dispatchRequest struct {
+	dispatchPayload
+	ID      int64 `json:"id"`
+	Confirm bool  `json:"confirm"`
+}
+
+func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) error {
+	if endpoint == "" && key == "" {
+		return nil
+	}
+	if !validDiscoveryURL(endpoint) || len(key) > 4096 || !regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`).MatchString(key) {
+		return errors.New("invalid dispatch configuration")
+	}
+	if e := initQueue(db); e != nil {
+		return e
+	}
+	_, e := db.Exec(`CREATE TABLE IF NOT EXISTS dispatch_outbox(
+ candidate INTEGER PRIMARY KEY REFERENCES candidates(id),source_id TEXT NOT NULL UNIQUE,
+ target TEXT NOT NULL UNIQUE,request_id TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('unknown','accepted')),at INTEGER NOT NULL)`)
+	if e != nil {
+		return e
+	}
+	mux.HandleFunc("GET /api/v1/dispatch", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		rows, e := db.QueryContext(r.Context(), "SELECT candidate,source_id,target,status,at FROM dispatch_outbox ORDER BY at DESC")
+		if e != nil {
+			w.WriteHeader(500)
+			return
+		}
+		defer rows.Close()
+		type record struct {
+			dispatchPayload
+			ID     int64  `json:"id"`
+			Status string `json:"status"`
+			At     int64  `json:"at"`
+		}
+		result := []record{}
+		for rows.Next() {
+			var v record
+			if e = rows.Scan(&v.ID, &v.SourceID, &v.Target, &v.Status, &v.At); e != nil {
+				w.WriteHeader(500)
+				return
+			}
+			result = append(result, v)
+		}
+		if rows.Err() != nil {
+			w.WriteHeader(500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(result)
+	})
+	mux.HandleFunc("POST /api/v1/dispatch", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Header.Get("Content-Type") != "application/json" || len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != "http://127.0.0.1:18096" {
+			w.WriteHeader(403)
+			return
+		}
+		var v dispatchRequest
+		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
+
+		if !v.decode(d) || !v.Confirm || v.ID < 1 || !sourceIDPattern.MatchString(v.SourceID) || v.Target == "" {
+			w.WriteHeader(400)
+			return
+		}
+		body, _ := json.Marshal(v.dispatchPayload)
+		req, e := http.NewRequestWithContext(r.Context(), "POST", endpoint, bytes.NewReader(body))
+		if e != nil {
+			w.WriteHeader(500)
+			return
+		}
+		requestID := rand.Text()
+		if status := reserveDispatch(db, v, requestID); status != 0 {
+			w.WriteHeader(status)
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Idempotency-Key", requestID)
+		// A fresh connection, no proxy, no redirects, no automatic replay of POST.
+		req.GetBody = nil
+		c := &http.Client{Timeout: 10 * time.Second,
+			Transport:     &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 32 << 10},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		res, e := c.Do(req)
+		if e != nil {
+			w.WriteHeader(502)
+			return
+		}
+		res.Body.Close()
+		if res.StatusCode < 200 || res.StatusCode >= 300 || !acceptDispatch(db, v.ID) {
+			w.WriteHeader(502)
+			return
+		}
+		w.WriteHeader(204)
+	})
+	return nil
+}
+
+// Revalidate the approved plan and durably record an uncertain result before
+// issuing the one external request. No process restart can replay this entry.
+func reserveDispatch(db *sql.DB, v dispatchRequest, requestID string) int {
+	tx, e := db.Begin()
+	if e != nil {
+		return 500
+	}
+	defer tx.Rollback()
+	plan, e := readPlanTx(tx)
+	if e != nil {
+		return 500
+	}
+	for _, p := range plan {
+		if p.ID != v.ID || p.Blocked || p.SourceID != v.SourceID || p.Target != v.Target {
+			continue
+		}
+		now := time.Now().UnixMilli()
+		res, e := tx.Exec("INSERT INTO dispatch_outbox(candidate,source_id,target,request_id,status,at) VALUES(?,?,?,?,'unknown',?) ON CONFLICT DO NOTHING", p.ID, p.SourceID, p.Target, requestID, now)
+		if e != nil {
+			return 500
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return 409
+		}
+		if _, e = tx.Exec("INSERT INTO candidate_events(candidate,action,status,at) VALUES(?,'dispatch-unknown','approved',?)", p.ID, now); e != nil || tx.Commit() != nil {
+			return 500
+		}
+		return 0
+	}
+	return 409
+}
+
+func acceptDispatch(db *sql.DB, id int64) bool {
+	tx, e := db.Begin()
+	if e != nil {
+		return false
+	}
+	defer tx.Rollback()
+	now := time.Now().UnixMilli()
+	res, e := tx.Exec("UPDATE dispatch_outbox SET status='accepted',at=? WHERE candidate=? AND status='unknown'", now, id)
+	if e != nil {
+		return false
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return false
+	}
+	_, e = tx.Exec("INSERT INTO candidate_events(candidate,action,status,at) SELECT id,'dispatch-accepted',status,? FROM candidates WHERE id=?", now, id)
+	return e == nil && tx.Commit() == nil
+}
+
+// An irreversible confirmation must be unambiguous, including duplicate keys.
+func (v *dispatchRequest) decode(d *json.Decoder) bool {
+	fields := map[string]any{"id": &v.ID, "sourceId": &v.SourceID, "target": &v.Target, "confirm": &v.Confirm}
+	tok, e := d.Token()
+	if e != nil || tok != json.Delim('{') {
+		return false
+	}
+	for d.More() {
+		tok, e = d.Token()
+		key, ok := tok.(string)
+		if e != nil || !ok || fields[key] == nil || d.Decode(fields[key]) != nil {
+			return false
+		}
+		delete(fields, key)
+	}
+	tok, e = d.Token()
+	return e == nil && tok == json.Delim('}') && len(fields) == 0 && d.Decode(new(any)) == io.EOF
+}

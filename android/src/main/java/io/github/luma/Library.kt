@@ -17,8 +17,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.Executors
 
 private const val PAGE_SIZE = 24
@@ -41,7 +39,7 @@ private fun JSONObject.names(key: String): String {
 }
 
 class Library : Activity() {
-    private var base = ""
+    @Volatile private var server: DeviceServer? = null
     private val television by lazy {
         resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK ==
             android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
@@ -74,6 +72,7 @@ class Library : Activity() {
         ++epoch
         reasonDialog?.dismiss()
         session.delete()
+        server = null
         token = ""
         if (player != null) {
             hasStarted = false
@@ -94,8 +93,9 @@ class Library : Activity() {
     }
 
     private fun remember() {
-        if (sessionOrigin(base) == null) return
-        val data = JSONObject().put("server", base).put("token", token).toString().toByteArray()
+        val endpoint = checkNotNull(server)
+        val data = JSONObject().put("server", endpoint.origin).put("sha256", endpoint.pin)
+            .put("token", token).toString().toByteArray()
         val out = session.startWrite()
         try {
             out.write(data)
@@ -108,9 +108,8 @@ class Library : Activity() {
 
     private fun request(path: String, body: JSONObject? = null): String {
         val bearer = token
-        val c = URL(base + path).openConnection() as HttpURLConnection
+        val c = checkNotNull(server).open(path)
         try {
-            c.instanceFollowRedirects = false
             c.connectTimeout = 4000
             c.readTimeout = 6000
             if (path == "/api/v1/pair") {
@@ -132,10 +131,12 @@ class Library : Activity() {
     private fun work(onFailure: (() -> Unit)? = null, task: () -> Unit) {
         val ticket = epoch
         worker.execute {
-            try { task() } catch (_: Exception) {
+            try { task() } catch (e: Exception) {
                 runOnUiThread {
                     if (ticket == epoch && !isDestroyed) {
                         if (onFailure != null) onFailure()
+                        else if (e is javax.net.ssl.SSLException)
+                            note.text = "安全连接失败，请核对服务器地址、证书有效期和 SHA-256 指纹"
                         else note.text = "请求失败，请检查服务连接或重新配对"
                     }
                 }
@@ -180,13 +181,30 @@ class Library : Activity() {
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
         })
+        if (opensConfiguration(intent)) {
+            configure()
+            return
+        }
         val saved = runCatching { JSONObject(session.readFully().decodeToString()) }.getOrNull()
-        val origin = saved?.let { sessionOrigin(it.optString("server")) }
-        if (origin != null && !saved.optString("token").isNullOrBlank()) {
-            base = origin
+        val savedServer = saved?.let {
+            runCatching { DeviceServer(it.getString("server"), if (it.has("sha256")) it.getString("sha256") else "") }
+                .getOrNull()
+        }
+        if (savedServer != null && !saved.optString("token").isNullOrBlank()) {
+            server = savedServer
             token = saved.getString("token")
             refresh()
-        } else if (BuildConfig.DEBUG) connect(BuildConfig.ADB_ORIGIN) else configure()
+        } else if (BuildConfig.DEBUG && saved == null) connect(DeviceServer(BuildConfig.ADB_ORIGIN))
+        else configure()
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (opensConfiguration(intent)) {
+            if (player != null) closePlayer()
+            reasonDialog?.dismiss()
+            configure()
+        }
     }
 
     private fun configure() {
@@ -195,40 +213,55 @@ class Library : Activity() {
         note.text = "Luma · 连接家庭影院"
         val prefs = getPreferences(MODE_PRIVATE)
         val address = EditText(this).apply {
+            id = R.id.server_address
+            contentDescription = "HTTPS 服务器地址"
             hint = "https://luma.example.org"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine()
             setText(prefs.getString("server", ""))
             setSelection(text.length)
         }
+        val fingerprint = EditText(this).apply {
+            id = R.id.certificate_sha256
+            contentDescription = "服务器证书 SHA-256 指纹"
+            hint = "可选 · 64 位十六进制 SHA-256"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setSingleLine()
+            isSaveEnabled = false
+        }
         list.addView(address)
+        list.addView(fingerprint)
         list.addView(TextView(this).apply {
-            text = "仅连接你信任的 HTTPS 设备服务。最多可配对 8 台设备。"
+            text = "留空使用系统信任。自签证书请从可信渠道核对并粘贴指纹。最多可配对 8 台设备。"
         })
         list.addView(button("获取配对码") {
             val endpoint = serverOrigin(address.text.toString())
+            val pin = fingerprint.text.toString().trim()
             if (endpoint == null) {
                 address.error = "请输入 HTTPS 根地址，可带端口，不能含账号、路径或参数"
                 address.requestFocus()
+            } else if (!validPin(pin)) {
+                fingerprint.error = "请输入 64 位十六进制证书指纹，不含冒号或空格"
+                fingerprint.requestFocus()
             } else {
                 prefs.edit().putString("server", endpoint).apply()
-                connect(endpoint)
+                connect(DeviceServer(endpoint, pin))
             }
-        })
-        if (BuildConfig.DEBUG) list.addView(button("ADB 回环测试") { connect(BuildConfig.ADB_ORIGIN) })
+        }.apply { id = R.id.pair_device })
+        if (BuildConfig.DEBUG) list.addView(button("ADB 回环测试") { connect(DeviceServer(BuildConfig.ADB_ORIGIN)) })
     }
 
-    private fun connect(endpoint: String) {
+    private fun connect(endpoint: DeviceServer) {
         val ticket = ++epoch
         list.removeAllViews()
         list.addView(button("重新连接") { connect(endpoint) })
-        list.addView(button("更换服务器") { configure() })
+        list.addView(button("更换服务器") { configure() }.apply { id = R.id.change_server })
         note.text = "Luma · 正在连接"
         work {
             if (ticket != epoch) return@work
             // Queue the origin change behind all pending requests for the previous server.
             token = ""
-            base = endpoint
+            server = endpoint
             val response = JSONObject(request("/api/v1/pair"))
             val code = response.getString("code")
             check(code.matches(Regex("[0-9]{6}")))
@@ -266,13 +299,13 @@ class Library : Activity() {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setBackgroundColor(0xff1f2a39.toInt())
         }
-        val origin = base
+        val endpoint = checkNotNull(server)
         val bearer = token
         val page = imagePage
         images.execute {
             if (ticket != epoch || page != imagePage) return@execute
             val bitmap = try {
-                loadPoster(origin, id, path, bearer) { unauthorized(bearer) }
+                loadPoster(endpoint, id, path, bearer) { unauthorized(bearer) }
             } catch (_: Exception) { null }
             runOnUiThread {
                 if (ticket == epoch && page == imagePage && !isDestroyed) {
@@ -292,7 +325,7 @@ class Library : Activity() {
         note.text = "Luma · 媒体库"
         list.removeAllViews()
         list.addView(button("刷新媒体库") { refresh() })
-        list.addView(button("退出本机并更换服务器") { logout() })
+        list.addView(button("退出本机并更换服务器") { logout() }.apply { id = R.id.disconnect_device })
         work {
             val rows = JSONArray(request("/api/v1/library"))
             val states = JSONObject(request("/api/v1/state"))
@@ -591,10 +624,12 @@ class Library : Activity() {
         tracks.visibility = View.VISIBLE
         screen.visibility = View.VISIBLE
         scroll.visibility = View.GONE
-        val mediaUrl = "$base/api/v1/media/$id"
+        val endpoint = checkNotNull(server)
+        val mediaPath = "/api/v1/media/$id"
+        val mediaUrl = endpoint.origin + mediaPath
         val bearer = token
         val timings = StreamTimings()
-        val http = DataSource.Factory { MediaStream(mediaUrl, bearer, timings) { unauthorized(bearer) } }
+        val http = DataSource.Factory { MediaStream(endpoint, mediaPath, bearer, timings) { unauthorized(bearer) } }
         val sources = DefaultMediaSourceFactory(http).experimentalParseSubtitlesDuringExtraction(false)
         val p = ExoPlayer.Builder(this, playbackRenderers()).setMediaSourceFactory(sources).build()
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()

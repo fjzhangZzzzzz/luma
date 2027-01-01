@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 35
         versionCode 1
-        versionName '0.1-dev'
+        versionName '0.1.0-alpha.1'
     }
 }
 dependencies {
@@ -25,3 +25,33 @@ dependencies {
 }
 
 android.compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+
+// Generate notices from the actual packaged dependencies for each build type.
+// Keep the Gradle artifact paths outside the APK's asset directory.
+android.buildTypes.all { type ->
+    def variant = type.name
+    def cap = variant.capitalize()
+    def assetsDir = layout.buildDirectory.dir("generated/lumaNotices/${variant}")
+    def generate = tasks.register("generate${cap}LumaNotices") {
+        def runtime = configurations.named("${variant}RuntimeClasspath")
+        inputs.files(runtime)
+        inputs.files(file('../LICENSE'), file('../scripts/notices.py'))
+        outputs.dir(assetsDir)
+        doLast {
+            def rows = runtime.get().resolvedConfiguration.resolvedArtifacts.collect { a ->
+                [id: a.moduleVersion.id.toString(), path: a.file.absolutePath]
+            }
+            def manifest = new File(temporaryDir, 'resolved.json')
+            manifest.setText(groovy.json.JsonOutput.toJson(rows), 'UTF-8')
+            def python = providers.environmentVariable('LUMA_PYTHON').getOrElse(
+                System.getProperty('os.name').startsWith('Windows') ? 'python' : 'python3')
+            project.exec {
+                commandLine python, '-B', file('../scripts/notices.py'), assetsDir.get().asFile,
+                            '--android-artifacts', manifest
+            }
+        }
+    }
+    android.sourceSets.getByName(variant).assets.srcDir(assetsDir)
+    tasks.matching { it.name == "pre${cap}Build" || it.name == "merge${cap}Assets" ||
+                     (it.name.toLowerCase().contains("lint") && it.name.contains(cap)) }.configureEach { dependsOn(generate) }
+}

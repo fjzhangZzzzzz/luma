@@ -4,8 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 
 private const val MAX_BYTES = 8 * 1024 * 1024
 
@@ -32,12 +30,10 @@ internal fun posterSample(width: Int, height: Int): Int? {
     return sample
 }
 
-internal fun loadPoster(origin: String, id: String, path: String, bearer: String, expired: () -> Unit): Bitmap? {
+internal fun loadPoster(server: DeviceServer, id: String, path: String, bearer: String, expired: () -> Unit): Bitmap? {
     val route = posterPath(id, path) ?: return null
-    val c = URL(origin + route).openConnection() as HttpURLConnection
+    val c = server.open(route)
     try {
-        c.instanceFollowRedirects = false
-        c.useCaches = false
         c.connectTimeout = 4000
         c.readTimeout = 6000
         c.setRequestProperty("Authorization", "Bearer $bearer")

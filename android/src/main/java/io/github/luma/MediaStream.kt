@@ -7,10 +7,16 @@ import androidx.media3.datasource.DataSpec
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.URL
 
 // Bearer credentials must never follow a redirect, even to another HTTPS origin.
-internal class MediaStream(private val url: String, private val token: String, private val timings: StreamTimings, private val unauthorized: () -> Unit) : BaseDataSource(true) {
+internal class MediaStream(
+    private val server: DeviceServer,
+    private val path: String,
+    private val token: String,
+    private val timings: StreamTimings,
+    private val unauthorized: () -> Unit
+) : BaseDataSource(true) {
+    private val url = server.origin + path
     private var connection: HttpURLConnection? = null
     private var stream: InputStream? = null
     private var firstRead = true
@@ -20,9 +26,8 @@ internal class MediaStream(private val url: String, private val token: String, p
         if (spec.uri.toString() != url) throw IOException("Unexpected media URL")
         transferInitializing(spec)
         timings.start()
-        val c = URL(url).openConnection() as HttpURLConnection
+        val c = server.open(path)
         connection = c
-        c.instanceFollowRedirects = false
         c.connectTimeout = 8000
         c.readTimeout = 15000
         c.setRequestProperty("Authorization", "Bearer $token")

@@ -16,7 +16,9 @@ Repeat --target to narrow the set, for example
 
     python scripts/release.py build cache/server-002 --target windows-amd64 --target linux-amd64
 
-Each ZIP contains just the server executable with a fixed archive timestamp.
+Each ZIP contains the executable, LICENSE and THIRD-PARTY-NOTICES.txt with
+fixed timestamps. The build imports scripts/notices.py to collect the target's
+Go notices without running Gradle. See [distribution](distribution.md).
 SHA256SUMS is written after all selected builds finish. Discard incomplete
 output. On systems with sha256sum, run sha256sum -c SHA256SUMS in the output
 directory to verify all archives. Trust the source of the manifest separately.

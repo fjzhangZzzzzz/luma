@@ -1,0 +1,7 @@
+<resources>
+    <item name="server_address" type="id" />
+    <item name="certificate_sha256" type="id" />
+    <item name="pair_device" type="id" />
+    <item name="change_server" type="id" />
+    <item name="disconnect_device" type="id" />
+</resources>

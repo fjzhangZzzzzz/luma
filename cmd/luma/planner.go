@@ -144,6 +144,11 @@ func readPlan(db *sql.DB) ([]planEntry, error) {
 		return nil, e
 	}
 	defer tx.Rollback()
+	return readPlanTx(tx)
+}
+
+func readPlanTx(tx *sql.Tx) ([]planEntry, error) {
+	var e error
 	versions := map[string][]planVersion{}
 	counts := map[string]int{}
 	var present bool

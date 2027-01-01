@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -90,14 +91,17 @@ func local(root *os.Root, recursive bool) ([]item, error) {
 	return out, nil
 }
 func server(items []item, db *sql.DB) http.Handler {
-	return mediaServer(items, db, "")
+	return mediaServer(items, db, "", "", "")
 }
-func mediaServer(items []item, db *sql.DB, ffmpeg string) http.Handler {
+func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey string) http.Handler {
 	mux := http.NewServeMux()
 	registerTranscode(mux, items, ffmpeg)
 	if db != nil {
 		stateAPI(mux, db)
 		registerPlanner(mux, db)
+		if err := registerDispatch(mux, db, dispatchURL, dispatchKey); err != nil {
+			panic("Invalid dispatch configuration")
+		}
 		if err := registerQueue(mux, db); err != nil {
 			panic("Cannot initialize candidate queue")
 		}
@@ -131,6 +135,9 @@ func mediaServer(items []item, db *sql.DB, ffmpeg string) http.Handler {
 	}
 	mux.HandleFunc("GET /api/v1/library", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if dispatchURL != "" {
+			w.Header().Set("X-Luma-Dispatch", "1")
+		}
 		if ffmpeg != "" {
 			w.Header().Set("X-Luma-Compatible", "1")
 		}
@@ -318,7 +325,20 @@ func main() {
 	feedURL := flag.String("discover-url", "", "optional trusted candidate JSON subscription URL")
 	every := flag.Duration("discover-every", 0, "poll period (minimum 15m), default once at startup")
 	rescan := flag.Duration("strm-rescan", 0, "refresh a dedicated STRM library periodically (minimum 5m)")
+	mobileAddr := flag.String("device-https", "", "optional private device TLS listener IP:port")
+	allowedDevices := flag.String("device-allow", "", "comma-separated permitted device IPs")
+	mobileCert := flag.String("device-cert", "", "device TLS server certificate")
+	mobileKey := flag.String("device-key", "", "device TLS server private key")
+	dispatchURL := flag.String("dispatch-url", "", "optional approved-plan webhook with explicit second confirmation")
 	flag.Parse()
+	dispatchKey := ""
+	if *dispatchURL != "" {
+		dispatchKey = os.Getenv("LUMA_DISPATCH_KEY")
+	}
+	mobileTLS := *mobileAddr != "" || *allowedDevices != "" || *mobileCert != "" || *mobileKey != ""
+	if mobileTLS && (!*tv || *indexOnly || *containerHTTP) {
+		log.Fatal("Use -tv for private device TLS without container or index-only mode")
+	}
 	if *rescan != 0 && (*strmRoot == "" || *folder != "" || *base != "" || *indexOnly || *rescan < 5*time.Minute) {
 		log.Fatal("Invalid STRM refresh interval or sources")
 	}
@@ -470,7 +490,7 @@ func main() {
 	if *indexOnly {
 		return
 	}
-	handler := mediaServer(items, db, *ffmpeg)
+	handler := mediaServer(items, db, *ffmpeg, *dispatchURL, dispatchKey)
 	if *rescan > 0 {
 		var live atomic.Pointer[http.Handler]
 		// Keep the initial interface separate from the wrapper below.
@@ -489,7 +509,7 @@ func main() {
 				if translateCatalog(context.Background(), db, next, *endpoint, *model, "", 0) != nil {
 					log.Print("Translation cache unavailable")
 				}
-				candidate := mediaServer(next, db, *ffmpeg)
+				candidate := mediaServer(next, db, *ffmpeg, *dispatchURL, dispatchKey)
 				if indexLibrary(db, next) != nil {
 					log.Print("STRM index unchanged")
 					continue
@@ -516,6 +536,21 @@ func main() {
 			log.Fatal("Cannot load paired device")
 		}
 		devices := http.Server{Addr: "127.0.0.1:18097", Handler: pair.device(handler), ReadHeaderTimeout: 5 * time.Second}
+		if mobileTLS {
+			secure, err := deviceTLS(devices.Handler, *mobileAddr, *allowedDevices, *mobileCert, *mobileKey)
+			if err != nil {
+				log.Fatal("Invalid device HTTPS configuration")
+			}
+			listener, err := net.Listen("tcp", secure.Addr)
+			if err != nil {
+				log.Fatal("Cannot bind device HTTPS listener")
+			}
+			go func() {
+				if secure.ServeTLS(listener, "", "") != nil {
+					log.Fatal("Device TLS listener stopped")
+				}
+			}()
+		}
 		go func() { log.Fatal(devices.ListenAndServe()) }()
 		handler = pair.web(handler)
 	}

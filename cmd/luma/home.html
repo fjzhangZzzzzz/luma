@@ -189,7 +189,7 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <footer><span id="privacy">单用户 · 进度与评价保存在此服务器</span><form method="post" action="/logout" id="signout" hidden><button>退出登录</button></form><button id="inbox">候选审核</button><button id="clear">清除本库进度</button></footer>
 <dialog id="candidates">
 <form method="dialog"><button style="float:right">关闭</button><h2>候选审核</h2></form>
-<p class="muted">仅记录决定，不下载或移动文件。</p>
+<p class="muted">选择入库只记录决定。派发需另行确认。</p>
 <form id="candidate">
 <input required name="code" maxlength="64" placeholder="作品编号" aria-label="作品编号">
 <input name="title" placeholder="片名" aria-label="片名">
@@ -513,7 +513,7 @@ document.addEventListener('keydown',e=>{
   else if(page==='search')go('home')
  }
 })
-let compatible=false
+let compatible=false,dispatchEnabled=false
 function play(x,convert=false){
  ready=false
  video.hidden=false;video.src=convert?'/api/v1/compatible/'+x.id:x.stream;lastWrite=Date.now()
@@ -550,6 +550,12 @@ async function queueUpdate(change){
   const rows=await response.json()
   const planResponse=await fetch('/api/v1/plan')
   if(!planResponse.ok)throw Error()
+  const sent=new Map()
+  if(dispatchEnabled){
+   const result=await fetch('/api/v1/dispatch')
+   if(!result.ok)throw Error()
+   for(const record of await result.json())sent.set(record.id,record)
+  }
   const plans=new Map((await planResponse.json()||[]).map(p=>[p.code,p]))
   root.replaceChildren()
   note.textContent=rows.filter(x=>x.status==='pending').length+' 部待审核 · 共 '+rows.length+' 部'
@@ -558,7 +564,22 @@ async function queueUpdate(change){
    row.append(el('strong','',[x.code,x.title,state].filter(Boolean).join(' · ')),el('p','muted',x.reason))
    const plan=plans.get(x.code)
    if(plan)row.append(el('p','',(plan.blocked?'待补充来源':plan.target+' · '+plan.height+'p')+' · '+plan.reason))
-   for(const action of x.status==='pending'?['approve','archive']:['undo']){
+   if(sent.has(x.id)){
+    const record=sent.get(x.id)
+    row.append(el('p','',record.status==='accepted'?'接收端已受理，尚未确认完成':'派发结果未知，请在接收端核实，禁止重复发送'))
+   }else if(dispatchEnabled&&plan&&!plan.blocked){
+    const send=btn('确认派发',async()=>{
+     if(!confirm('向已配置的下载服务提交 '+plan.target+'？接收端可能立即执行。'))return
+     send.disabled=true
+     try{
+      const r=await fetch('/api/v1/dispatch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:x.id,sourceId:plan.sourceId,target:plan.target,confirm:true})})
+      await queueUpdate()
+      if(!r.ok)note.textContent='派发未确认，请检查状态和接收端。'
+     }catch{note.textContent='结果未知，请重新打开核对。'}
+    })
+    row.append(send)
+   }
+   if(!sent.has(x.id))for(const action of x.status==='pending'?['approve','archive']:['undo']){
     row.append(btn({approve:'选入库',archive:'选归档',undo:'撤销'}[action],()=>queueUpdate({action,id:x.id}),''))
    }
    root.append(row)
@@ -603,6 +624,7 @@ for(const id of ['link','unlink'])$(id).onclick=async()=>{
 async function load(){
  const [rows,states]=await Promise.all(['/api/v1/library','/api/v1/state'].map(async url=>{
   const r=await fetch(url);if(!r.ok)throw Error()
+  if(url==='/api/v1/library')dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
   if(url==='/api/v1/library')compatible=r.headers.get('X-Luma-Compatible')==='1'
   return r.json()
  }))

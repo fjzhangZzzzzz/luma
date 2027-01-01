@@ -23,6 +23,10 @@ def digest(path):
 
 
 def build(out, targets):
+    from notices import server_notices
+    license_text = (ROOT / "LICENSE").read_text(encoding="utf8").encode()
+    if b"Apache License" not in license_text or b"Version 2.0" not in license_text:
+        raise RuntimeError("Expected project Apache 2.0 license")
     out.mkdir(parents=True, exist_ok=False)
     manifest = []
     with tempfile.TemporaryDirectory() as tmp:
@@ -36,10 +40,13 @@ def build(out, targets):
                             "-o", str(binary), "./cmd/luma"], cwd=ROOT, env=env, check=True)
             archive = out / f"luma-{target}.zip"
             with zipfile.ZipFile(archive, "x") as z:
-                entry = zipfile.ZipInfo(name)
-                entry.create_system = 3
-                entry.external_attr = 0o100755 << 16
-                z.writestr(entry, binary.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+                files = [(name, binary.read_bytes(), 0o100755), ("LICENSE", license_text, 0o100644),
+                         ("THIRD-PARTY-NOTICES.txt", server_notices([target]).encode(), 0o100644)]
+                for filename, content, mode in files:
+                    entry = zipfile.ZipInfo(filename)
+                    entry.create_system = 3
+                    entry.external_attr = mode << 16
+                    z.writestr(entry, content, compress_type=zipfile.ZIP_DEFLATED)
             manifest.append(f"{digest(archive)}  {archive.name}\n")
             print(archive, flush=True)
     (out / "SHA256SUMS").write_bytes("".join(manifest).encode("ascii"))
@@ -82,8 +89,13 @@ def drill(out):
         base = Path(tmp)
         binary = base / executable(target)
         with zipfile.ZipFile(archive) as z:
-            if z.namelist() != [binary.name]:
+            if z.namelist() != [binary.name, "LICENSE", "THIRD-PARTY-NOTICES.txt"]:
                 raise RuntimeError("Unexpected archive contents")
+            license_text = z.read("LICENSE")
+            notices = z.read("THIRD-PARTY-NOTICES.txt")
+            if (b"Apache License" not in license_text or b"Version 2.0" not in license_text
+                    or b"--- Go " not in notices or b"modernc.org/sqlite@" not in notices):
+                raise RuntimeError("Missing project license or server attributions")
             binary.write_bytes(z.read(binary.name))
         binary.chmod(0o700)
         media = base / "media"
