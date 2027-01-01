@@ -29,7 +29,7 @@ func TestStagingPreview(t *testing.T) {
 	}
 	defer root.Close()
 	mux := http.NewServeMux()
-	registerDispatchHistory(mux, db, false, root)
+	registerDispatchHistory(mux, db, false, &previewSource{root: root})
 	call := func(path, body string, remote bool) *httptest.ResponseRecorder {
 		method := "GET"
 		if body != "" {

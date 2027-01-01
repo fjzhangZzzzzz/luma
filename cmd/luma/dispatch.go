@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"regexp"
 	"time"
 )
@@ -224,12 +223,12 @@ func (v *dispatchRequest) decode(d *json.Decoder) bool {
 	return e == nil && tok == json.Delim('}') && len(fields) == 0 && d.Decode(new(any)) == io.EOF
 }
 
-func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, root *os.Root) {
-	if root != nil {
-		registerStaging(mux, db, root)
+func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, source *previewSource) {
+	if source != nil {
+		registerStaging(mux, db, source)
 	}
 	mux.HandleFunc("GET /api/v1/dispatch", func(w http.ResponseWriter, r *http.Request) {
-		if root != nil && !localAdminRequest(r) {
+		if source != nil && !localAdminRequest(r) {
 			w.WriteHeader(403)
 			return
 		}
@@ -282,10 +281,19 @@ func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, root 
 				return
 			}
 		}
+		var files map[string]item
+		var loaded bool
 		for i, v := range result {
 			if v.Status == "accepted" {
-				if root != nil && decisions != nil && v.approved && !v.Imported {
-					if id, ok := stagingID(root, v.Target); ok {
+				if source != nil && decisions != nil && v.approved && !v.Imported {
+					if !loaded {
+						loaded = true
+						files, err = source.snapshot(r.Context())
+						if err != nil {
+							w.Header().Set("X-Luma-Staging-Unavailable", "1")
+						}
+					}
+					if id, ok := source.identity(files, v.Target); ok {
 						d := decisions[previewKey{v.ID, id}]
 						d.CanDecide = true
 						result[i].Staged = &stagedMedia{id, d}

@@ -153,6 +153,19 @@ on browser codec support. Staging decisions apply only to that staged version.
 They never import files, change library recommendations or expose videos to
 paired clients. The server only reads this directory.
 
+For a remote read-only delivery folder, use `-staging-openlist ORIGIN` and
+`-staging-dir /incoming` instead of `-staging`. Use HTTPS or HTTP on 127.0.0.1.
+Supply a dedicated read-only `LUMA_STAGING_TOKEN` through the service environment.
+Keep this directory separate from all library mounts, including aliases.
+Only matching approved and accepted deliveries with a positive size and valid
+modification time appear in loopback review. Each play or seek obtains a new
+listing and proxies the signed OpenList stream. The browser receives no storage
+credential or signed URL. A change to size or modification time invalidates
+previous decisions. Use a trusted receiver that publishes complete files
+atomically and changes the timestamp on replacement. Do not reuse a name with
+the same size and timestamp. Listing failures leave the review queue available.
+Cloud staging never copies files or changes cloud contents.
+
 To opt into copying a kept delivery into a trusted local library, combine
 `-local DIRECTORY -local-rescan -staging DIRECTORY` with
 `-staging-import-max-bytes 10737418240` (example limit of 10 GiB per file).

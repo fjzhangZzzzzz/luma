@@ -51,7 +51,7 @@ func TestStagingImport(t *testing.T) {
 				t.Fatal("missing staged file")
 			}
 			mux := http.NewServeMux()
-			registerDispatchHistory(mux, db, false, stage)
+			registerDispatchHistory(mux, db, false, &previewSource{root: stage})
 			calls := 0
 			refresh := func() bool {
 				calls++
