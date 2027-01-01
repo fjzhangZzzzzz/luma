@@ -22,6 +22,8 @@ import (
 )
 
 type item struct {
+	details          metadata
+	poster           http.HandlerFunc
 	Name, Source, ID string
 	open             http.HandlerFunc
 }
@@ -30,6 +32,7 @@ type item struct {
 var home []byte
 
 type entry struct {
+	metadata
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Source string `json:"source"`
@@ -59,7 +62,7 @@ func local(root *os.Root) ([]item, error) {
 		if !f.Type().IsRegular() || !video(name) {
 			continue
 		}
-		out = append(out, item{name, "Local", identify("Local", root.Name(), name), func(w http.ResponseWriter, r *http.Request) {
+		out = append(out, item{metadata{}, nil, name, "Local", identify("Local", root.Name(), name), func(w http.ResponseWriter, r *http.Request) {
 			file, e := root.Open(name)
 			if e != nil {
 				http.NotFound(w, r)
@@ -73,6 +76,7 @@ func local(root *os.Root) ([]item, error) {
 			}
 			http.ServeContent(w, r, name, info.ModTime(), file)
 		}})
+		describe(root, &out[len(out)-1])
 	}
 	return out, nil
 }
@@ -88,7 +92,10 @@ func server(items []item, db *sql.DB) http.Handler {
 	catalog := make([]entry, 0, len(items))
 	for i, v := range items {
 		route := "/api/v1/media/" + v.ID
-		catalog = append(catalog, entry{v.ID, v.Name, v.Source, route})
+		catalog = append(catalog, entry{v.details, v.ID, v.Name, v.Source, route})
+		if v.poster != nil {
+			mux.HandleFunc("GET "+v.details.Poster, v.poster)
+		}
 		mux.HandleFunc("GET "+route, v.open)
 		mux.HandleFunc(fmt.Sprintf("GET /media/%d", i), v.open)
 	}
@@ -162,7 +169,7 @@ func remote(base, dir, token string) ([]item, error) {
 			if f.Sign != "" {
 				stream.RawQuery = url.Values{"sign": {f.Sign}}.Encode()
 			}
-			out = append(out, item{f.Name, "OpenList", identify("OpenList", base+dir, f.Name), func(w http.ResponseWriter, r *http.Request) {
+			out = append(out, item{metadata{}, nil, f.Name, "OpenList", identify("OpenList", base+dir, f.Name), func(w http.ResponseWriter, r *http.Request) {
 				q, e := http.NewRequestWithContext(r.Context(), r.Method, stream.String(), nil)
 				if e != nil {
 					http.Error(w, "Invalid media", 502)

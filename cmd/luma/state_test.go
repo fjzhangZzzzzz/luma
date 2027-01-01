@@ -9,7 +9,7 @@ import (
 
 func TestDurableState(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.sqlite")
-	items := []item{{"sample.mp4", "Local", "a", nil}}
+	items := []item{{metadata{}, nil, "sample.mp4", "Local", "a", nil}}
 	db, e := openStore(path, items)
 	if e != nil {
 		t.Fatal(e)

@@ -67,3 +67,7 @@ GET /api/v1/library returns an array of id, name, source and stream fields. Use 
 ### Single-user state
 
 GET /api/v1/state returns active IDs mapped to favorite, rating, reason, t (seconds), d (duration in seconds) and at (progress update time in Unix milliseconds). POST to the same endpoint with same-origin JSON. Actions are favorite, rating, progress and clear. Rating and reason are independent of the favorite flag. No feedback is sent to external models.
+
+### Local artwork and metadata
+
+Place movie.nfo beside movie.mp4, using the same basename. Luma reads title, plot, year, actor names and genres at startup. It looks for movie-poster.jpg, movie-poster.png, movie.jpg and movie.png in that order. The NFO limit is 1 MiB and the artwork limit is 8 MiB. Remote artwork references are ignored. OpenList entries currently use their filenames. Refresh metadata by restarting the server.

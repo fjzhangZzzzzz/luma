@@ -72,7 +72,7 @@ func TestPlayback(t *testing.T) {
 
 func TestCatalogIdentity(t *testing.T) {
 	makeItem := func(folder string) item {
-		return item{"same.mp4", "Local", identify("Local", folder, "same.mp4"), func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, folder) }}
+		return item{metadata{}, nil, "same.mp4", "Local", identify("Local", folder, "same.mp4"), func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, folder) }}
 	}
 	a, b := makeItem("first"), makeItem("second")
 	if a.ID == b.ID || a.ID == identify("OpenList", "first", "same.mp4") {
@@ -108,5 +108,47 @@ func TestCatalogIdentity(t *testing.T) {
 				t.Fatal("cross-site access")
 			}
 		}
+	}
+}
+
+func TestLocalMetadata(t *testing.T) {
+	dir := t.TempDir()
+	root, e := os.OpenRoot(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	put := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(dir+"/"+name, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("sample.mp4", "video")
+	put("sample.nfo", `<movie><title>测试</title><plot>简介</plot><year>2025</year><actor><name>Alex</name></actor><genre>Drama</genre><thumb>https://invalid.example/no</thumb></movie>`)
+	put("sample-poster.jpg", "\xff\xd8\xff\xe0")
+	items, e := local(root)
+	if e != nil || len(items) != 1 {
+		t.Fatal(e)
+	}
+	m := items[0].details
+	if m.Title != "测试" || m.Plot != "简介" || m.Year != "2025" || len(m.Actors) != 1 || m.Actors[0] != "Alex" || len(m.Genres) != 1 || m.Poster == "" {
+		t.Fatal(m)
+	}
+	h := server(items, nil)
+	check := func(status int) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:18096"+m.Poster, nil))
+		if w.Code != status {
+			t.Fatal(w.Code)
+		}
+	}
+	check(200)
+	put("sample-poster.jpg", "<script>invalid</script>")
+	check(404)
+	put("sample.nfo", "<movie><title>broken")
+	items, e = local(root)
+	if e != nil || len(items) != 1 || items[0].details.Title != "" {
+		t.Fatal("bad NFO fallback")
 	}
 }

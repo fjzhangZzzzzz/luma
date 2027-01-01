@@ -17,11 +17,11 @@ section{margin:22px 0 10px}nav{gap:8px}#grid{display:grid;grid-template-columns:
 .art{position:relative;aspect-ratio:2;display:grid;place-items:center;background:radial-gradient(ellipse at 88% 5%,hsl(var(--h) 46% 43%),transparent 75%),#232d44;font-size:28px}
 progress{position:absolute;bottom:0;width:100%;height:5px;accent-color:#80ebce}
 #now{overflow-wrap:anywhere;max-width:100%}video{width:100%;max-height:62vh;background:black;border-radius:14px}footer{margin-top:32px;font-size:13px}footer button{font-size:13px}
-[hidden]{display:none!important}
+.art:has(img){aspect-ratio:2/3}.card{align-content:start}.art img{position:absolute;width:100%;height:100%;object-fit:contain;background:#0e121d}#plot{max-width:65ch;line-height:1.7;max-height:9em;overflow:auto}#credits{color:#a0f6de}[hidden]{display:none!important}
 </style>
 <main>
-<header><strong>Luma</strong><input type="search" id="q" aria-label="搜索视频" placeholder="搜索片名或文件名"></header>
-<article hidden id="hero"><small id="label"></small><h1 id="title"></h1><button id="play"></button></article>
+<header><strong>Luma</strong><input type="search" id="q" aria-label="搜索视频" placeholder="搜索片名、演员或题材"></header>
+<article hidden id="hero"><small id="label"></small><h1 id="title"></h1><p id="credits"></p><p id="plot"></p><button id="play"></button></article>
 <div id="watch" hidden><video controls playsinline></video><section><h2 id="now"></h2><button id="close">返回媒体库</button></section></div>
 <nav id="actions" hidden>
 <button id="star">☆ 收藏</button><button id="like">喜欢</button><button id="dislike">不喜欢</button>
@@ -39,7 +39,7 @@ const $=id=>document.getElementById(id), video=document.querySelector('video')
 let items=[], current=null, resume="all", ready=false
 
 const source=x=>x.source==='Local'?'本地':x.source
-const title=x=>x.name.replace(/\.[^.]+$/,'')
+const title=x=>x.title||x.name.replace(/\.[^.]+$/,'')
 const seconds=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
 const msg=t=>$('status').textContent=t
 let queue=Promise.resolve(), lastWrite=0
@@ -87,7 +87,7 @@ for(const id of ['like','dislike','reason']){
 }
 function render(){
  const query=$('q').value.trim().toLowerCase()
- const list=items.filter(x=>(resume==="all"||(resume==="resume"?x.p.t:x.p.favorite))&&(!$('source').value||x.source===$('source').value)&&x.name.toLowerCase().includes(query))
+ const list=items.filter(x=>(resume==="all"||(resume==="resume"?x.p.t:x.p.favorite))&&(!$('source').value||x.source===$('source').value)&&[x.name,x.title,x.year,x.plot,...(x.actors||[]),...(x.genres||[])].join(' ').toLowerCase().includes(query))
  list.sort((a,b)=>(b.p.at||0)-(a.p.at||0)||a.name.localeCompare(b.name,'zh',{numeric:true}))
  $('count').textContent='媒体库 · '+list.length
  $('hero').hidden=!!current||!list.length
@@ -96,6 +96,8 @@ function render(){
   const x=list[0]
   $('label').textContent=(x.p.t?'继续观看 · '+seconds(x.p.t):'从这里开始')+'　/　'+source(x)
   $('title').textContent=title(x)
+  $('credits').textContent=[x.year,...(x.actors||[]),...(x.genres||[])].filter(Boolean).join(' · ')
+  $('plot').textContent=x.plot||''
   $('play').textContent=x.p.t?'▶  继续播放':'▶  播放'
   $('play').onclick=()=>play(x)
  }
@@ -103,6 +105,11 @@ function render(){
   const b=document.createElement('button')
   b.className='card';b.title=x.name;b.onclick=()=>play(x)
   b.innerHTML='<span class="art">▶</span><b></b><small></small>'
+  if(x.poster){
+   const img=document.createElement('img')
+   img.alt='';img.loading='lazy';img.onerror=()=>img.remove();img.src=x.poster
+   b.firstChild.append(img)
+  }
   b.style.setProperty('--h',parseInt(x.id.slice(0,4),16)%360)
   b.children[1].textContent=(x.p.favorite?'★ ':'')+title(x)
   b.lastChild.textContent=source(x)+' · '+x.name.split('.').pop().toUpperCase()+(x.p.t?' · '+seconds(x.p.t):'')
