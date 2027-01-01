@@ -15,6 +15,7 @@ type nfoIdentifier struct {
 }
 
 type metadata struct {
+	movieKeys   map[string]string
 	XMLName     xml.Name        `json:"-"`
 	Identifiers []nfoIdentifier `xml:"uniqueid" json:"-"`
 
