@@ -935,7 +935,7 @@ function attachVersions(root,x,summary){
    evidence?.remove()
    evidence=indexEvidence(summary)
    if(evidence){evidence.open=true;root.insertBefore(evidence,lookup)}
-   status.textContent=data?.offers?.length?'版本有效期 10 分钟，画质和字幕待核':evidence?'仅供参考，暂无可提交的已核对版本':'本次查询未找到版本'
+   status.textContent=data?.blocked|| (data?.offers?.length?'版本有效期 10 分钟，画质和字幕待核':evidence?'仅供参考，暂无可提交的已核对版本':'本次查询未找到版本')
    for(const o of data?.offers||[]){
     const label=o.Name+' · 整包 '+(o.Bytes/1073741824).toFixed(2)+' GiB'
     choices.append(btn('下载到 115 · '+label,async()=>{

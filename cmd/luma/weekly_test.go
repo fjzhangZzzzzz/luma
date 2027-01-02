@@ -151,3 +151,27 @@ func TestWeeklyConfirmedDelivery(t *testing.T) {
 		t.Fatal("重复提交")
 	}
 }
+
+func TestWeeklyOwned(t *testing.T) {
+	db, e := openStore(":memory:", []item{{ID: "dup", Name: "TEST-123.mp4"}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	if _, e = saveWeekly(db, []byte(`{"code":"TEST-123","title":"甲","score":{"value":4.5,"count":120}}`), true, true); e != nil {
+		t.Fatal(e)
+	}
+	tx, e := db.Begin()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	var id int64
+	if e = tx.QueryRow("SELECT id FROM candidates WHERE code='TEST-123'").Scan(&id); e != nil {
+		t.Fatal(e)
+	}
+	reason, e := weeklyBlock(tx, id, "TEST-123")
+	if e != nil || reason != "媒体库已有相同编号" {
+		t.Fatal(reason, e)
+	}
+}
