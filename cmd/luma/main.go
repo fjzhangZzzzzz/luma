@@ -460,6 +460,7 @@ func main() {
 	receiverFile := flag.String("receiver-manifest", "", "private allowlist of verified downloads for loopback review")
 	receiverBudget := flag.Int64("receiver-max-bytes", 0, "total allowed bytes across the receiver manifest")
 	dispatchURL := flag.String("dispatch-url", "", "optional approved-plan webhook with explicit second confirmation")
+	homeAdvisor := flag.Bool("home-advisor", false, "automatically rank private home recommendations with the configured advisor")
 	advisorExcerpts := flag.Bool("advisor-excerpts", false, "use up to 100 synopsis characters for code-only candidates")
 	advisorURL := flag.String("advisor-url", "", "optional candidate advisor chat completions endpoint")
 	advisorModel := flag.String("advisor-model", "", "candidate advisor model")
@@ -904,6 +905,9 @@ func main() {
 		localMux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/api/v1/library" {
 				w.Header().Set("X-Luma-Advisor", "1")
+				if *privateLibrary && *homeAdvisor {
+					w.Header().Set("X-Luma-Home-Advisor", "1")
+				}
 			}
 			next.ServeHTTP(w, r)
 		})

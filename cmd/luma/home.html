@@ -40,6 +40,7 @@ small,footer,.muted{color:#a5aab5;font-size:14px}
 .open:hover .art,.open:focus-visible .art{box-shadow:0 0 0 3px var(--blue)}
 .open b,.open small,.why{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
+.modelWhy{display:block;color:#d6c5ff;font-size:.87em;line-height:1.45;overflow-wrap:anywhere}
 .why{color:#96d4eb;font-size:13px}
 .rate{gap:6px;flex-wrap:wrap}.card .rate{flex-wrap:nowrap}
 .rate button,.round{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:42px;min-height:42px;border-radius:30px}
@@ -631,9 +632,46 @@ function discoveryCard(x){
  b.append(a,el('b','',name),el('small','',info))
  c.append(b)
  const hint=x.why[0]||s.actors?.slice(0,2).join('、')||s.genres?.slice(0,2).join('、')
+ if(x.model)c.append(el('span','modelWhy','模型 '+x.model.score+' · '+x.model.why))
  if(hint)c.append(el('span','why',hint))
  if(x.interest)c.append(interestButtons(x))
  return c
+}
+let homeAdvisor=false,homeBatch
+async function showHomeAdvice(root,pending,ticket){
+ const picks=pending.filter(x=>!x.version?.blocked).slice(0,12)
+ if(!homeAdvisor||!picks.length)return
+ const ids=picks.map(x=>x.id)
+ const key=ids.join()
+ const box=el('section','homeAdvice')
+ const note=el('p','muted','正在为本地推荐补充模型建议…')
+ box.append(note);root.append(box)
+ if(homeBatch?.key!==key){
+  await new Promise(resolve=>setTimeout(resolve,1500))
+  if(document.hidden)await new Promise(resolve=>document.addEventListener('visibilitychange',resolve,{once:true}))
+  if(ticket!==discoveryHomeEpoch||!box.isConnected)return
+ }
+ try{
+  if(homeBatch?.key!==key||Date.now()-homeBatch.at>3600000){
+   const preference='优先有明确情节和人物关系的作品，兼顾画质'
+   const request=fetch('/api/v1/advisor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true,ids,preference}),signal:AbortSignal.timeout(30000)}).then(r=>{
+    if(!r.ok)throw Error(String(r.status))
+    return r.json()
+   })
+   homeBatch={key,request,at:Date.now()}
+  }
+  const results=await homeBatch.request
+  if(ticket!==discoveryHomeEpoch||!box.isConnected)return
+  const scores=new Map(results.map(x=>[x.id,x]))
+  if(scores.size!==picks.length||!ids.every(id=>scores.has(id)))throw Error()
+  const ordered=picks.map((x,i)=>({...x,model:scores.get(x.id),weight:scores.get(x.id).score-3*i}))
+   .sort((a,b)=>b.weight-a.weight)
+  box.replaceChildren()
+  shelf(box,'为你精选',ordered,null,discoveryCard)
+ }catch(e){
+  if(homeBatch?.key===key)homeBatch=null
+  note.textContent=e.message==='429'?'本小时模型额度已用完，仍可查看本地推荐。':'模型建议暂不可用，仍可查看本地推荐。'
+ }
 }
 async function loadDiscoveryHome(root,change=null){
  const ticket=++discoveryHomeEpoch
@@ -668,7 +706,7 @@ async function loadDiscoveryHome(root,change=null){
   notice.append(el('span','',fresh.summary.code+' · '+({want:'已加入想看',skip:'已移出推荐','':'已清除偏好'}[change.choice])),undo)
   root.append(notice)
  }
- if(pending.length){shelf(root,'候选推荐',pending,null,discoveryCard);return}
+ if(pending.length){showHomeAdvice(root,pending,ticket);shelf(root,'候选推荐',pending,null,discoveryCard);return}
  const h=el('div','heading')
  h.append(el('h2','',rows?'发现新作品':'候选暂时不可用'),btn('打开候选审核',()=>openReview()))
  root.append(h,el('p','muted',rows?'在审核页粘贴片单或添加编号，候选会按偏好排序。':'请打开审核页重试。'))
@@ -2193,6 +2231,7 @@ async function load(){
    $('setupPanel').hidden=r.headers.get('X-Luma-Device-Setup')!=='1'
    watchDeviceExpiry(Number(r.headers.get('X-Luma-Device-Expires')))
    privateLibrary=r.headers.get('X-Luma-Private')==='1'
+   homeAdvisor=privateLibrary&&r.headers.get('X-Luma-Home-Advisor')==='1'
    dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
    libraryReceiver=r.headers.get('X-Luma-Receiver')
   }
