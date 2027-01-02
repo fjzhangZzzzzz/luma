@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type previewSource struct {
@@ -32,17 +33,61 @@ func (s *previewSource) valid(base, dir string) bool {
 }
 
 // Snapshots are request-scoped. Signed playback links never enter SQLite or JSON.
-func (s *previewSource) snapshot(ctx context.Context) (map[string]item, error) {
+func (s *previewSource) snapshot(ctx context.Context, db *sql.DB, candidate int64) (map[string]item, error) {
 	if s == nil || s.root != nil {
 		return nil, nil
 	}
-	files, err := remoteListing(ctx, s.base, s.dir, s.token, nil, true, nil)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	dirs := map[string]bool{}
+	files, err := remoteListing(ctx, s.base, s.dir, s.token, func(name string) error {
+		if video(name) && validRemoteSegment(name) && validSTRMPath(name) && !strings.HasPrefix(name, ".") {
+			dirs[name] = true
+		}
+		return nil
+	}, true, nil)
 	if err != nil {
 		return nil, err
 	}
 	result := make(map[string]item, len(files))
 	for _, f := range files {
 		result[f.Name] = f
+	}
+	if len(dirs) == 0 {
+		return result, nil
+	}
+	// Some 115 tasks deliver a single file inside a directory bearing the same name.
+	// Inspect only a matching accepted receipt, never other cloud folders.
+	rows, err := db.QueryContext(ctx, `SELECT o.filename FROM offline_receipts o JOIN dispatch_outbox d USING(candidate)
+ JOIN candidates c ON c.id=o.candidate WHERE o.scope=? AND d.status='accepted' AND c.status='approved'
+ AND (?=0 OR o.candidate=?) AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=o.candidate AND e.action='staged-import')`, s.scope(), candidate, candidate)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if dirs[name] {
+			names = append(names, name)
+		}
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		seen := map[string]bool{}
+		children, err := remoteListing(ctx, s.base, s.dir+"/"+name, s.token, nil, true, seen)
+		if err != nil {
+			return result, err
+		}
+		if len(seen) == 1 && len(children) == 1 && children[0].Name == name {
+			result[name] = children[0]
+		}
 	}
 	return result, nil
 }
@@ -130,7 +175,7 @@ func registerStaging(mux *http.ServeMux, db *sql.DB, source *previewSource) {
 		}
 		root := source.root
 		if root == nil {
-			files, e := source.snapshot(r.Context())
+			files, e := source.snapshot(r.Context(), db, id)
 			if e != nil {
 				w.WriteHeader(502)
 				return

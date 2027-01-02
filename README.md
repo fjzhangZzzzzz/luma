@@ -318,8 +318,8 @@ filenames inside a torrent.
 
 Query each submitted job from the review dialog. Only its own stored task ID is
 queried. The progress display does not prove delivery. Refresh files to match
-the exact top-level name. Optional `deliveredName` defaults to the planned
-target and must use the same extension. Nested and multi-file deliveries
+the exact top-level name or a single file inside an identically named directory matching the accepted offline receipt. Optional `deliveredName` defaults to the planned
+target and must use the same extension. Other nested and multi-file deliveries
 require operator review. Luma neither renames nor imports cloud deliveries.
 Keep the same staging origin and path across restarts. This mode excludes
 webhook dispatch and the local verified receiver. Tested against a simulated

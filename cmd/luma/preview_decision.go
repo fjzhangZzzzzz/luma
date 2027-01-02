@@ -56,7 +56,7 @@ func decidePreview(db *sql.DB, source *previewSource) http.HandlerFunc {
 			w.WriteHeader(400)
 			return
 		}
-		files, err := source.snapshot(r.Context())
+		files, err := source.snapshot(r.Context(), db, k.candidate)
 		if err != nil {
 			w.WriteHeader(502)
 			return

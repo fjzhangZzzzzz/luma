@@ -202,3 +202,56 @@ func TestCloudStagingConfig(t *testing.T) {
 		t.Fatal("missing staging credential accepted")
 	}
 }
+
+func TestCloudReceiptNestedDelivery(t *testing.T) {
+	db, _ := setupDispatch(t, filepath.Join(t.TempDir(), "db.sqlite"), "")
+	if _, err := db.Exec("UPDATE candidates SET status='approved'"); err != nil {
+		t.Fatal(err)
+	}
+	var extra atomic.Bool
+	var childReads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Path string }
+		if r.URL.Path != "/api/fs/list" || json.NewDecoder(r.Body).Decode(&req) != nil {
+			t.Error("unexpected request")
+			return
+		}
+		switch req.Path {
+		case "/incoming":
+			fmt.Fprint(w, `{"code":200,"data":{"total":2,"content":[{"name":"Original.mkv","is_dir":true},{"name":"Unrelated.mkv","is_dir":true}]}}`)
+		case "/incoming/Original.mkv":
+			childReads.Add(1)
+			suffix := ""
+			n := 1
+			if extra.Load() {
+				suffix = `,{"name":"other.txt"}`
+				n++
+			}
+			fmt.Fprintf(w, `{"code":200,"data":{"total":%d,"content":[{"name":"Original.mkv","size":10,"modified":"2026-01-01T00:00:00Z"}%s]}}`, n, suffix)
+		default:
+			t.Error("unrelated folder")
+		}
+	}))
+	defer srv.Close()
+	s := &previewSource{base: srv.URL, dir: "/incoming", token: "test"}
+	check := func(id int64, want int) {
+		t.Helper()
+		files, e := s.snapshot(t.Context(), db, id)
+		if e != nil || len(files) != want {
+			t.Fatalf("files %d err %v", len(files), e)
+		}
+	}
+	check(0, 0)
+	req := dispatchRequest{ID: 1, Confirm: true, dispatchPayload: dispatchPayload{SourceID: "opaque_1", Target: "TEST-1.mkv"}}
+	if reserveDispatch(db, req, rand.Text()) != 0 || !acceptWithReceipt(db, 1, s.scope(), "job1", "Original.mkv") {
+		t.Fatal("receipt")
+	}
+	check(2, 0)
+	check(0, 1)
+	check(1, 1)
+	extra.Store(true)
+	check(1, 0)
+	if childReads.Load() != 3 {
+		t.Fatal("unexpected child reads")
+	}
+}
