@@ -286,3 +286,13 @@ func TestPublisherCoverScope(t *testing.T) {
 		t.Fatal("封面发布校验失败")
 	}
 }
+
+func TestCoverBatchOrder(t *testing.T) {
+	picks := []coverPick{{"a", 120000, false}, {"b", 119000, true}, {"c", 61000, true}, {"d", 60000, true}}
+	orderCovers(picks)
+	for i, want := range []string{"b", "c", "a", "d"} {
+		if picks[i].code != want {
+			t.Fatal(picks)
+		}
+	}
+}
