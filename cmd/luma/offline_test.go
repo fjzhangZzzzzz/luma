@@ -22,6 +22,7 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 		writes int32
 	}{
 		{"accepted", 204, 1},
+		{"duplicate-task", 204, 1},
 		{"https", 204, 1},
 		{"business-error", 502, 1},
 		{"redirect", 502, 1},
@@ -44,6 +45,10 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 				if r.URL.Path == "/api/task/offline_download/info" {
 					if r.Method != "POST" || r.URL.RawQuery != "tid=task-1" || r.Header.Get("Authorization") != writeToken {
 						t.Error("unsafe status request")
+					}
+					if tc.name == "duplicate-task" {
+						fmt.Fprint(w, `{"code":200,"data":{"id":"task-1","state":7,"progress":0,"error":"private 10008 任务已存在，请勿输入重复的链接地址"}}`)
+						return
 					}
 					fmt.Fprint(w, `{"code":200,"data":{"id":"task-1","state":1,"progress":37.2,"name":"private","error":"private"}}`)
 					return
@@ -148,7 +153,11 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 					req.RemoteAddr = "127.0.0.1:9000"
 					w := httptest.NewRecorder()
 					handler.ServeHTTP(w, req)
-					if id == "1" && (w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"progress":37.2,"state":"running"}`) {
+					expectedState := `{"progress":37.2,"state":"running"}`
+					if tc.name == "duplicate-task" {
+						expectedState = `{"progress":0,"reason":"duplicate","state":"failed"}`
+					}
+					if id == "1" && (w.Code != 200 || strings.TrimSpace(w.Body.String()) != expectedState) {
 						t.Fatal("unexpected task status", w.Code)
 					}
 					if id == "2" && w.Code != 404 {

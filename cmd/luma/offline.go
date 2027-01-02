@@ -108,34 +108,53 @@ func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchR
 			return 409
 		}
 	}
+	req, err := s.offlineRequest(ctx, link, x.writeToken)
+	if err != nil {
+		return 500
+	}
+	// 同一内容不得换用其他候选项或来源 ID 重复提交。
+	if status := reserveWithBudget(db, v, receipt, x.budget, file.Bytes); status != 0 {
+		return status
+	}
+	task, ok := sendOfflineOnce(req)
+	if !ok {
+		return 502
+	}
+	// OpenList 已将任务加入队列。须等后续暂存区清单确认后才能播放。
+	if !acceptCheckedDelivery(db, v.ID, x.cloud.scope(), task, file.filename, file.Bytes, file.expectedSHA) {
+		return 502
+	}
+	return 204
+}
+
+func (s *previewSource) offlineRequest(ctx context.Context, link, writeToken string) (*http.Request, error) {
 	body, _ := json.Marshal(map[string]any{
 		"path": s.dir, "urls": []string{link},
 		"tool": "115 Open", "delete_policy": "delete_never",
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base+"/api/fs/add_offline_download", bytes.NewReader(body))
 	if err != nil {
-		return 500
+		return nil, err
 	}
-	req.Header.Set("Authorization", x.writeToken)
+	req.Header.Set("Authorization", writeToken)
 	req.Header.Set("Content-Type", "application/json")
 	req.GetBody = nil
-	// 同一内容不得换用其他候选项或来源 ID 重复提交。
-	if status := reserveWithBudget(db, v, receipt, x.budget, file.Bytes); status != 0 {
-		return status
-	}
+	return req, nil
+}
+
+// 不重放请求。缺少唯一可核对回执时交给原任务对账。
+func sendOfflineOnce(req *http.Request) (string, bool) {
 	var reply struct {
 		Code int
 		Data struct{ Tasks []struct{ ID string } }
 	}
 	if !offlineResponse(req, &reply) || reply.Code != 200 || len(reply.Data.Tasks) != 1 || !taskIDPattern.MatchString(reply.Data.Tasks[0].ID) {
-		return 502
+		return "", false
 	}
-	// OpenList 已将任务加入队列。须等后续暂存区清单确认后才能播放。
-	if !acceptCheckedDelivery(db, v.ID, x.cloud.scope(), reply.Data.Tasks[0].ID, file.filename, file.Bytes, file.expectedSHA) {
-		return 502
-	}
-	return 204
+	return reply.Data.Tasks[0].ID, true
 }
+
+var duplicate115 = regexp.MustCompile(`(^|[^0-9])10008([^0-9]|$)`)
 
 var taskIDPattern = regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$")
 
@@ -188,6 +207,7 @@ func (x *receiver) offlineStatus(w http.ResponseWriter, r *http.Request, db *sql
 			ID       string
 			State    *int
 			Progress *float64
+			Error    string
 		}
 	}
 	if !offlineResponse(req, &reply) || reply.Code != 200 || reply.Data.ID != task || reply.Data.State == nil || reply.Data.Progress == nil {
@@ -202,7 +222,12 @@ func (x *receiver) offlineStatus(w http.ResponseWriter, r *http.Request, db *sql
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"state": states[state], "progress": progress})
+	result := map[string]any{"state": states[state], "progress": progress}
+	// 只返回固定类别，避免原始错误携带来源地址和凭据。
+	if states[state] == "failed" && strings.Contains(reply.Data.Error, "任务已存在") && duplicate115.MatchString(reply.Data.Error) {
+		result["reason"] = "duplicate"
+	}
+	json.NewEncoder(w).Encode(result)
 }
 
 type offlineBudget struct{ tasks, bytes, parallel int64 }
