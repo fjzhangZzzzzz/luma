@@ -116,9 +116,34 @@ func TestBusEchoCannotEstablishIdentity(t *testing.T) {
 			}
 			fmt.Fprintf(w, `{"id":"TEST-123","title":%q,"gid":"42","uc":"0"}`, title)
 		}))
-		if queryChart(data, server.URL, filepath.Join(t.TempDir(), "draft"), false) == nil {
+		if queryChart(data, server.URL, filepath.Join(t.TempDir(), "draft"), false, nil) == nil {
 			t.Fatal("误认作品")
 		}
 		server.Close()
+	}
+}
+
+func TestBusPackageHints(t *testing.T) {
+	db, e := openStore(":memory:", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	rows := []busRow{{Title: "TEST-123 1080p", Link: "magnet:?xt=urn:btih:" + strings.Repeat("cd", 20), Size: "3.2GB", IsHD: true, HasSubtitle: true}}
+	if e = busHints(db, "TEST-123", rows); e != nil {
+		t.Fatal(e)
+	}
+	tx, e := db.Begin()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	m, e := readHints(tx)
+	if e != nil || len(m["TEST-123"]) != 1 {
+		t.Fatal("线索缺失", e)
+	}
+	h := m["TEST-123"][0]
+	if h.Height != 1080 || h.Bytes != 0 || h.Subtitles || h.Approx != "3.2GB" {
+		t.Fatal("把索引标签当成交付依据")
 	}
 }

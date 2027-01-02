@@ -60,8 +60,11 @@ func applyRatedFeed(db *sql.DB, base string, data []byte, ranked bool) error {
 	}
 	defer os.RemoveAll(dir)
 	dest := filepath.Join(dir, "versions.json")
-	if queryChart(data, base, dest, ranked) != nil {
+	if queryChart(data, base, dest, ranked, db) != nil {
 		return discoveryIssue("versions")
+	}
+	if _, e := os.Stat(dest); os.IsNotExist(e) {
+		return nil
 	}
 	return previewOfflineInventory(db, dest)
 }
@@ -87,9 +90,9 @@ func chartPreview(file, base, dest string) error {
 	if strings.HasPrefix(base, "html:") {
 		return savedVersions(data, strings.TrimPrefix(base, "html:"), dest)
 	}
-	return queryChart(data, base, dest, false)
+	return queryChart(data, base, dest, false, nil)
 }
-func queryChart(data []byte, base, dest string, ranked bool) error {
+func queryChart(data []byte, base, dest string, ranked bool, db *sql.DB) error {
 	if !localBus(base) {
 		return errCandidate
 	}
@@ -136,12 +139,73 @@ func queryChart(data []byte, base, dest string, ranked bool) error {
 	if get("magnets/"+code+"?gid="+movie.Gid.String()+"&uc="+movie.Uc.String(), &rows) != nil {
 		return errCandidate
 	}
-	return writeChartVersions(code, len(cards), rows, dest)
+	if db != nil {
+		if err := busHints(db, code, rows); err != nil {
+			return err
+		}
+	}
+	return writeChartVersions(code, len(cards), rows, dest, db != nil)
 }
 
-type busRow struct{ Title, Link string }
+type busRow struct {
+	Title, Link, Size string
+	IsHD, HasSubtitle bool
+}
 
-func writeChartVersions(code string, total int, rows []busRow, dest string) error {
+var busSize = regexp.MustCompile(`(?i)^[0-9]{1,6}([.][0-9]{1,3})? ?[KMGT]i?B$`)
+
+// 标题、高清标签和容量均为索引线索，不能直接作为文件或额度依据。
+func busHints(db *sql.DB, code string, rows []busRow) error {
+	tx, e := db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.Exec(hintsDDL); e != nil {
+		return e
+	}
+	if _, e = tx.Exec("DELETE FROM temp.index_hints WHERE source LIKE 'JAVBus%' AND code=?", code); e != nil {
+		return e
+	}
+	seen := map[string]bool{}
+	for _, v := range rows {
+		h := magnetHash(v.Link)
+		if h == "" || seen[h] {
+			continue
+		}
+
+		source := "JAVBus"
+		if v.IsHD {
+			source += " · 高清标记"
+		}
+		if v.HasSubtitle {
+			source += " · 字幕语言待核"
+		}
+		size := strings.TrimSpace(v.Size)
+		if !busSize.MatchString(size) {
+			size = ""
+		}
+		height := 0
+		if item, ok := syndicationCandidate(v.Title, candidateFeatures{}); ok {
+			if item.Code != code {
+				continue
+			}
+			height = item.Height
+		} else if feedCode.MatchString(v.Title) {
+			continue
+		}
+		seen[h] = true
+		if _, e = tx.Exec("INSERT OR IGNORE INTO temp.index_hints(code,height,subtitles,package_bytes,approx,source,checked) VALUES(?,?,0,0,?,?,unixepoch())", code, height, size, source); e != nil {
+			return e
+		}
+	}
+	if len(seen) == 0 {
+		return errCandidate
+	}
+	return tx.Commit()
+}
+
+func writeChartVersions(code string, total int, rows []busRow, dest string, hintsOnlyOK bool) error {
 	var versions []chartVersion
 	seen := map[string]bool{}
 	for _, v := range rows {
@@ -156,6 +220,9 @@ func writeChartVersions(code string, total int, rows []busRow, dest string) erro
 		versions = append(versions, chartVersion{Target: code + ext, Name: name, Magnet: "magnet:?xt=urn:btih:" + h})
 	}
 	fmt.Printf("榜单 %d 条，查询 1 条，返回 %d 个版本，文件名可核对 %d 个\n", total, len(rows), len(versions))
+	if len(versions) == 0 && hintsOnlyOK {
+		return nil
+	}
 	if len(versions) == 0 {
 		return errCandidate
 	}
@@ -235,7 +302,7 @@ func savedVersions(data []byte, file, dest string) error {
 					return errCandidate
 				}
 				code = id
-				rows = append(rows, busRow{name, link})
+				rows = append(rows, busRow{Title: name, Link: link})
 			}
 			link = ""
 		}
@@ -243,7 +310,7 @@ func savedVersions(data []byte, file, dest string) error {
 	if code == "" {
 		return errCandidate
 	}
-	return writeChartVersions(code, len(cards), rows, dest)
+	return writeChartVersions(code, len(cards), rows, dest, false)
 }
 
 // 复用 JavMaster 的公开高评榜缓存。仅使用原始顺序，禁止把名次折算为评分。
