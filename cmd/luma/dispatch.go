@@ -198,6 +198,12 @@ func acceptWithReceipt(db *sql.DB, id int64, scope, taskID, filename string) boo
 	return acceptDelivery(db, id, scope, taskID, filename, 0)
 }
 func acceptDelivery(db *sql.DB, id int64, scope, taskID, filename string, expected int64) bool {
+	return acceptCheckedDelivery(db, id, scope, taskID, filename, expected, "")
+}
+func acceptCheckedDelivery(db *sql.DB, id int64, scope, taskID, filename string, expected int64, digest string) bool {
+	if digest != "" && (scope == "" || expected <= 0 || !deliveryHash.MatchString(digest)) {
+		return false
+	}
 	tx, e := db.Begin()
 	if e != nil {
 		return false
@@ -214,6 +220,11 @@ func acceptDelivery(db *sql.DB, id int64, scope, taskID, filename string, expect
 	if scope != "" {
 		if _, e = tx.Exec("INSERT INTO offline_receipts(candidate,scope,task_id,filename) VALUES(?,?,?,?)", id, scope, taskID, filename); e != nil {
 			return false
+		}
+		if digest != "" {
+			if _, e = tx.Exec("INSERT INTO offline_digests(candidate,sha256) VALUES(?,?)", id, digest); e != nil {
+				return false
+			}
 		}
 		if expected > 0 {
 			if _, e = tx.Exec("INSERT INTO offline_sizes(candidate,expected) VALUES(?,?)", id, expected); e != nil {

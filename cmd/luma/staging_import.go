@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -157,15 +159,30 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, source *previewSour
 	}
 	defer library.Remove(tmp)
 	defer out.Close()
+	// 在同一次复制中计算摘要，发布前只核对受理时冻结的依据。
+	var receipt, sourceID, expected string
+	if err = db.QueryRowContext(ctx, `SELECT d.request_id,d.source_id,coalesce(o.sha256,'') FROM dispatch_outbox d LEFT JOIN offline_digests o USING(candidate) WHERE d.candidate=?`, v.id).Scan(&receipt, &sourceID, &expected); err != nil {
+		return 500
+	}
+	var dst io.Writer = out
+	digest := sha256.New()
+	verified := strings.HasPrefix(receipt, "verified:")
+	if verified || expected != "" {
+		dst = io.MultiWriter(out, digest)
+	}
 	for left := size; left > 0; {
 		if ctx.Err() != nil {
 			return 409
 		}
-		n, err := io.CopyN(out, src, min(left, 4<<20))
+		n, err := io.CopyN(dst, src, min(left, 4<<20))
 		if err != nil {
 			return 500
 		}
 		left -= n
+	}
+	actual := hex.EncodeToString(digest.Sum(nil))
+	if (expected != "" && actual != expected) || (verified && receipt != "verified:"+identify(sourceID, v.target, actual)) {
+		return 422
 	}
 	if out.Sync() != nil || out.Close() != nil {
 		return 500

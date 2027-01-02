@@ -2095,6 +2095,7 @@ function decisionPanel(record,staged=false){
     if(response.status===204){location.reload();return}
     if(response.status===202)status.textContent='文件已复制，请手动重新扫描媒体库，无需再次复制。'
     else if(response.status===409)status.textContent='目标文件冲突或记录已更新，未覆盖已有文件。请重新加载审核列表核对。'
+    else if(response.status===422)status.textContent='文件摘要与受理记录不符，未入库。请核对暂存文件和来源。'
     else if(response.status===413)status.textContent='文件过大，超出导入限制。'
     else throw Error()
    }catch{

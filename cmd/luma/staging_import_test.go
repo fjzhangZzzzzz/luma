@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +14,7 @@ import (
 )
 
 func TestStagingImport(t *testing.T) {
-	for _, scenario := range []string{"success", "refresh failed", "collision", "source replaced", "old media", "audit failure"} {
+	for _, scenario := range []string{"success", "digest match", "digest mismatch", "refresh failed", "collision", "source replaced", "old media", "audit failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			db, _ := setupDispatch(t, filepath.Join(t.TempDir(), "db.sqlite"), "")
 			if _, err := db.Exec("UPDATE candidates SET status='approved'"); err != nil {
@@ -21,7 +22,15 @@ func TestStagingImport(t *testing.T) {
 			}
 			const target = "TEST-1.mkv"
 			req := dispatchRequest{ID: 1, Confirm: true, dispatchPayload: dispatchPayload{SourceID: "opaque_1", Target: target}}
-			if reserveDispatch(db, req, rand.Text()) != 0 || !acceptDispatch(db, 1) {
+			receipt := rand.Text()
+			if strings.HasPrefix(scenario, "digest") {
+				expected := "abcdef"
+				if scenario == "digest mismatch" {
+					expected = "abcdeg"
+				}
+				receipt = (delivery{dispatchPayload: req.dispatchPayload, SHA: fmt.Sprintf("%x", sha256.Sum256([]byte(expected)))}).receipt()
+			}
+			if reserveDispatch(db, req, receipt) != 0 || !acceptDispatch(db, 1) {
 				t.Fatal("dispatch failed")
 			}
 			root := func() *os.Root {
@@ -102,6 +111,14 @@ func TestStagingImport(t *testing.T) {
 			empty()
 			wantCalls := 0
 			switch scenario {
+			case "digest mismatch":
+				post(normal, "import", valid, false, 422)
+				empty()
+				check(stage, "abcdef")
+				var n int
+				if err := db.QueryRow("SELECT COUNT(*) FROM import_evidence").Scan(&n); err != nil || n != 0 {
+					t.Fatal("摘要不符仍生成入库依据")
+				}
 			case "old media":
 				if _, err := db.Exec("INSERT INTO media(id,name,source) VALUES(?,?,?)", identify("Local", library.Name(), target), target, "Local"); err != nil {
 					t.Fatal(err)
@@ -235,7 +252,15 @@ func TestCloudStagedCopy(t *testing.T) {
 			defer srv.Close()
 			s := &previewSource{base: srv.URL, dir: "/incoming", token: "test"}
 			req := dispatchRequest{ID: 1, Confirm: true, dispatchPayload: dispatchPayload{SourceID: "opaque_1", Target: "TEST-1.mkv"}}
-			if reserveDispatch(db, req, rand.Text()) != 0 || !acceptWithReceipt(db, 1, s.scope(), "job", "Original.mkv") {
+			receipt := rand.Text()
+			if strings.HasPrefix(scenario, "digest") {
+				expected := "abcdef"
+				if scenario == "digest mismatch" {
+					expected = "abcdeg"
+				}
+				receipt = (delivery{dispatchPayload: req.dispatchPayload, SHA: fmt.Sprintf("%x", sha256.Sum256([]byte(expected)))}).receipt()
+			}
+			if reserveDispatch(db, req, receipt) != 0 || !acceptWithReceipt(db, 1, s.scope(), "job", "Original.mkv") {
 				t.Fatal("receipt")
 			}
 			files, e := s.snapshot(t.Context(), db, 1)
