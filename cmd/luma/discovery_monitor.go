@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 )
@@ -16,11 +17,13 @@ type discoveryStatus struct {
 }
 
 type discoveryMonitor struct {
-	mu         sync.Mutex
-	interval   time.Duration
-	run        func(bool) []string
-	status     discoveryStatus
-	lastManual time.Time
+	mu           sync.Mutex
+	interval     time.Duration
+	run          func(bool) []string
+	status       discoveryStatus
+	lastManual   time.Time
+	retryListing func() error
+	generation   uint64
 }
 
 // 定时刷新和手动刷新共用一个写入入口。浏览器端不得显示端点名称、
@@ -39,12 +42,39 @@ func (m *discoveryMonitor) poll(reload, manual bool) int {
 		m.lastManual = time.Now()
 	}
 	m.status.Running = true
+	m.generation++
+	generation := m.generation
 	m.mu.Unlock()
 	failed := m.run(reload)
 	m.mu.Lock()
 	m.status = discoveryStatus{Finished: time.Now().UnixMilli(), Interval: int64(m.interval / time.Second), Failed: failed}
 	m.mu.Unlock()
+	if !manual && m.retryListing != nil && m.interval > 2*time.Minute && slices.Contains(failed, "listing:unavailable") {
+		time.AfterFunc(2*time.Minute, func() { m.retryUnavailableListing(generation) })
+	}
 	return 200
+}
+
+// 仅为单一发行页补查一次。期间发起过新刷新时，旧结果已经失效。
+func (m *discoveryMonitor) retryUnavailableListing(generation uint64) {
+	m.mu.Lock()
+	if m.generation != generation || m.status.Running || !slices.Contains(m.status.Failed, "listing:unavailable") {
+		m.mu.Unlock()
+		return
+	}
+	m.status.Running = true
+	m.mu.Unlock()
+	err := m.retryListing()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := slices.Index(m.status.Failed, "listing:unavailable")
+	failed := slices.Delete(slices.Clone(m.status.Failed), i, i+1)
+	if err != nil {
+		failed = append(failed, discoveryFailure("listing", err))
+	}
+	m.status.Failed = failed
+	m.status.Running = false
+	m.status.Finished = time.Now().UnixMilli()
 }
 
 func (m *discoveryMonitor) wrap(next http.Handler) http.Handler {
