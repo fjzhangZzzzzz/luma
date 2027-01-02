@@ -240,3 +240,22 @@ func TestPrivateFilenameRatingsSyntax(t *testing.T) {
 		}
 	}
 }
+
+func TestArchiveOnlyUniquePending(t *testing.T) {
+	db, err := openScopedStore(":memory:", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if initQueue(db) != nil || importFeed(db, []byte(`[{"code":"TEST-123"},{"code":"TEST-456"},{"code":"TEST-789"}]`)) != nil {
+		t.Fatal("候选")
+	}
+	file := func(name string) item { return item{Name: name, Source: "OpenList"} }
+	rows, err := archiveMatches(db, []item{file("TEST-123.mp4")}, []item{file("TEST-123.mkv"), file("TEST-456.mp4"), file("TEST-456.mkv"), file("TEST-789.mp4"), file("TEST-555.mp4"), file("TEST-888 TEST-789.mkv")})
+	if err != nil || len(rows) != 2 || rows[1].Name != "TEST-789.mp4" || rows[1].Source != archivePreview {
+		t.Fatal("归档范围错误", err)
+	}
+	if err = privateImportDetails(db, rows, "", "", nil); err != nil || rows[1].details.PrivateCode != "TEST-789" {
+		t.Fatal("归档关联失败", err)
+	}
+}

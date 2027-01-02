@@ -156,7 +156,7 @@ func (s *previewSource) libraryItems(recursive bool) ([]item, error) {
 }
 
 func privateCloudCode(source, name string) string {
-	if source != "OpenList" {
+	if source != "OpenList" && source != archivePreview {
 		return ""
 	}
 	stem := strings.TrimSuffix(name, filepath.Ext(name))
@@ -255,4 +255,56 @@ func matchPrivateCloud(tx *sql.Tx, items []item) error {
 		}
 	}
 	return rows.Err()
+}
+
+const archivePreview = "归档试看"
+
+// 归档只列一层。重复编号、已有正片、非待审作品均不开放归档流。
+func (s *previewSource) withArchive(db *sql.DB, primary []item) ([]item, error) {
+	if s == nil {
+		return primary, nil
+	}
+	if err := initQueue(db); err != nil {
+		return nil, err
+	}
+	archive, err := s.libraryItems(false)
+	if err != nil {
+		return nil, err
+	}
+	return archiveMatches(db, primary, archive)
+}
+func archiveMatches(db *sql.DB, primary, archive []item) ([]item, error) {
+	rows, err := db.Query("SELECT code FROM candidates WHERE status='pending'")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	allowed := map[string]bool{}
+	for rows.Next() {
+		var c string
+		if err = rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		allowed[c] = true
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, x := range primary {
+		delete(allowed, privateCloudCode(x.Source, x.Name))
+		delete(allowed, planCode(strings.TrimSuffix(x.Name, filepath.Ext(x.Name))))
+		delete(allowed, x.details.PrivateCode)
+	}
+	counts := map[string]int{}
+	for _, x := range archive {
+		counts[privateCloudCode(x.Source, x.Name)]++
+	}
+	for _, x := range archive {
+		code := privateCloudCode(x.Source, x.Name)
+		if code != "" && allowed[code] && counts[code] == 1 {
+			x.Source = archivePreview
+			primary = append(primary, x)
+		}
+	}
+	return primary, nil
 }
