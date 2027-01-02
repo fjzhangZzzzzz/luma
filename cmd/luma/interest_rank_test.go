@@ -1,0 +1,80 @@
+package main
+
+import "testing"
+
+func TestPendingInterestRankingIsolation(t *testing.T) {
+	db, err := openStore(":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = initQueue(db); err != nil {
+		t.Fatal(err)
+	}
+	if err = importFeed(db, []byte(`[
+ {"code":"A-1","height":1080,"actors":["A","a"],"genres":["Drama"]},
+ {"code":"A-2","height":1080,"actors":["a"],"genres":["Drama"]},
+ {"code":"A-3","height":1080,"actors":["Other"]},
+ {"code":"A-4","height":480,"actors":["Other"]}
+ ]`)); err != nil {
+		t.Fatal(err)
+	}
+	rank := func(private bool) []shortlistEntry {
+		r, e := rankedShortlist(db, nil, nil, private)
+		if e != nil || len(r) != 4 {
+			t.Fatalf("ranking %v len=%d", e, len(r))
+		}
+		return r
+	}
+	base := rank(true)
+	if base[0].Summary.Code != "A-3" || base[0].Interest == nil {
+		t.Fatal("baseline")
+	}
+	if _, err = db.Exec("INSERT INTO candidate_interest(candidate,choice,version) SELECT id, 'want', 1 FROM candidates WHERE code IN ('A-1','A-4')"); err != nil {
+		t.Fatal(err)
+	}
+	got := rank(true)
+	if got[0].Summary.Code != "A-1" || got[0].Score != 0 || got[1].Summary.Code != "A-2" || got[1].Score != 0.375 || got[3].Summary.Code != "A-4" || got[3].Suggestion != base[3].Suggestion {
+		t.Fatalf("wanted %+v", got)
+	}
+	for i, r := range rank(false) {
+		if r.Interest != nil || r.Score != 0 || r.ID != base[i].ID {
+			t.Fatal("interest exposed")
+		}
+	}
+	if _, err = db.Exec("UPDATE candidate_interest SET choice='skip'"); err != nil {
+		t.Fatal(err)
+	}
+	got = rank(true)
+	if got[0].Summary.Code != "A-3" || got[1].Score != -0.375 || got[2].Interest.Choice != "skip" {
+		t.Fatal("negative")
+	}
+	if _, err = db.Exec("UPDATE candidate_interest SET choice='',version=2"); err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range rank(true) {
+		if r.ID != base[i].ID || r.Score != 0 {
+			t.Fatal("undo")
+		}
+	}
+}
+
+func TestPendingInterestMixedSignals(t *testing.T) {
+	rows := []shortlistEntry{
+		{ID: 1, Summary: &reviewSummary{Actors: []string{"A"}}},
+		{ID: 2, Summary: &reviewSummary{Actors: []string{"a"}}},
+		{ID: 3, Summary: &reviewSummary{Actors: []string{"a"}}},
+		{ID: 4, Summary: &reviewSummary{Genres: []string{"A"}}},
+	}
+	applyCandidateInterests(rows, map[int64]candidateInterest{1: {Choice: "want"}, 2: {Choice: "skip"}})
+	for _, r := range rows {
+		if r.Score != 0 || len(r.Why) > 0 {
+			t.Fatal("opposing preferences should cancel")
+		}
+	}
+	rows = append(rows, shortlistEntry{ID: 5, Summary: &reviewSummary{Genres: []string{"A", "A"}}})
+	applyCandidateInterests(rows, map[int64]candidateInterest{1: {Choice: "want"}, 5: {Choice: "skip"}})
+	if rows[2].Score != 0.25 || rows[3].Score != -0.125 {
+		t.Fatal("independent features or deduplication failed")
+	}
+}

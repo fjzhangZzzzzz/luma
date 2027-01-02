@@ -358,6 +358,13 @@ retains its ID.
 
 ### Reviewing evidence
 
+Before watching, mark a pending candidate as wanted or uninteresting.
+These local choices can be cleared in review. Wanted items move up within
+their quality tier. Skipped items leave the private home shelf but remain
+in review. Shared cast and genres give unmarked candidates a small ranking
+adjustment while the source candidate is pending. Choices do not change
+quality rules, approve downloads or count as a viewing verdict.
+
 In the loopback review dialog, expand a candidate to inspect its cast, genres,
 synopsis and individual ratings. Feed records can carry up to eight unique
 sources. Scores default to 0–10. Set `"max":5` for a five-point source

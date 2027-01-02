@@ -87,6 +87,9 @@ func initQueue(db *sql.DB) error {
  candidate INTEGER NOT NULL REFERENCES candidates(id),media_id TEXT NOT NULL,
  decision TEXT NOT NULL CHECK(decision IN ('keep','archive','upgrade')),
  version INTEGER NOT NULL CHECK(version>0),PRIMARY KEY(candidate,media_id));
+ CREATE TABLE IF NOT EXISTS candidate_interest(
+ candidate INTEGER PRIMARY KEY REFERENCES candidates(id),
+ choice TEXT NOT NULL CHECK(choice IN ('want','skip','')),version INTEGER NOT NULL CHECK(version>0));
  CREATE TABLE IF NOT EXISTS preview_taste(
  candidate INTEGER PRIMARY KEY REFERENCES candidates(id), rating TEXT NOT NULL,
  reason TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>0));
