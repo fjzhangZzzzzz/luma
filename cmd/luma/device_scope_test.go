@@ -136,6 +136,31 @@ func TestSelectedDeviceScope(t *testing.T) {
 	if w.Code != 200 || strings.Contains(w.Body.String(), ids[0]) || json.Unmarshal(w.Body.Bytes(), &listed) != nil || len(listed) != 2 || listed[0].Restricted || !listed[1].Restricted || listed[1].Count != 100 {
 		t.Fatal("unexpected device listing")
 	}
+	t.Run("only paired library GET identifies its own grant", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, method, endpoint, token, want string
+		}{
+			{"owner", "GET", "library", owner, fmt.Sprint(listed[0].ID)},
+			{"guest", "GET", "library", guest, fmt.Sprint(listed[1].ID)},
+			{"unpaired", "GET", "library", "unknown", ""},
+			{"head", "HEAD", "library", owner, ""},
+			{"state", "GET", "state", guest, ""},
+			{"linked", "GET", "linked", owner, ""},
+			{"web", "GET", "library", owner, ""},
+		} {
+			handler, origin := api, "http://127.0.0.1:18097"
+			if tc.name == "web" {
+				handler, origin = web, "http://127.0.0.1:18096"
+			}
+			r := httptest.NewRequest(tc.method, origin+"/api/v1/"+tc.endpoint, nil)
+			r.Header.Set("Authorization", "Bearer "+tc.token)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if got := w.Header().Get("X-Luma-Device-ID"); got != tc.want {
+				t.Errorf("%s got grant %q, want %q", tc.name, got, tc.want)
+			}
+		}
+	})
 	if confirm(fmt.Sprintf("disconnect:%d", listed[1].ID), "") != 204 || access(guest) != 401 || access(owner) != 204 {
 		t.Fatal("single revoke")
 	}

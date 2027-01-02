@@ -105,12 +105,15 @@ class Library : Activity() {
     private lateinit var scroll: ScrollView
     @Volatile private var epoch = 0
 
+    private var grantNumber: Long? = null
+
     private fun confirmDisconnect() {
         if (disconnectDialog?.isShowing == true || player != null) return
         val ticket = epoch
+        val identity = grantNumber?.let { "本机配对编号 #$it，可在网页端核对。\n\n" }.orEmpty()
         disconnectDialog = android.app.AlertDialog.Builder(this)
             .setTitle("退出本机并更换服务器？")
-            .setMessage("本机会清除配对信息。下次连接需要重新配对，服务器上的收藏和播放进度会保留。")
+            .setMessage(identity + "本机会清除配对信息。下次连接需要重新配对，服务器上的收藏和播放进度会保留。")
             .setNegativeButton("取消", null)
             .setPositiveButton("退出本机") { _, _ ->
                 if (ticket == epoch && player == null) logout()
@@ -127,6 +130,7 @@ class Library : Activity() {
         versionDialog?.dismiss()
         versions = emptyMap()
         successors = emptyMap()
+        grantNumber = null
         session.delete()
         server = null
         token = ""
@@ -162,7 +166,11 @@ class Library : Activity() {
         }
     }
 
-    private fun request(path: String, body: JSONObject? = null): String {
+    private fun request(
+        path: String,
+        body: JSONObject? = null,
+        onDeviceId: ((Long?) -> Unit)? = null
+    ): String {
         val bearer = token
         val c = checkNotNull(server).open(path)
         try {
@@ -181,6 +189,7 @@ class Library : Activity() {
             if (c.responseCode == 401 && path.endsWith("/linked")) return "pending"
             if (!optional && c.responseCode == 401 && path != "/api/v1/pair") unauthorized(bearer)
             check(c.responseCode in 200..299)
+            onDeviceId?.invoke(parseDeviceId(c.getHeaderField("X-Luma-Device-ID")))
             return c.inputStream.bufferedReader().use { it.readText() }
         } finally { c.disconnect() }
     }
@@ -434,7 +443,8 @@ class Library : Activity() {
         libraryActions.visibility = View.VISIBLE
         note.text = "正在刷新媒体库…"
         work {
-            val rows = JSONArray(request("/api/v1/library"))
+            var deviceId: Long? = null
+            val rows = JSONArray(request("/api/v1/library") { deviceId = it })
             val states = JSONObject(request("/api/v1/state"))
             val items = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
                 .filter { it.optString("id").matches(MEDIA_ID) && states.optJSONObject(it.getString("id")) != null }
@@ -473,6 +483,7 @@ class Library : Activity() {
             var ranked = rank()
             runOnUiThread {
                 if (ticket != epoch || isDestroyed) return@runOnUiThread
+                grantNumber = deviceId
                 versions = grouped
                 successors = nextById
                 if (firstHome && ranked.isNotEmpty()) filter = LibraryFilter.SUGGEST

@@ -67,3 +67,6 @@ private class PinnedLeaf(pin: String) : X509TrustManager {
             throw CertificateException("Not a TLS server certificate")
     }
 }
+
+internal fun parseDeviceId(value: String?): Long? =
+    value?.takeIf { it.all { ch -> ch in '0'..'9' } }?.toLongOrNull()?.takeIf { it > 0 }
