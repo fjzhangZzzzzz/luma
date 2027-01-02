@@ -4,14 +4,14 @@ const {readFileSync} = require('node:fs')
 const {join} = require('node:path')
 const vm = require('node:vm')
 const html = readFileSync(join(__dirname, 'home.html'), 'utf8')
-const code = html.slice(html.indexOf('let checkingRatings=false'),html.indexOf("$('reviewInterest').onchange"))
+const code = html.slice(html.indexOf('let checkingRatings=false'),html.indexOf("$('indexOnly').onchange"))
 
 function page() {
     const rows = ['want','skip','unmarked','want','want',undefined].map((interest,i)=>({
-        dataset:{interest,recheck:i>=4?'':String(i+1)}, querySelector:()=>null
+        dataset:{interest,recheck:i>=4?'':String(i+1)}, querySelector:selector=>selector==='.indexEvidence'&&i===0?{}:null
     }))
     const reviewEvidence = new Map(rows.map((row,i)=>[row,[{source:'Test',score:i===3?6:8,votes:100}]]))
-    const controls = {advise:{hidden:true},decisions:{children:rows},matchedOnly:{checked:false},reviewRatings:{hidden:false},
+    const controls = {advise:{hidden:true},decisions:{children:rows},indexOnly:{checked:false},matchedOnly:{checked:false},reviewRatings:{hidden:false},
         recheckRatings:{},recheckNote:{},reviewCount:{}}
     for(const id of ['reviewInterest','reviewLane','reviewStage','reviewSearch','reviewSource','reviewScore','reviewVotes'])
         controls[id]={value:'',validity:{valid:true}}
@@ -48,4 +48,11 @@ test('rating rechecks count only eligible rows matching both interest and score'
     Object.assign(controls.reviewScore,{value:'9',valueAsNumber:9})
     check('want',[],[])
     assert.equal(controls.recheckRatings.disabled,true)
+})
+
+test('仅显示有版本线索的作品，叠加偏好后不扩大复核范围',()=>{
+ const {controls,check}=page()
+ controls.indexOnly.checked=true
+ check('',[1],[1])
+ check('skip',[],[])
 })

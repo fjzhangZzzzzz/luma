@@ -363,6 +363,7 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <select id="reviewInterest" hidden aria-label="按看片前偏好筛选">
 <option value="">全部偏好</option><option value="want">想看</option><option value="skip">没兴趣</option><option value="unmarked">未标记</option>
 </select>
+<label id="indexOnlyLabel" hidden><input type="checkbox" id="indexOnly">有版本线索</label>
 <select id="reviewLane" hidden aria-label="按待审核分组筛选"></select>
 <select id="reviewStage" aria-label="按审核状态筛选">
 <option value="">全部状态</option><option value="pending">待审核</option><option value="approved">已选入库</option>
@@ -875,9 +876,9 @@ function indexEvidence(summary){
  const box=el('details','indexEvidence')
  box.append(el('summary','','索引线索 · '+hints.length+' 种标注，待核实'))
  for(const hint of hints){
-  box.append(el('p','muted',[hint.height?'标题标注 '+hint.height+'p':'画质未知',
+  box.append(el('p','muted',[hint.source||'本地索引',hint.height?'标题标注 '+hint.height+'p':'画质未知',
    hint.subtitleHint?'标题提及中文字幕':'字幕未知',
-   hint.packageBytes?'整包 '+previewSize(hint.packageBytes):'整包大小未知'].join(' · ')))
+   hint.packageBytes?'整包 '+previewSize(hint.packageBytes):hint.approx?'整包约 '+hint.approx:'整包大小未知'].join(' · ')))
  }
  box.append(el('small','muted','最多展示 8 种标注。整包大小不计入单文件额度，需核实版本后才能获取。'))
  return box
@@ -1039,6 +1040,8 @@ async function loadDiscoveryHome(root,change=null){
    const count=all.filter(x=>(x.interest?.choice||'unmarked')===key).length
    if(count)tools.append(btn(label+' · '+count,()=>openReview(null,key)))
   }
+  const indexed=all.filter(x=>x.summary.indexHints?.length).length
+  if(indexed)tools.append(btn('版本线索 · '+indexed,()=>{openReview();$('indexOnly').checked=true}))
   root.append(tools,el('p','muted',interestHint))
   showWantedPreview(root,all,matches,expanded)
  }
@@ -2050,6 +2053,8 @@ function decisionPanel(record,staged=false){
 const reviewEvidence=new WeakMap()
 const laneLabels={priority:'优先看',normal:'普通候选',replace:'待换源',metadata:'待补资料',source:'待补来源',check:'需核对',below:'画质未达标'}
 function configureReviewFilters(local){
+ $('indexOnlyLabel').hidden=!Array.from(local?.values()||[]).some(x=>x.summary?.indexHints?.length)
+ if($('indexOnlyLabel').hidden)$('indexOnly').checked=false
  const interest=$('reviewInterest')
  const votes=Array.from(local?.values()||[]).filter(x=>x.interest)
  interest.hidden=!votes.length
@@ -2116,7 +2121,7 @@ function filterReviews(){
   const pass=!byRating||(!invalid&&reviewEvidence.get(row)?.some(r=>
    (!source||source===r.source.toLowerCase())&&(!score.value||r.score>=score.valueAsNumber)&&
    (!votes.value||(Number.isInteger(r.votes)&&r.votes>=votes.valueAsNumber))))
-  row.hidden=!!(!pass||(interest&&row.dataset.interest!==interest)||($('reviewLane').value&&row.dataset.lane!==$('reviewLane').value)||(matchedOnly&&row.dataset.match==='no')||(stage&&row.dataset.stage!==stage)||(query&&!row.dataset.search.includes(query)))
+  row.hidden=!!(!pass||($('indexOnly').checked&&!row.querySelector('.indexEvidence'))||(interest&&row.dataset.interest!==interest)||($('reviewLane').value&&row.dataset.lane!==$('reviewLane').value)||(matchedOnly&&row.dataset.match==='no')||(stage&&row.dataset.stage!==stage)||(query&&!row.dataset.search.includes(query)))
   if(row.hidden)row.querySelector('video')?.pause()
   else n++
  }
@@ -2127,10 +2132,11 @@ function filterReviews(){
  $('recheckNote').textContent=checkingRatings?'正在复核…':!ready?'指定评分来源和最低分可复核 720p，人数可选':count>200?'请缩小范围至 200 部以内':'可标记评分达标 '+count+' 部'+(votes.value?'':' · 不限评价人数')
  $('reviewCount').textContent=byRating&&invalid?'请填写有效分数和人数':n+' 部'
 }
-$('reviewInterest').onchange=$('reviewLane').onchange=$('matchedOnly').onchange=$('reviewStage').onchange=filterReviews
+$('indexOnly').onchange=$('reviewInterest').onchange=$('reviewLane').onchange=$('matchedOnly').onchange=$('reviewStage').onchange=filterReviews
 $('reviewSource').onchange=filterReviews
 $('reviewSearch').oninput=$('reviewScore').oninput=$('reviewVotes').oninput=filterReviews
 function clearReviewFilters(){
+ $('indexOnly').checked=false
  for(const id of ['reviewInterest','reviewLane','reviewStage','reviewSearch','reviewSource','reviewScore','reviewVotes'])$(id).value=''
  $('matchedOnly').checked=false
 }
@@ -2383,7 +2389,7 @@ async function checkDiscovery(manual=false){
   if(!response.ok)throw Error()
   const info=await response.json()
   if(ticket!==discoveryTicket)return
-  const names={localCharts:'本地榜单目录',localFeed:'本地候选',localVersions:'本地版本',feed:'候选订阅',candidateNFO:'候选 NFO',listing:'网页榜单',syndication:'RSS / Atom',versions:'版本订阅'}
+  const names={publicHints:'公开版本索引',localCharts:'本地榜单目录',localFeed:'本地候选',localVersions:'本地版本',feed:'候选订阅',candidateNFO:'候选 NFO',listing:'网页榜单',syndication:'RSS / Atom',versions:'版本订阅'}
   const issues={restricted:'访问受限',limited:'请求过于频繁',redirect:'来源要求跳转',unavailable:'暂不可用',response:'来源响应异常',details:'已导入列表，详情暂不可用',mismatch:'已导入列表，部分详情未通过核对',format:'响应格式或大小异常',rejected:'导入未通过'}
   const failed=(info.failed||[]).map(value=>{
    const [source,reason]=value.split(':')

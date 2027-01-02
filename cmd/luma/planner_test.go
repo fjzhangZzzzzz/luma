@@ -175,3 +175,34 @@ func TestIndexHintsIsolation(t *testing.T) {
 		t.Fatal("残留的索引线索")
 	}
 }
+
+func TestPublicIndexHints(t *testing.T) {
+	db, err := openStore(":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(hintsDDL); err != nil {
+		t.Fatal(err)
+	}
+	const xml = `<rss xmlns:nyaa="https://sukebei.nyaa.si/xmlns/nyaa"><channel>
+ <item><title>DEMO-123 1080p</title><nyaa:size>3.4 GiB</nyaa:size><link>https://example.invalid</link></item>
+ <item><title>DEMO-123</title><nyaa:size>secret</nyaa:size></item>
+ <item><title>DEMO-999</title></item></channel></rss>`
+	if storeIndexHints(tx, []byte(xml), "DEMO-123") != nil {
+		t.Fatal("解析失败")
+	}
+	hints, err := readHints(tx)
+	rows := hints["DEMO-123"]
+	if err != nil || len(hints) != 1 || len(rows) != 2 || rows[0].Bytes != 0 || rows[0].Approx != "3.4 GiB" || rows[1].Approx != "" {
+		t.Fatal("隔离或估算错误")
+	}
+	if publicCode.MatchString("DEMO-123&key=1") || validDiscoveryURL(publicRSS+"DEMO-123") {
+		t.Fatal("通用订阅边界扩大")
+	}
+}

@@ -455,6 +455,7 @@ func main() {
 	cert := flag.String("tls-cert", "", "TLS certificate chain path")
 	keyFile := flag.String("tls-key", "", "TLS private key path")
 	candidateNFO := flag.String("candidate-nfo", "", "optional trusted local metadata directory for pending candidates")
+	publicHints := flag.Bool("public-version-hints", false, "仅私有库从本轮公开发行页抽样核对索引线索")
 	publisherLimit := flag.Int("publisher-details", 0, "每轮最多补充的发行方公开详情数（0–4，默认关闭）")
 	var listing, xmlFeed, feedURL discoverySources
 	flag.Var(&listing, "discover-listing", "可信 HTML 榜单地址，可重复指定")
@@ -623,6 +624,9 @@ func main() {
 	}
 	if *versionsURL != "" && (*versions != "" || !validDiscoveryURL(*versionsURL)) {
 		log.Fatal("Use one valid version inventory source")
+	}
+	if *publicHints && (!*privateLibrary || !slices.ContainsFunc(listing, isPublisher)) {
+		log.Fatal("公开索引线索需要独立私有库和已知发行页")
 	}
 	if *publisherLimit < 0 || *publisherLimit > 4 || (*publisherLimit > 0 && (!*privateLibrary || !slices.ContainsFunc(listing, isPublisher))) {
 		log.Fatal("发行方详情补全需配置私有库和发行页，每轮最多四条")
@@ -816,6 +820,8 @@ func main() {
 	}
 	var discovery *discoveryMonitor
 	if *charts != "" || *candidateNFO != "" || len(listing) != 0 || len(xmlFeed) != 0 || len(feedURL) != 0 || *versionsURL != "" || *feeds != "" || *versions != "" {
+		var nextHints time.Time
+		round := 0
 		discovery = &discoveryMonitor{interval: *every, run: func(reload bool) []string {
 			failed := []string{}
 			if reload && *versions != "" && refreshLocalVersions(db, *versions) != nil {
@@ -833,9 +839,26 @@ func main() {
 			if *charts != "" && importCharts(db, *charts) != nil {
 				failed = append(failed, "localCharts")
 			}
+			var codes []string
+			var collect func([]feedCandidate)
+			if *publicHints && !time.Now().Before(nextHints) {
+				collect = func(cards []feedCandidate) {
+					code := cards[round%len(cards)].Code
+					if !slices.Contains(codes, code) {
+						codes = append(codes, code)
+					}
+				}
+			}
 			failed = append(failed, listing.refresh("listing", func(endpoint string) error {
-				return discoverListingDetails(context.Background(), db, endpoint, publisherQuota(listing, endpoint, *publisherLimit))
+				return discoverListingDetails(context.Background(), db, endpoint, publisherQuota(listing, endpoint, *publisherLimit), collect)
 			})...)
+			if len(codes) > 0 {
+				nextHints = time.Now().Add(12 * time.Hour)
+				round++
+				if err := refreshPublicHints(context.Background(), db, codes); err != nil {
+					failed = append(failed, discoveryFailure("publicHints", err))
+				}
+			}
 			failed = append(failed, xmlFeed.refresh("syndication", func(endpoint string) error { return discoverSyndication(context.Background(), db, endpoint, rules...) })...)
 			if *candidateNFO != "" && importCandidateNFO(db, *candidateNFO, rules...) != nil {
 				failed = append(failed, "candidateNFO")
@@ -847,7 +870,7 @@ func main() {
 		}}
 		if len(listing) == 1 && isPublisher(listing[0]) {
 			discovery.retryListing = func() error {
-				return discoverListingDetails(context.Background(), db, listing[0], *publisherLimit)
+				return discoverListingDetails(context.Background(), db, listing[0], *publisherLimit, nil)
 			}
 		}
 		discovery.poll(false, false)
