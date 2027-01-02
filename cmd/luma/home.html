@@ -120,6 +120,7 @@ footer{margin:38px 0;display:flex;gap:18px;flex-wrap:wrap}
 #insights :disabled{opacity:.55;cursor:not-allowed}
 #insightRate{font-size:1.1em;color:#96d4eb}
 [hidden]{display:none!important}
+html.sessionLocked,html.sessionLocked *{visibility:hidden!important}
 @media(max-width:1200px){:root{--n:6}}
 @media(max-width:960px){:root{--n:5}}
 @media(max-width:760px){:root{--n:4}.tabs{position:static;transform:none;gap:16px}.brand{font-size:0;gap:0}.libraries{grid-template-columns:repeat(2,1fr)}.cover{margin:auto}.heading .round{display:none}.tile{padding:12px}}
@@ -1754,6 +1755,53 @@ function initInsights(){
  for(const event of ['blur','pagehide'])window.addEventListener(event,stopMeasuring)
  readInsights()
 }
+function guardWebSession(){
+ const root=document.documentElement
+ let closed=false,epoch=0,expiry,heartbeat
+ function hide(){root.classList.add('sessionLocked')}
+ if(privateLibrary)hide()
+ function lock(){
+  if(closed)return
+  closed=true
+  hide()
+  clearTimeout(expiry);clearTimeout(heartbeat)
+  for(const v of document.querySelectorAll('video')){
+   v.pause();v.removeAttribute('src');v.load()
+  }
+  stopStream()
+  location.replace('/login')
+ }
+ async function check(){
+  if(closed)return
+  const ticket=++epoch,start=performance.now()
+  clearTimeout(heartbeat)
+  try{
+   const reply=await fetch('/api/v1/session',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)})
+   if(closed||ticket!==epoch)return
+   const ms=Number(reply.headers.get('X-Luma-Session-Millis'))-Math.ceil(performance.now()-start)
+   if(reply.status!==204||!Number.isSafeInteger(ms)||ms<=0){lock();return}
+   clearTimeout(expiry)
+   expiry=setTimeout(lock,ms)
+   if(!document.hidden)root.classList.remove('sessionLocked')
+   if(privateLibrary&&!document.hidden)heartbeat=setTimeout(check,60000)
+  }catch{
+   if(ticket===epoch&&privateLibrary)lock()
+  }
+ }
+ if('BroadcastChannel' in window){
+  const sessions=new BroadcastChannel('luma-session')
+  sessions.onmessage=e=>{if(e.data==='logout')lock()}
+  $('signout').addEventListener('submit',()=>sessions.postMessage('logout'))
+ }
+ window.addEventListener('pagehide',()=>{hide();epoch++;clearTimeout(heartbeat)})
+ window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+   if(privateLibrary){hide();epoch++;clearTimeout(heartbeat)}
+  }else check()
+ })
+ check()
+}
 async function load(){
  const [rows,states]=await Promise.all(['/api/v1/library','/api/v1/state'].map(async url=>{
   const r=await fetch(url);if(!r.ok)throw Error()
@@ -1782,14 +1830,7 @@ async function load(){
   $('all').textContent='私有库'
  }
  $('inbox').hidden=location.protocol==='https:'&&!privateLibrary
- if(location.protocol==='https:'){
-  if('BroadcastChannel' in window){
-   const sessions=new BroadcastChannel('luma-session')
-   sessions.onmessage=e=>{if(e.data==='logout')location.replace('/login')}
-   $('signout').addEventListener('submit',()=>sessions.postMessage('logout'))
-  }
-  window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
- }
+ if(location.protocol==='https:')guardWebSession()
  $('signout').hidden=location.protocol!=='https:'
  items=rows;render();refreshRanking()
  if(history.state?.reopenCandidates){

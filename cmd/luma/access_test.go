@@ -110,8 +110,15 @@ func TestWebAccessTLS(t *testing.T) {
 		t.Fatal("cookie not cleared")
 	}
 	call("GET", "/api/v1/library", "", "", 401)
+	call("GET", "/api/v1/session", "", "", 401)
 	login()
-	now.Add(int64(webSessionTTL.Seconds()))
+	now.Add(int64(webSessionTTL.Seconds()) - 1)
+	probe := call("GET", "/api/v1/session", "", "", 204)
+	if probe.Header.Get("X-Luma-Session-Millis") != "1000" || len(probe.Cookies()) != 0 {
+		t.Fatal("probe changed lifetime")
+	}
+	now.Add(1)
+	call("GET", "/api/v1/session", "", "", 401)
 	call("GET", "/api/v1/library", "", "", 401)
 }
 
