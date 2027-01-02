@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -165,6 +167,30 @@ func privateCloudCode(source, name string) string {
 	return v.Code
 }
 
+const privateScorePattern = `([0-9](?:\.[0-9]+)?|10(?:\.0+)?)`
+
+var privateScorePrefix = regexp.MustCompile(`^\[` + privateScorePattern + `(?: ` + privateScorePattern + `)?\] (` + feedCode.String() + `)`)
+
+// These display hints never participate in candidate qualification.
+func privateFilenameRatings(name, code string) []candidateRating {
+	m := privateScorePrefix.FindStringSubmatch(name)
+	if m == nil || !strings.EqualFold(m[3], code) {
+		return nil
+	}
+	var out []candidateRating
+	for i, source := range []string{"JAVLibrary", "JAVBus"} {
+		if m[i+1] == "" {
+			break
+		}
+		score, err := strconv.ParseFloat(m[i+1], 64)
+		if err != nil || score <= 0 || score > 10 {
+			return nil
+		}
+		out = append(out, candidateRating{Source: source, Score: score})
+	}
+	return out
+}
+
 // A unique filename match offers playback only. It does not establish delivery,
 // change approval, or create import evidence.
 func matchPrivateCloud(tx *sql.Tx, items []item) error {
@@ -183,6 +209,11 @@ func matchPrivateCloud(tx *sql.Tx, items []item) error {
 	}
 	if len(byCode) == 0 {
 		return nil
+	}
+	for code, x := range byCode {
+		if x != nil {
+			x.details.PrivateFilenameRatings = privateFilenameRatings(x.Name, code)
+		}
 	}
 	rows, err := tx.Query(`SELECT c.code,c.title,coalesce(f.features,'{}') FROM candidates c LEFT JOIN candidate_features f ON f.candidate=c.id WHERE c.status='pending'`)
 	if err != nil {
@@ -203,6 +234,7 @@ func matchPrivateCloud(tx *sql.Tx, items []item) error {
 			return err
 		}
 		x.details.PrivateCode = code
+		x.details.PrivateRatings = f.Ratings
 		if title == "" {
 			title = code
 		}
