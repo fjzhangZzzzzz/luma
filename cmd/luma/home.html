@@ -612,7 +612,8 @@ function card(x,why,wide=false){
   mark.innerHTML=icon(k);badge.append(mark)
  }
  a.append(badge)
- if(x.p.t){const bar=el('progress');bar.value=x.p.t/x.p.d;a.append(bar)}
+ // A compatible stream can have a resume point before its duration is known.
+ if(x.p.t>0&&x.p.d>0){const bar=el('progress');bar.value=Math.min(1,x.p.t/x.p.d);a.append(bar)}
  b.append(a,el('b','',title(x)),el('small','',[x.year,x.p.t?seconds(x.p.t):'',!x.year?source(x):''].filter(Boolean).join(' · ')))
  if(privateLibrary){
   const key=$('sort').value.slice(6)
