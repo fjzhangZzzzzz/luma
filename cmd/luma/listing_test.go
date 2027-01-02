@@ -186,3 +186,21 @@ func TestPublisherCards(t *testing.T) {
 		}
 	}
 }
+
+func TestPublisherTitles(t *testing.T) {
+	for text, want := range map[string]string{
+		"测试作品 2160p":               "TEST-123 测试作品 2160p",
+		"https://invalid.example":  "TEST-123",
+		"另一编号 OTHER-234":           "TEST-123",
+		`冲突</p><p class="text">重复`: "TEST-123",
+	} {
+		data, err := parseListing([]byte(`<div class="c-card"><a href="https://attackers.net/works/detail/test123"><div class="hover__child"><p class="text">`+text+`</p></div></a><p class="name">其他字段</p></div>`), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []feedCandidate
+		if json.Unmarshal(data, &rows) != nil || len(rows) != 1 || rows[0].Title != want || rows[0].Height != 0 {
+			t.Fatal("标题或画质解析异常")
+		}
+	}
+}

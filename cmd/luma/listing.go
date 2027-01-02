@@ -147,6 +147,27 @@ func parseListing(data []byte, publisher bool) ([]byte, error) {
 				card.fields["id"] = b
 			}
 		}
+		if publisher && ignored == 0 && card != nil && tag == "p" {
+			if kind == html.EndTagToken {
+				field = ""
+				continue
+			}
+			for attrs {
+				k, v, more := z.TagAttr()
+				attrs = more
+				if string(k) == "class" && slices.Contains(strings.Fields(string(v)), "text") {
+					if card.fields["title"] != nil {
+						// 同一卡片出现多个标题时，只使用编号。
+						card.fields["title"].Reset()
+						field = ""
+						break
+					}
+					field = "title"
+					card.fields[field] = new(strings.Builder)
+				}
+			}
+			continue
+		}
 		if ignored != 0 || tag != "div" {
 			continue
 		}
@@ -160,7 +181,12 @@ func parseListing(data []byte, publisher bool) ([]byte, error) {
 			}
 			depth--
 			if depth == 0 {
-				if v, ok := card.candidate(); ok && !seen[v.Code] {
+				v, ok := card.candidate()
+				if publisher && !ok && !card.invalid {
+					delete(card.fields, "title")
+					v, ok = card.candidate()
+				}
+				if ok && !seen[v.Code] {
 					seen[v.Code] = true
 					out = append(out, v)
 				}
