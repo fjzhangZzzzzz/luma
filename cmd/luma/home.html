@@ -812,7 +812,7 @@ function discoveryCard(x){
  const c=el('div','card'),b=btn('',()=>openReview(x.id),'open')
  const s=x.summary,name=s.title||s.code
  const a=art({id:(x.id*137%360).toString(16),title:s.code,poster:localCovers?'/api/v1/local-candidate-cover/'+x.id:''},'art')
- const info=[x.interest?.choice==='want'?'想看':'',x.playable?'可试看':'',s.height?s.height+'p':'',x.version?.subtitles?'中文字幕':''].filter(Boolean).join(' · ')
+ const info=[x.interest?.choice==='want'?'想看':'',x.playable?.source==='归档试看'?'归档试看':x.playable?'可试看':'',s.height?s.height+'p':'',x.version?.subtitles?'中文字幕':''].filter(Boolean).join(' · ')
  b.title=[s.code,name,info,...x.why].join(' · ')
  b.setAttribute('aria-label','审核 '+name)
  b.append(a,el('b','',name),el('small','',info))
@@ -905,14 +905,14 @@ function indexEvidence(summary){
  box.append(el('small','muted','最多展示 8 种标注。整包大小不计入单文件额度，需核实版本后才能获取。'))
  return box
 }
-function wantedPreview(all,owned){
+function wantedPreview(all,owned,archives=new Set()){
  const rows=all.filter(x=>x.interest?.choice==='want')
  let bytes=0,unknown=0,existing=0
  const entries=rows.map(x=>{
   const v=x.version
   if(owned.has(x.summary.code)){
    existing++
-   return {x,owned:true,reason:'已有馆藏，首次获取已排除'}
+   return {x,owned:true,reason:archives.has(x.summary.code)?'归档可试看，未正式入库，暂不重复获取':'已有馆藏，首次获取已排除'}
   }
   const known=Number.isSafeInteger(v?.estimatedBytes)&&v.estimatedBytes>0
   if(known)bytes+=v.estimatedBytes
@@ -995,7 +995,7 @@ let wantedReturn=null
 function showWantedPreview(root,all,matches,expanded){
  const restore=wantedReturn
  wantedReturn=null
- const plan=wantedPreview(all,new Set(items.map(x=>x.privateCode).filter(Boolean)))
+ const plan=wantedPreview(all,new Set(items.map(x=>x.privateCode).filter(Boolean)),new Set(items.filter(x=>x.source==='归档试看').map(x=>x.privateCode)))
  if(!plan.entries.length&&!all.length)return
  const panel=el('details','wantedPreview')
  panel.open=!!restore||expanded
@@ -1128,6 +1128,7 @@ function render(){
  for(const k of ['home','all','favorites'])$(k).setAttribute('aria-pressed',String(k===page))
  $('tools').hidden=page==='home'
  $('search').hidden=page!=='search'
+ if(privateLibrary&&items.some(x=>x.source==='归档试看')&&!Array.from($('source').options).some(o=>o.value==='归档试看'))$('source').add(new Option('归档试看','归档试看'))
  $('source').hidden=new Set(items.map(x=>x.source)).size<2
  $('sort').hidden=['suggest','resume'].includes(page)
  if(page==='home'){

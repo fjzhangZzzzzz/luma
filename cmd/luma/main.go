@@ -422,6 +422,7 @@ func main() {
 	stagePath := flag.String("staging", "", "dedicated read-only folder for loopback review of accepted deliveries")
 	privateLibrary := flag.Bool("private-library", false, "dedicated loopback library with separate database and .luma-private root")
 	folder := flag.String("local", "", "local media folder")
+	archiveDir := flag.String("private-archive-dir", "", "只读匹配私有归档第一层的待审作品")
 	privateBase := flag.String("private-openlist", "", "read-only OpenList origin for a private loopback library")
 	base := flag.String("openlist", "", "OpenList origin without trailing slash")
 	dir := flag.String("dir", "", "OpenList folder")
@@ -494,6 +495,16 @@ func main() {
 		privateSource = &previewSource{base: *privateBase, dir: *dir, token: os.Getenv("LUMA_PRIVATE_OPENLIST_TOKEN")}
 		if !*privateLibrary || *base != "" || !privateSource.valid(*stageBase, *stageDir) || *indexOnly || *limit != 0 {
 			log.Fatal("Private OpenList requires private mode, a dedicated read-only directory, and no startup translations")
+		}
+	}
+	var archiveSource *previewSource
+	if *archiveDir != "" {
+		if privateSource == nil {
+			log.Fatal("归档需要私有 OpenList 媒体库")
+		}
+		archiveSource = &previewSource{base: privateSource.base, dir: *archiveDir, token: privateSource.token}
+		if !archiveSource.valid(*privateBase, *dir) || !archiveSource.valid(*stageBase, *stageDir) {
+			log.Fatal("归档目录必须与正式库及暂存目录分开")
 		}
 	}
 	if *privateLibrary && !*indexOnly {
@@ -815,6 +826,12 @@ func main() {
 	if translateCatalog(context.Background(), db, items, *endpoint, *model, os.Getenv("LUMA_TRANSLATE_KEY"), *limit) != nil {
 		log.Print("Translation incomplete; keeping original plot where needed")
 	}
+	if archiveSource != nil {
+		items, e = archiveSource.withArchive(db, items)
+		if e != nil || indexScopedLibrary(db, items, true) != nil {
+			log.Fatal("归档匹配失败")
+		}
+	}
 	if *privateLibrary && privateImportDetails(db, items, *endpoint, *model, coverRoot) != nil {
 		log.Fatal("Cannot load private import details")
 	}
@@ -944,6 +961,10 @@ func main() {
 			}
 			if translateCatalog(context.Background(), db, next, *endpoint, *model, "", 0) != nil {
 				log.Print("Translation cache unavailable")
+			}
+			next, err = archiveSource.withArchive(db, next)
+			if err != nil {
+				return false
 			}
 			if *privateLibrary && privateImportDetails(db, next, *endpoint, *model, coverRoot) != nil {
 				return false
