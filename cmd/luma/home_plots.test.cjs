@@ -68,3 +68,23 @@ test('想看预览排除已有作品和未选择项，未知用量单列',()=>{
  assert.equal(plan.existing,1)
  assert.match(plan.entries[3].reason,/版本冲突/)
 })
+
+test('已评价馆藏从想看直接续播，未匹配作品仅能查看候选',()=>{
+ const nodes=[],events=[]
+ function el(tag,cls,text){
+  const node={tag,text,append(){}}
+  nodes.push(node)
+  return node
+ }
+ const media={privateCode:'A',p:{rating:'like',t:30}}
+ const ctx={items:[media],el,btn:(text,click)=>Object.assign(el('button','',text),{click}),
+  seconds:String,detail:x=>events.push(['详情',x]),play:x=>events.push(['播放',x]),openReview:id=>events.push(['审核',id])}
+ vm.runInNewContext(html.slice(html.indexOf('function wantedPreview('),html.indexOf('async function loadDiscoveryHome(')),ctx)
+ const rows=['A','B'].map((code,id)=>({id,summary:{code},interest:{choice:'want'}}))
+ ctx.showWantedPreview(el('div'),rows,new Map([['A',media]]),true)
+ assert.ok(nodes.some(n=>n.text==='已喜欢'))
+ assert.equal(events.length,0)
+ nodes.find(n=>n.text==='续播 30').click()
+ nodes.find(n=>n.text==='查看候选资料').click()
+ assert.deepEqual(events,[['详情',media],['播放',media],['审核',1]])
+})

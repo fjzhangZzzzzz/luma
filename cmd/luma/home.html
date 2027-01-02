@@ -879,10 +879,15 @@ function wantedPreview(all,owned){
 function previewSize(n){
  return Math.ceil(n/1048576).toLocaleString('zh-CN')+' MiB'
 }
-function showWantedPreview(root,all){
+let wantedReturn=null
+function showWantedPreview(root,all,matches,expanded){
+ const restore=wantedReturn
+ wantedReturn=null
  const plan=wantedPreview(all,new Set(items.map(x=>x.privateCode).filter(Boolean)))
  if(!plan.entries.length)return
  const panel=el('details','wantedPreview')
+ panel.open=!!restore||expanded
+ let focus
  panel.append(el('summary','','想看 · 拟执行清单（仅预览） · 新增候选 '+(plan.entries.length-plan.existing)+' · 已有 '+plan.existing+' · 已知用量 '+(plan.bytes?previewSize(plan.bytes):'暂无')+' · 大小未知 '+plan.unknown),
   el('p','muted','仅统计待审核的想看，含待核实版本。自动获取未开启，未配置每日任务数、字节额度、并发数和授权目录。现有想看将保留在预览中。'))
  for(const {x,reason} of plan.entries){
@@ -895,14 +900,34 @@ function showWantedPreview(root,all){
    }catch{alert('取消结果未确认，请刷新核对。')}
    finally{cancel.disabled=false}
   })
-  row.append(el('span','',x.summary.title||x.summary.code),el('small','muted',reason),cancel)
+  const media=matches.get(x.summary.code)
+  row.append(el('span','',x.summary.title||x.summary.code),el('small','muted',reason))
+  if(media){
+   const open=(button,autoplay)=>{
+    wantedReturn={id:x.id,autoplay}
+    detail(media,button)
+    if(autoplay)play(media)
+   }
+   const watch=btn(media.p.t?'续播 '+seconds(media.p.t):'立即试看',()=>open(watch,true),'primary')
+   const review=btn('详情与评价',()=>open(review,false))
+   if(media.p.rating)row.append(el('small','muted',media.p.rating==='like'?'已喜欢':'已不喜欢'))
+   row.append(watch,review)
+   if(restore?.id===x.id)focus=restore.autoplay?watch:review
+  }else row.append(btn('查看候选资料',()=>openReview(x.id)))
+  row.append(cancel)
   panel.append(row)
  }
  root.append(panel)
+ if(focus){
+  focus.focus({preventScroll:true})
+  focus.scrollIntoView({block:'nearest'})
+ }
 }
 
 async function loadDiscoveryHome(root,change=null){
  const ticket=++discoveryHomeEpoch
+ if(wantedReturn)await queue
+ const expanded=root.querySelector('.wantedPreview')?.open||false
  const [rows,prefs]=await Promise.all([shortlist(true),readActorPrefs().catch(()=>null)])
  if(!root.isConnected||ticket!==discoveryHomeEpoch||!privateLibrary)return
  root.querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line))
@@ -917,7 +942,7 @@ async function loadDiscoveryHome(root,change=null){
    if(count)tools.append(btn(label+' · '+count,()=>openReview(null,key)))
   }
   root.append(tools,el('p','muted',interestHint))
-  showWantedPreview(root,all)
+  showWantedPreview(root,all,matches,expanded)
  }
  const fresh=change&&rows?.get(change.x.id)
  if(fresh?.interest&&fresh.interest.version===change.x.interest.version+1&&fresh.interest.choice===change.choice){
