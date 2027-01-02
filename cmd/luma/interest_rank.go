@@ -14,6 +14,9 @@ func applyCandidateInterests(rows []shortlistEntry, interests map[int64]candidat
 		}
 		for kind, names := range map[string][]string{"cast": s.Actors, "genre": s.Genres} {
 			for _, name := range names {
+				if kind == "genre" && !contentGenre(name) {
+					continue
+				}
 				if key := strings.ToLower(strings.TrimSpace(name)); key != "" {
 					out[rankFeature{kind, key}] = true
 				}

@@ -117,3 +117,14 @@ test('only the most recent ranking request can render',async()=>{
  assert.equal(results[0].size,0)
  assert.equal(results[1],null)
 })
+
+test('私有作品不按格式或泛用标签推断兴趣，保留明确题材反馈',()=>{
+ const rows=Array.from({length:20},(_,i)=>({privateCode:String(i),genres:['HD','常见题材'],p:{}}))
+ rows[0].p.rating='like'
+ recommend(rows)
+ assert.equal(rows[1].score,0)
+ rows[0].p.reason='theme'
+ recommend(rows)
+ assert.ok(rows[1].score>0)
+ assert.equal(rows[1].why.length,1)
+})
