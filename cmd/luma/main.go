@@ -454,9 +454,10 @@ func main() {
 	cert := flag.String("tls-cert", "", "TLS certificate chain path")
 	keyFile := flag.String("tls-key", "", "TLS private key path")
 	candidateNFO := flag.String("candidate-nfo", "", "optional trusted local metadata directory for pending candidates")
-	listing := flag.String("discover-listing", "", "optional trusted HTML video listing URL")
-	xmlFeed := flag.String("discover-xml", "", "optional trusted RSS 2.0 or Atom candidate feed URL")
-	feedURL := flag.String("discover-url", "", "optional trusted candidate JSON subscription URL")
+	var listing, xmlFeed, feedURL discoverySources
+	flag.Var(&listing, "discover-listing", "可信 HTML 榜单地址，可重复指定")
+	flag.Var(&xmlFeed, "discover-xml", "可信 RSS 2.0 或 Atom 地址，可重复指定")
+	flag.Var(&feedURL, "discover-url", "可信 JSON 候选订阅地址，可重复指定")
 	every := flag.Duration("discover-every", 0, "poll period (minimum 15m), default once at startup")
 	cloudRescan := flag.Duration("private-rescan", 0, "refresh a private OpenList library periodically (minimum 5m)")
 	rescan := flag.Duration("strm-rescan", 0, "refresh a dedicated STRM library periodically (minimum 5m)")
@@ -601,7 +602,7 @@ func main() {
 			log.Fatal("Use -relink-list or both media IDs")
 		}
 	}
-	if *indexOnly && (*base != "" || *versionsURL != "" || *feedURL != "" || *listing != "" || *xmlFeed != "" || *endpoint != "" || *dispatchURL != "" || *advisorURL != "") {
+	if *indexOnly && (*base != "" || *versionsURL != "" || len(feedURL) != 0 || len(listing) != 0 || len(xmlFeed) != 0 || *endpoint != "" || *dispatchURL != "" || *advisorURL != "") {
 		log.Fatal("Offline indexing excludes network providers. Use local media, NFO or mounted STRM only.")
 	}
 	dispatchKey := ""
@@ -621,13 +622,10 @@ func main() {
 	if *versionsURL != "" && (*versions != "" || !validDiscoveryURL(*versionsURL)) {
 		log.Fatal("Use one valid version inventory source")
 	}
-	if *listing != "" && !validDiscoveryURL(*listing) {
-		log.Fatal("Invalid HTML listing URL")
+	if !listing.valid() || !xmlFeed.valid() || !feedURL.valid() {
+		log.Fatal("发现来源地址无效，请核对订阅配置")
 	}
-	if *xmlFeed != "" && !validDiscoveryURL(*xmlFeed) {
-		log.Fatal("Invalid RSS or Atom subscription")
-	}
-	if *every != 0 && ((*charts == "" && *candidateNFO == "" && *listing == "" && *xmlFeed == "" && *feedURL == "" && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
+	if *every != 0 && ((*charts == "" && *candidateNFO == "" && len(listing) == 0 && len(xmlFeed) == 0 && len(feedURL) == 0 && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
 		log.Fatal("Invalid subscription interval")
 	}
 	if *homeTranslations < 0 || *homeTranslations > 12 || (*homeTranslations > 0 && (!*privateLibrary || !*homeAdvisor || *advisorURL == "" || *candidateLimit == 0)) {
@@ -807,7 +805,7 @@ func main() {
 		log.Fatal("Cannot load private import details")
 	}
 	var discovery *discoveryMonitor
-	if *charts != "" || *candidateNFO != "" || *listing != "" || *xmlFeed != "" || *feedURL != "" || *versionsURL != "" || *feeds != "" || *versions != "" {
+	if *charts != "" || *candidateNFO != "" || len(listing) != 0 || len(xmlFeed) != 0 || len(feedURL) != 0 || *versionsURL != "" || *feeds != "" || *versions != "" {
 		discovery = &discoveryMonitor{interval: *every, run: func(reload bool) []string {
 			failed := []string{}
 			if reload && *versions != "" && refreshLocalVersions(db, *versions) != nil {
@@ -821,18 +819,12 @@ func main() {
 					failed = append(failed, discoveryFailure("versions", err))
 				}
 			}
-			if err := discover(context.Background(), db, *feedURL, rules...); err != nil {
-				failed = append(failed, discoveryFailure("feed", err))
-			}
+			failed = append(failed, feedURL.refresh("feed", func(endpoint string) error { return discover(context.Background(), db, endpoint, rules...) })...)
 			if *charts != "" && importCharts(db, *charts) != nil {
 				failed = append(failed, "localCharts")
 			}
-			if err := discoverListing(context.Background(), db, *listing); err != nil {
-				failed = append(failed, discoveryFailure("listing", err))
-			}
-			if err := discoverSyndication(context.Background(), db, *xmlFeed, rules...); err != nil {
-				failed = append(failed, discoveryFailure("syndication", err))
-			}
+			failed = append(failed, listing.refresh("listing", func(endpoint string) error { return discoverListing(context.Background(), db, endpoint) })...)
+			failed = append(failed, xmlFeed.refresh("syndication", func(endpoint string) error { return discoverSyndication(context.Background(), db, endpoint, rules...) })...)
 			if *candidateNFO != "" && importCandidateNFO(db, *candidateNFO, rules...) != nil {
 				failed = append(failed, "candidateNFO")
 			}
