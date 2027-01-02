@@ -133,3 +133,26 @@ func TestDiscoveryMonitorRefresh(t *testing.T) {
 		t.Fatalf("got %d refreshes", calls)
 	}
 }
+
+func TestRetryUnavailableListing(t *testing.T) {
+	calls := 0
+	m := &discoveryMonitor{run: func(bool) []string { return []string{"listing:unavailable", "feed:restricted"} }, retryListing: func() error { calls++; return nil }}
+	m.poll(false, false)
+	first := m.generation
+	m.poll(true, true)
+	m.retryUnavailableListing(first)
+	if calls != 0 {
+		t.Fatal("过期补查不应执行")
+	}
+	m.retryUnavailableListing(m.generation)
+	if calls != 1 || len(m.status.Failed) != 1 || m.status.Failed[0] != "feed:restricted" || m.status.Running {
+		t.Fatal("补查应保留其他来源错误")
+	}
+	for _, reason := range []string{"restricted", "limited", "rejected", "redirect", "format", "response"} {
+		m.status.Failed = []string{"listing:" + reason}
+		m.retryUnavailableListing(m.generation)
+	}
+	if calls != 1 {
+		t.Fatal("禁止补查非暂时性错误")
+	}
+}

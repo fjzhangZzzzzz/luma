@@ -313,12 +313,13 @@ type shortlistVersion struct {
 }
 
 type reviewSummary struct {
-	Code    string           `json:"code,omitempty"`
-	Title   string           `json:"title,omitempty"`
-	Height  int              `json:"height,omitempty"`
-	Actors  []string         `json:"actors,omitempty"`
-	Genres  []string         `json:"genres,omitempty"`
-	Ratings candidateRatings `json:"ratings,omitempty"`
+	FirstImportedAt int64            `json:"firstImportedAt,omitempty"`
+	Code            string           `json:"code,omitempty"`
+	Title           string           `json:"title,omitempty"`
+	Height          int              `json:"height,omitempty"`
+	Actors          []string         `json:"actors,omitempty"`
+	Genres          []string         `json:"genres,omitempty"`
+	Ratings         candidateRatings `json:"ratings,omitempty"`
 }
 
 // 审核分栏仅用于展示，此处不得改变资格或派发状态。
@@ -400,8 +401,9 @@ func rankShortlist(db *sql.DB, items []item, favorites []string, private bool, c
 			return nil, err
 		}
 	}
-	rows, e := tx.Query(`SELECT c.id,c.code,c.title,c.height,c.classic,c.qualified,coalesce(f.features,'{}')
- FROM candidates c LEFT JOIN candidate_features f ON f.candidate=c.id WHERE c.status='pending' ORDER BY c.id`)
+	rows, e := tx.Query(`SELECT c.id,c.code,c.title,c.height,c.classic,c.qualified,coalesce(f.features,'{}'),coalesce(i.first_at,0)
+ FROM candidates c LEFT JOIN candidate_features f ON f.candidate=c.id
+ LEFT JOIN (SELECT candidate,min(at) first_at FROM candidate_events WHERE action='import' AND ? GROUP BY candidate) i ON i.candidate=c.id WHERE c.status='pending' ORDER BY c.id`, private)
 	if e != nil {
 		return nil, e
 	}
@@ -413,8 +415,9 @@ func rankShortlist(db *sql.DB, items []item, favorites []string, private bool, c
 	for rows.Next() {
 		var q queueItem
 		var encoded string
+		var firstImportedAt int64
 		var features candidateFeatures
-		if e = rows.Scan(&q.ID, &q.Code, &q.Title, &q.Height, &q.Classic, &q.Qualified, &encoded); e != nil {
+		if e = rows.Scan(&q.ID, &q.Code, &q.Title, &q.Height, &q.Classic, &q.Qualified, &encoded, &firstImportedAt); e != nil {
 			return nil, e
 		}
 		if e = json.Unmarshal([]byte(encoded), &features); e != nil {
@@ -439,7 +442,7 @@ func rankShortlist(db *sql.DB, items []item, favorites []string, private bool, c
 		}
 		if private {
 			lanes[q.ID] = reviewLane(q, matches[q.ID], features, cast[q.ID] != "")
-			summaries[q.ID] = &reviewSummary{Code: q.Code, Title: q.Title, Height: q.Height, Actors: features.Actors, Genres: features.Genres, Ratings: features.Ratings}
+			summaries[q.ID] = &reviewSummary{FirstImportedAt: firstImportedAt, Code: q.Code, Title: q.Title, Height: q.Height, Actors: features.Actors, Genres: features.Genres, Ratings: features.Ratings}
 		}
 		ratings[q.ID] = ratingTieBreak(features.Ratings)
 		review[id] = q.ID

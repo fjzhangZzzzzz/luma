@@ -107,3 +107,36 @@ func TestInterestScopeAndCommonLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateFirstImport(t *testing.T) {
+	db, err := openStore(":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = initQueue(db); err != nil {
+		t.Fatal(err)
+	}
+	input := []byte(`[{"code":"DEMO-123","height":1080}]`)
+	if err = importFeed(db, input); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("UPDATE candidate_events SET at=1234 WHERE action='import'"); err != nil {
+		t.Fatal(err)
+	}
+	if err = importFeed(db, input); err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []bool{true, false} {
+		rows, err := rankedShortlist(db, nil, nil, private)
+		if err != nil || len(rows) != 1 {
+			t.Fatal(err)
+		}
+		if private && (rows[0].Summary == nil || rows[0].Summary.FirstImportedAt != 1234) {
+			t.Fatal("重复导入改变了首次发现时间")
+		}
+		if !private && rows[0].Summary != nil {
+			t.Fatal("普通库不应展示私有候选摘要")
+		}
+	}
+}

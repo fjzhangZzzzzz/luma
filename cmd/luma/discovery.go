@@ -151,6 +151,9 @@ func fetchDocument(ctx context.Context, endpoint string, types []string, apply f
 		case res.StatusCode >= 300 && res.StatusCode < 400:
 			return discoveryIssue("redirect")
 		case res.StatusCode != 200:
+			if endpoint == publisherReleases {
+				return discoveryIssue("response")
+			}
 			return discoveryIssue("unavailable")
 		}
 		typ, params, e := mime.ParseMediaType(res.Header.Get("Content-Type"))

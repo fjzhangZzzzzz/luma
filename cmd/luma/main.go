@@ -838,6 +838,9 @@ func main() {
 			}
 			return failed
 		}}
+		if len(listing) == 1 && listing[0] == publisherReleases {
+			discovery.retryListing = func() error { return discoverListing(context.Background(), db, publisherReleases) }
+		}
 		discovery.poll(false, false)
 		if *every > 0 {
 			go func() {
