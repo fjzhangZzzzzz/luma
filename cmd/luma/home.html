@@ -1656,7 +1656,7 @@ async function receiverCurrent(mode){
 }
 function offlineProgress(id){
  const panel=el('div'),status=el('p','muted','')
- const labels={pending:'排队中',running:'下载中',succeeded:'任务完成，请刷新核对文件',canceling:'正在取消',canceled:'已取消',retrying:'服务端重试中',failing:'处理失败中',failed:'任务失败'}
+ const labels={pending:'排队中',running:'下载中',succeeded:'任务完成，请刷新核对文件',canceling:'正在取消',canceled:'已取消',retrying:'服务端重试中',failing:'处理失败中',failed:'服务端报告失败，请先刷新核对文件，勿重复提交'}
  const check=btn('查询 115 进度',async()=>{
   check.disabled=true
   status.textContent='正在查询…'

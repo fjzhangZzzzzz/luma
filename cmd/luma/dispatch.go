@@ -338,7 +338,7 @@ func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, sourc
 				if source != nil && decisions != nil && v.approved && !v.Imported && (v.scope == "" || v.scope == source.scope()) {
 					if !loaded {
 						loaded = true
-						files, err = source.snapshot(r.Context())
+						files, err = source.snapshot(r.Context(), db, 0)
 						if err != nil {
 							w.Header().Set("X-Luma-Staging-Unavailable", "1")
 						}
