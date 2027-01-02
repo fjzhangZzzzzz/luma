@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -19,6 +21,33 @@ func TestWeeklyRatings(t *testing.T) {
 		top, e := importWeekly(db, []byte(data))
 		if top != "TEST-124" || e != nil {
 			t.Fatal("同分时人数优先", e)
+		}
+	}
+	if _, err := saveWeekly(db, []byte(data), true); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scores, err := weeklySnapshot(tx)
+	tx.Rollback()
+	if err != nil || len(scores) != 2 || scores["TEST-123"] == nil || !scores["TEST-123"].Lookup {
+		t.Fatal("周榜快照", err)
+	}
+	if _, err = db.Exec("UPDATE temp.weekly_public SET checked=0"); err != nil {
+		t.Fatal(err)
+	}
+	h := localInsights(weeklyVersions(http.NotFoundHandler(), db, "", false))
+	for body, want := range map[string]int{"1": 404, "1" + strings.Repeat(" ", 128) + "2": 400} {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:18096/api/v1/review/public-versions", strings.NewReader(body))
+		r.Header.Set("Origin", "http://127.0.0.1:18096")
+		r.Header.Set("Content-Type", "application/json")
+		r.RemoteAddr = "127.0.0.1:9000"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatal(w.Code, want)
 		}
 	}
 	var n int

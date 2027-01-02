@@ -894,6 +894,31 @@ async function showHomeAdvice(root,pending,ticket,budget){
   note.textContent=e.message==='429'?'本小时模型额度已用完，仍可查看本地推荐。':'模型建议暂不可用，仍可查看本地推荐。'
  }
 }
+function attachVersions(root,x,summary){
+ let evidence=indexEvidence(summary)
+ if(evidence)root.append(evidence)
+ if(!summary.weekly?.lookup)return
+ const status=el('small','muted','')
+ const lookup=btn('查找版本',async()=>{
+  lookup.disabled=true
+  status.textContent='正在核对公开索引…'
+  try{
+   const response=await fetch('/api/v1/review/public-versions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(x.id),cache:'no-store',redirect:'error'})
+   if(!response.ok){
+    status.textContent=response.status===429?'查询间隔至少 5 秒，请稍后再试':response.status===404?'榜单已过期或候选状态已变':'暂时无法查询版本'
+    return
+   }
+   summary.indexHints=await response.json()
+   summary.indexEmptyAt=0
+   evidence?.remove()
+   evidence=indexEvidence(summary)
+   if(evidence){evidence.open=true;root.insertBefore(evidence,lookup)}
+   status.textContent=evidence?'仅核对版本，未提交下载':'本次查询未找到版本'
+  }catch{status.textContent='连接中断，请稍后再试'}
+  finally{lookup.disabled=false}
+ },'publicVersions')
+ root.append(lookup,status)
+}
 function indexEvidence(summary){
  const hints=summary?.indexHints
  if(!hints?.length)return summary?.indexEmptyAt?el('small','muted','公开索引抽样未命中 · '+new Date(summary.indexEmptyAt*1000).toLocaleString('zh-CN')+' · 结果可能不完整'):null
@@ -1100,16 +1125,15 @@ async function loadDiscoveryHome(root,change=null){
  }
  if(pending.length){
   const budget={remaining:homeTranslations}
-  const ranked=pending.map(x=>({x,r:x.summary.ratings?.find(r=>r.source==='JavDB'&&r.votes>0)})).filter(v=>v.r)
-   .sort((a,b)=>b.r.score-a.r.score||b.r.votes-a.r.votes).slice(0,12)
+  const ranked=pending.map(x=>({x,r:x.summary.weekly||x.summary.ratings?.find(r=>r.source==='JavDB'&&r.votes>0)})).filter(v=>v.r)
+   .sort((a,b)=>Number(!!b.x.summary.weekly)-Number(!!a.x.summary.weekly)||b.r.score-a.r.score||b.r.votes-a.r.votes).slice(0,12)
   if(ranked.length){
    const section=el('section','ratedDiscovery')
    shelf(section,'JavDB 高分候选',ranked.map(v=>v.x),null,x=>{
     const rating=ranked.find(v=>v.x.id===x.id).r
     const card=discoveryCard(x)
     card.append(el('small','muted',rating.score.toFixed(2)+' / 10 · '+rating.votes.toLocaleString('zh-CN')+' 人评价'))
-    const evidence=indexEvidence(x.summary)
-    if(evidence)card.append(evidence)
+    attachVersions(card,x,x.summary)
     return card
    })
    root.append(section)
@@ -2352,8 +2376,7 @@ async function queueUpdate(change,focusId){
    row.append(el('strong','',[x.code,x.title,state].filter(Boolean).join(' · ')),el('p','muted',reason))
    if(x.status==='pending'){
     if(summary){
-     const evidence=indexEvidence(summary)
-     if(evidence)row.append(evidence)
+     attachVersions(row,x,summary)
      const tags=[summary.actors?.join('、'),summary.genres?.join('、')].filter(Boolean)
      if(tags.length)row.append(el('p','muted',tags.join(' · ')))
      const badges=el('div','reviewScores')
