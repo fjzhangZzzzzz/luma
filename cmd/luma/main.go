@@ -474,7 +474,7 @@ func main() {
 	receiverFile := flag.String("receiver-manifest", "", "private allowlist of verified downloads for loopback review")
 	receiverBudget := flag.Int64("receiver-max-bytes", 0, "total allowed bytes across the receiver manifest")
 	dispatchURL := flag.String("dispatch-url", "", "optional approved-plan webhook with explicit second confirmation")
-	homeTranslations := flag.Int("home-translations", 0, "每轮最多自动翻译 N 条符合条件的私有精选简介（0–12）")
+	homeTranslations := flag.Int("home-translations", 0, "每轮最多自动翻译 N 条符合条件的私有首页简介（0–12）")
 	homeAdvisor := flag.Bool("home-advisor", false, "automatically rank private home recommendations with the configured advisor")
 	advisorExcerpts := flag.Bool("advisor-excerpts", false, "use up to 100 synopsis characters for code-only candidates")
 	advisorURL := flag.String("advisor-url", "", "optional candidate advisor chat completions endpoint")

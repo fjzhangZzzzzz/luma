@@ -100,3 +100,22 @@ test('预演区分当日容量、并发、超限和待核，不计入已有馆�
  assert.equal(plan.tasks,2)
  assert.equal(ctx.previewBudget(rows,{tasks:2,bytes:10}).tasks,0)
 })
+
+test('两栏同时加载时最近发现优先，共享剩余额度及失败状态',async()=>{
+ const fill=vm.runInNewContext(code+';fillHomePlots',{document:{hidden:false}})
+ for(const success of [true,false]){
+  const calls=[],budget={remaining:2}
+  let start
+  const delay=new Promise(resolve=>{start=resolve})
+  const box=(ids,wait)=>({isConnected:true,querySelectorAll:()=>ids.map(id=>({loadPlot:async()=>{
+   await wait
+   return async()=>{calls.push(id);return success}
+  }}))})
+  const recent=fill(box([1],delay),budget)
+  const featured=fill(box([2,3]),budget)
+  start()
+  await Promise.all([recent,featured])
+  assert.deepEqual(calls,success?[1,2]:[1])
+  assert.equal(budget.remaining,0)
+ }
+})
