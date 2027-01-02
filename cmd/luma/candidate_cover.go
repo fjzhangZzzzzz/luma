@@ -22,12 +22,15 @@ func candidateCovers(db *sql.DB, root *os.Root, base string, next http.Handler) 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/library" && privateReview(r) {
 			w.Header().Set("X-Luma-Candidate-Covers", "1")
+			if root != nil {
+				w.Header().Set("X-Luma-Local-Covers", "1")
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
 	gate := make(chan struct{}, 2)
 	cache := &coverCache{entries: make(map[string]coverEntry)}
-	mux.HandleFunc("GET /api/v1/candidate-cover/{id}", func(w http.ResponseWriter, r *http.Request) {
+	serve := func(w http.ResponseWriter, r *http.Request, localOnly bool) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -38,6 +41,10 @@ func candidateCovers(db *sql.DB, root *os.Root, base string, next http.Handler) 
 		id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		var code, status string
 		if e != nil || id <= 0 || strconv.FormatInt(id, 10) != r.PathValue("id") || db.QueryRowContext(r.Context(), "SELECT code,status FROM candidates WHERE id=?", id).Scan(&code, &status) != nil || code == "" || planCode(code) != code {
+			w.WriteHeader(404)
+			return
+		}
+		if localOnly && (root == nil || status != "pending") {
 			w.WriteHeader(404)
 			return
 		}
@@ -57,7 +64,7 @@ func candidateCovers(db *sql.DB, root *os.Root, base string, next http.Handler) 
 			}
 		}
 		// A broken or inaccessible local override must never trigger disclosure.
-		if missing && status == "pending" && base != "" {
+		if !localOnly && missing && status == "pending" && base != "" {
 			data = cache.get(r.Context(), strings.TrimSuffix(base, "/")+"/"+code+".jpg")
 		}
 		if len(data) == 0 {
@@ -66,6 +73,12 @@ func candidateCovers(db *sql.DB, root *os.Root, base string, next http.Handler) 
 		}
 		w.Header().Set("Content-Type", "image/jpeg")
 		w.Write(data)
+	}
+	mux.HandleFunc("GET /api/v1/candidate-cover/{id}", func(w http.ResponseWriter, r *http.Request) {
+		serve(w, r, false)
+	})
+	mux.HandleFunc("GET /api/v1/local-candidate-cover/{id}", func(w http.ResponseWriter, r *http.Request) {
+		serve(w, r, true)
 	})
 	return mux
 }

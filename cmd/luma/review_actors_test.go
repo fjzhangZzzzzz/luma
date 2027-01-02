@@ -21,7 +21,7 @@ func TestReviewActorPrivacyAndRanking(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := importFeed(db, []byte(`[
- {"code":"S-1","height":1080,"actors":["A","B"]},
+ {"code":"S-1","title":"Test title","height":1080,"actors":["A","B"]},
  {"code":"S-2","height":1080,"ratings":[{"source":"Example","score":8,"votes":100}]},
  {"code":"S-3","height":1080,"ratings":[{"source":"Example","score":10,"votes":1}]},
  {"code":"S-4","height":480,"actors":["A"]}
@@ -80,6 +80,14 @@ func TestReviewActorPrivacyAndRanking(t *testing.T) {
 		return list
 	}
 	p := rank(true)
+	if p[0].Summary == nil || p[0].Summary.Code != "S-1" || p[0].Summary.Title != "Test title" || p[0].Summary.Height != 1080 {
+		t.Fatal("missing candidate card data")
+	}
+	for _, v := range rank(false) {
+		if v.Summary != nil {
+			t.Fatal("private card data escaped review")
+		}
+	}
 	if p[0].ID != 1 || p[0].Score != 2 || len(p[0].Why) != 1 || p[3].ID != 4 || p[3].Suggestion != "archive" {
 		t.Fatal(p)
 	}
