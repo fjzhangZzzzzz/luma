@@ -254,16 +254,27 @@ func (x *receiver) offlineStatus(w http.ResponseWriter, r *http.Request, db *sql
 		w.WriteHeader(400)
 		return
 	}
-	var task string
-	if err := db.QueryRowContext(r.Context(), `SELECT o.task_id FROM offline_receipts o JOIN dispatch_outbox d USING(candidate)
- WHERE o.candidate=? AND o.scope=? AND d.status='accepted'`, id, x.cloud.scope()).Scan(&task); err != nil || !taskIDPattern.MatchString(task) {
-		w.WriteHeader(404)
+	result, status := x.taskStatus(r.Context(), db, id)
+	if status != 200 {
+		w.WriteHeader(status)
 		return
 	}
-	req, err := http.NewRequestWithContext(r.Context(), "POST", x.cloud.base+"/api/task/offline_download/info?tid="+url.QueryEscape(task), nil)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(result)
+}
+func (x *receiver) completed(ctx context.Context, db *sql.DB, id int64) bool {
+	result, status := x.taskStatus(ctx, db, id)
+	return status == 200 && result["state"] == "succeeded"
+}
+func (x *receiver) taskStatus(ctx context.Context, db *sql.DB, id int64) (map[string]any, int) {
+	var task string
+	if err := db.QueryRowContext(ctx, `SELECT o.task_id FROM offline_receipts o JOIN dispatch_outbox d USING(candidate)
+ WHERE o.candidate=? AND o.scope=? AND d.status='accepted'`, id, x.cloud.scope()).Scan(&task); err != nil || !taskIDPattern.MatchString(task) {
+		return nil, 404
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", x.cloud.base+"/api/task/offline_download/info?tid="+url.QueryEscape(task), nil)
 	if err != nil {
-		w.WriteHeader(500)
-		return
+		return nil, 500
 	}
 	req.Header.Set("Authorization", x.writeToken)
 	var reply struct {
@@ -276,17 +287,15 @@ func (x *receiver) offlineStatus(w http.ResponseWriter, r *http.Request, db *sql
 		}
 	}
 	if !offlineResponse(req, &reply) || reply.Code != 200 || reply.Data.ID != task || reply.Data.State == nil || reply.Data.Progress == nil {
-		w.WriteHeader(502)
-		return
+		return nil, 502
 	}
 	// OpenList v4.2.10 使用 tache v0.2.2。
 	states := [...]string{"pending", "running", "succeeded", "canceling", "canceled", "retrying", "failing", "failed", "retrying", "retrying"}
 	state, progress := *reply.Data.State, *reply.Data.Progress
 	if state < 0 || state >= len(states) || progress < 0 || progress > 100 {
-		w.WriteHeader(502)
-		return
+		return nil, 502
 	}
-	w.Header().Set("Content-Type", "application/json")
+
 	result := map[string]any{"state": states[state], "progress": progress}
 	// 只返回固定类别，避免原始错误携带来源地址和凭据。
 	if states[state] == "failed" && strings.Contains(reply.Data.Error, "任务已存在") && duplicate115.MatchString(reply.Data.Error) {
@@ -295,7 +304,7 @@ func (x *receiver) offlineStatus(w http.ResponseWriter, r *http.Request, db *sql
 		// 保留 OpenList 的终态，同时标明云端交付仍待核实。仅按当前回执匹配。
 		result["reason"] = "status_unavailable"
 	}
-	json.NewEncoder(w).Encode(result)
+	return result, 200
 }
 
 type offlineBudget struct{ tasks, bytes, parallel int64 }

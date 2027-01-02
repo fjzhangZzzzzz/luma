@@ -14,6 +14,7 @@ import (
 )
 
 type previewSource struct {
+	completed        func(context.Context, *sql.DB, int64) bool
 	scraper          *javScraper
 	root             *os.Root
 	base, dir, token string

@@ -643,7 +643,7 @@ func main() {
 		}
 		var err error
 		if *weeklyDownload {
-			if !*privateLibrary || *weekly == "" || *busModule == "" || !*publicHints || budget.tasks <= 0 || *offlineFile != "" || *offlineLimit != 0 || *versions != "" || *versionsURL != "" || *importLimit != 0 {
+			if !*privateLibrary || *weekly == "" || *busModule == "" || !*publicHints || budget.tasks <= 0 || *offlineFile != "" || *offlineLimit != 0 || *versions != "" || *versionsURL != "" || (*importLimit > 0 && previews.scraper == nil) {
 				log.Fatal("周榜下载需要独立暂存区、完整额度和双源核对")
 			}
 			downloads, err = offlineCloud(previews, os.Getenv("LUMA_OFFLINE_TOKEN"), 1)
@@ -654,6 +654,9 @@ func main() {
 			log.Fatal("Invalid offline allowlist, credentials or task budget")
 		}
 		downloads.budget = budget
+		if *importLimit > 0 {
+			previews.completed = downloads.completed
+		}
 	}
 	relinking := *relinkList || *relinkFrom != "" || *relinkTo != "" || *relinkApply
 	if relinking {
