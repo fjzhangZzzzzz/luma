@@ -25,3 +25,23 @@ func TestPublisherDetailIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestPublisherIdentityBlocksPlan(t *testing.T) {
+	db, _ := setupDispatch(t, ":memory:", "")
+	var item feedCandidate
+	item.Code = "TEST-1"
+	item.Title = "榜单标题"
+	if _, err := db.Exec("UPDATE candidates SET title=?,status='pending' WHERE code=?", item.Title, item.Code); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordTitleMismatch(db, item, titleMismatch{"另一标题"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE candidates SET status='approved' WHERE code=?", item.Code); err != nil {
+		t.Fatal(err)
+	}
+	p, err := readPlan(db)
+	if err != nil || len(p) != 1 || !p[0].Blocked || p[0].SourceID != "" || !strings.Contains(p[0].Reason, "身份待核") {
+		t.Fatal(p, err)
+	}
+}

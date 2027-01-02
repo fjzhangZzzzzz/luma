@@ -1719,6 +1719,10 @@ function candidateDetails(id){
    if(conflict)differences++
    lines.append(el('dt','',label+' · '+(source||'来源未标注')+(conflict?' · 与当前值不同':'')),el('dd','',value))
   }
+  if(data.publisherTitle){
+   body.append(el('p','muted','发行方标题不同，作品身份待核。已暂停获取。'))
+   add('标题','Attackers',data.publisherTitle,true)
+  }
   for(const entry of data.evidence||[]){
    for(const [key,label] of [['actors','演员'],['genres','题材'],['plot','简介']]){
     const value=entry[key]
