@@ -121,10 +121,15 @@ func queryChart(data []byte, base, dest string, ranked bool) error {
 		return json.Unmarshal(raw, out)
 	}
 	var movie struct {
-		ID      string
-		Gid, Uc json.Number
+		ID, Title string
+		Gid, Uc   json.Number
 	}
 	if get("movies/"+code, &movie) != nil || !strings.EqualFold(movie.ID, code) || !regexp.MustCompile("^[0-9]{1,20}$").MatchString(movie.Gid.String()) || (movie.Uc != "0" && movie.Uc != "1") {
+		return errCandidate
+	}
+	// 上游 id 来自请求参数。以页面标题独立核对作品，拒绝跳转和混合结果。
+	detail, ok := syndicationCandidate(movie.Title, candidateFeatures{})
+	if !ok || detail.Code != code {
 		return errCandidate
 	}
 	var rows []busRow

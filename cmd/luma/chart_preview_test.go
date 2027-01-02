@@ -21,7 +21,7 @@ func TestChartBridge(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.RequestURI() {
 		case "/api/movies/TEST-123":
-			fmt.Fprint(w, `{"id":"TEST-123","gid":"42","uc":0}`)
+			fmt.Fprint(w, `{"id":"TEST-123","title":"TEST-123 测试","gid":"42","uc":"0"}`)
 		case "/api/magnets/TEST-123?gid=42&uc=0":
 			fmt.Fprintf(w, `[{"title":"TEST-123.mp4","link":"magnet:?xt=urn:btih:%s&dn=x"}]`, strings.Repeat("ab", 20))
 		default:
@@ -101,5 +101,24 @@ func TestMasterChart(t *testing.T) {
 	}
 	if _, e = javMasterFeed(file, time.Unix(1750100000, 0)); e == nil {
 		t.Fatal("过期榜单")
+	}
+}
+
+func TestBusEchoCannotEstablishIdentity(t *testing.T) {
+	data, e := listingJSON([]byte(listingCardFixture))
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, title := range []string{"", "TEST-124", "TEST-123 TEST-124", "TEST-1234"} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/movies/TEST-123" {
+				t.Error("错误作品不得查询版本")
+			}
+			fmt.Fprintf(w, `{"id":"TEST-123","title":%q,"gid":"42","uc":"0"}`, title)
+		}))
+		if queryChart(data, server.URL, filepath.Join(t.TempDir(), "draft"), false) == nil {
+			t.Fatal("误认作品")
+		}
+		server.Close()
 	}
 }
