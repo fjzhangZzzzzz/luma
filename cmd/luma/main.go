@@ -492,6 +492,7 @@ func main() {
 	mobileCert := flag.String("device-cert", "", "device TLS server certificate")
 	mobileKey := flag.String("device-key", "", "device TLS server private key")
 	offlinePreview := flag.String("offline-preview", "", "read a versioned offline manifest without registering a receiver")
+	weeklyDownload := flag.Bool("weekly-download", false, "允许私有周榜逐项确认下载")
 	offlineFile := flag.String("offline-manifest", "", "private allowlist for explicitly confirmed OpenList 115 Open tasks")
 	dailyTasks := flag.Int64("offline-daily-tasks", 0, "本库每天最多提交的 115 任务数")
 	dailyBytes := flag.Int64("offline-daily-bytes", 0, "本库每天最多提交的 115 视频声明字节数")
@@ -636,12 +637,19 @@ func main() {
 	if !budget.valid() {
 		log.Fatal("115 实际额度需同时设置正数任务数、总字节和并发数")
 	}
-	if *offlineFile != "" || *offlineLimit != 0 || budget.tasks != 0 {
+	if *weeklyDownload || *offlineFile != "" || *offlineLimit != 0 || budget.tasks != 0 {
 		if previews == nil || previews.root != nil || downloads != nil || *dispatchURL != "" {
 			log.Fatal("Offline tasks require dedicated OpenList staging without another receiver")
 		}
 		var err error
-		downloads, err = newOfflineReceiver(*offlineFile, previews, os.Getenv("LUMA_OFFLINE_TOKEN"), *offlineLimit)
+		if *weeklyDownload {
+			if !*privateLibrary || *weekly == "" || *busModule == "" || !*publicHints || budget.tasks <= 0 || *offlineFile != "" || *offlineLimit != 0 || *versions != "" || *versionsURL != "" || *importLimit != 0 {
+				log.Fatal("周榜下载需要独立暂存区、完整额度和双源核对")
+			}
+			downloads, err = offlineCloud(previews, os.Getenv("LUMA_OFFLINE_TOKEN"), 1)
+		} else {
+			downloads, err = newOfflineReceiver(*offlineFile, previews, os.Getenv("LUMA_OFFLINE_TOKEN"), *offlineLimit)
+		}
 		if err != nil {
 			log.Fatal("Invalid offline allowlist, credentials or task budget")
 		}
@@ -1171,7 +1179,11 @@ func main() {
 			if *weeklyJav != "" {
 				scrape = javScraper{bin: *weeklyJav}.run
 			}
-			handler = weeklyVersions(handler, db, *busModule, *publicHints, scrape)
+			var weeklyReceiver *receiver
+			if *weeklyDownload {
+				weeklyReceiver = downloads
+			}
+			handler = weeklyVersions(handler, db, *busModule, *publicHints, scrape, weeklyReceiver)
 		}
 		handler = localInsights(handler)
 		if *localRescan {

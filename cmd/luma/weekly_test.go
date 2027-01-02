@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestWeeklyRatings(t *testing.T) {
@@ -83,5 +87,67 @@ func TestWeeklyRatings(t *testing.T) {
 	}
 	if _, e := importWeekly(db, []byte(strings.Replace(data, "乙", "乙\n", 1))); e == nil {
 		t.Fatal("不完整榜单")
+	}
+}
+
+func TestWeeklyConfirmedDelivery(t *testing.T) {
+	db, err := openStore(filepath.Join(t.TempDir(), "private.sqlite"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = saveWeekly(db, []byte(`{"code":"TEST-123","title":"甲","score":{"value":4.5,"count":120}}`), true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var writes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/fs/list":
+			fmt.Fprint(w, `{"code":200,"data":{"total":0,"content":[]}}`)
+		case "/api/fs/add_offline_download":
+			writes.Add(1)
+			fmt.Fprint(w, `{"code":200,"data":{"tasks":[{"id":"test-task"}]}}`)
+		default:
+			t.Error("意外访问")
+		}
+	}))
+	defer srv.Close()
+	x, err := offlineCloud(&previewSource{base: srv.URL, dir: "/incoming", token: "reader"}, "writer", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft, ok := packagePreview("TEST-123", strings.Repeat("a", 40), fileEvidence{filename: "TEST-123.mkv", Videos: 1, VideoBytes: 4294967296, packageSize: 4294967296})
+	if !ok {
+		t.Fatal("版本无效")
+	}
+	var f delivery
+	for _, f = range draft.files {
+	}
+	var id int64
+	if err = db.QueryRow("SELECT id FROM candidates WHERE code='TEST-123'").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	o := weeklyOffer{id: id, code: "TEST-123", file: f, until: time.Now().Add(time.Minute)}
+	send := func(want int) {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(fmt.Sprintf(`{"id":%d,"confirm":true,"token":"ok"}`, id)))
+		if got := x.confirmWeekly(r, db, map[string]weeklyOffer{"ok": o}); got != want {
+			t.Fatalf("提交状态 %d 希望 %d", got, want)
+		}
+	}
+	x.budget = offlineBudget{1, 1, 1}
+	send(429)
+	x.budget.bytes = f.Bytes
+	if _, err = db.Exec("INSERT INTO candidate_interest(candidate,choice,version) VALUES(?,'skip',1)", id); err != nil {
+		t.Fatal(err)
+	}
+	send(409)
+	if _, err = db.Exec("DELETE FROM candidate_interest"); err != nil {
+		t.Fatal(err)
+	}
+	send(204)
+	send(409)
+	if writes.Load() != 1 {
+		t.Fatal("重复提交")
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -42,18 +43,37 @@ func weeklySnapshot(tx *sql.Tx) (map[string]*weeklyScore, error) {
 
 type weeklyScrape func(context.Context, string) ([]byte, error)
 
-func weeklyVersions(next http.Handler, db *sql.DB, module string, check bool, scrape weeklyScrape) http.Handler {
+func weeklyVersions(next http.Handler, db *sql.DB, module string, check bool, scrape weeklyScrape, receivers ...*receiver) http.Handler {
+	var x *receiver
+	if len(receivers) > 0 {
+		x = receivers[0]
+	}
+	offers := map[string]weeklyOffer{}
 	var lock sync.Mutex
 	var after time.Time
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		enrich := r.URL.Path == "/api/v1/review/public-metadata"
-		if !enrich && r.URL.Path != "/api/v1/review/public-versions" {
+		download := r.URL.Path == "/api/v1/review/weekly-download"
+		if !download && !enrich && r.URL.Path != "/api/v1/review/public-versions" {
 			next.ServeHTTP(w, r)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		if !privateReview(r) || !localJSONPost(r) {
 			w.WriteHeader(403)
+			return
+		}
+		if download {
+			if x == nil {
+				w.WriteHeader(404)
+				return
+			}
+			if !lock.TryLock() {
+				w.WriteHeader(429)
+				return
+			}
+			defer lock.Unlock()
+			w.WriteHeader(x.confirmWeekly(r, db, offers))
 			return
 		}
 		var id int64
@@ -111,7 +131,19 @@ func weeklyVersions(next http.Handler, db *sql.DB, module string, check bool, sc
 			w.WriteHeader(204)
 			return
 		}
-		err := runBusModule(r.Context(), db, module, code, check, true)
+		ctx := r.Context()
+		var choices []weeklyOffer
+		for key, o := range offers {
+			if o.id == id || time.Now().After(o.until) {
+				delete(offers, key)
+			}
+		}
+		if x != nil && check {
+			ctx = context.WithValue(ctx, offerKey{}, func(f delivery) {
+				choices = append(choices, weeklyOffer{Token: rand.Text(), Name: f.filename, Bytes: f.Bytes, id: id, code: code, file: f, until: time.Now().Add(10 * time.Minute)})
+			})
+		}
+		err := runBusModule(ctx, db, module, code, check, true)
 		if err != nil {
 			w.WriteHeader(502)
 			return
@@ -128,6 +160,65 @@ func weeklyVersions(next http.Handler, db *sql.DB, module string, check bool, sc
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if x != nil {
+			for _, o := range choices {
+				offers[o.Token] = o
+			}
+			json.NewEncoder(w).Encode(map[string]any{"hints": hints[code], "offers": choices})
+			return
+		}
 		json.NewEncoder(w).Encode(hints[code])
 	})
+}
+
+// 只在本次进程保存核对过的来源，浏览器不能自选磁力地址或改写大小。
+type offerKey struct{}
+type weeklyOffer struct {
+	Token string
+	Name  string
+	Bytes int64
+	id    int64
+	code  string
+	file  delivery
+	until time.Time
+}
+
+func (x *receiver) confirmWeekly(r *http.Request, db *sql.DB, offers map[string]weeklyOffer) int {
+	var q struct {
+		ID      int64
+		Token   string
+		Confirm bool
+	}
+	d := json.NewDecoder(io.LimitReader(r.Body, 513))
+	d.DisallowUnknownFields()
+	if r.ContentLength > 512 || d.Decode(&q) != nil || d.Decode(new(any)) != io.EOF || !q.Confirm {
+		return 400
+	}
+	o, ok := offers[q.Token]
+	if !ok || o.id != q.ID || !time.Now().Before(o.until) {
+		return 409
+	}
+	if !x.busy.CompareAndSwap(false, true) {
+		return 429
+	}
+	defer x.busy.Store(false)
+	delete(offers, q.Token)
+	v := dispatchRequest{ID: q.ID, Confirm: true, dispatchPayload: o.file.dispatchPayload}
+	return x.submitChecked(r.Context(), db, v, o.file, &o)
+}
+
+// 在同一事务内批准指定版本和预留额度，已有同编号、身份冲突等仍由计划检查。
+func (o weeklyOffer) approve(tx *sql.Tx, v dispatchRequest) bool {
+	if !v.Confirm || o.id != v.ID || o.file.dispatchPayload != v.dispatchPayload || !time.Now().Before(o.until) {
+		return false
+	}
+	res, err := tx.Exec("UPDATE candidates SET status='approved' WHERE id=? AND code=? AND status='pending' AND EXISTS(SELECT 1 FROM temp.weekly_public WHERE code=? AND lookup AND checked>unixepoch()-86400) AND NOT EXISTS(SELECT 1 FROM candidate_interest WHERE candidate=? AND choice='skip')", o.id, o.code, o.code, o.id)
+	if err != nil {
+		return false
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return false
+	}
+	_, err = tx.Exec("INSERT INTO candidate_events(candidate,action,status,at) VALUES(?,'approve','approved',?)", o.id, time.Now().UnixMilli())
+	return err == nil
 }

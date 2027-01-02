@@ -78,7 +78,17 @@ func crossCheckBus(ctx context.Context, db *sql.DB, code string, rows []busRow) 
 			if err != nil {
 				return err
 			}
-			return storeBusEvidence(db, code, r.Title, v, r.Hash)
+			if err := storeBusEvidence(db, code, r.Title, v, r.Hash); err != nil {
+				return err
+			}
+			if collect, ok := ctx.Value(offerKey{}).(func(delivery)); ok {
+				if preview, ok := packagePreview(code, r.Hash, v); ok {
+					for _, f := range preview.files {
+						collect(f)
+					}
+				}
+			}
+			return nil
 		}, true)
 		if e != nil {
 			return e
