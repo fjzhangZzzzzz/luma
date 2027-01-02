@@ -30,7 +30,7 @@ try{
 process.stdout.write(JSON.stringify({list,id,title,rows}))
 `
 
-func refreshBusModule(ctx context.Context, db *sql.DB, module, top string) error {
+func refreshBusModule(ctx context.Context, db *sql.DB, module, top string, check bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "--input-type=module", "-e", busModuleRunner)
@@ -43,7 +43,7 @@ func refreshBusModule(ctx context.Context, db *sql.DB, module, top string) error
 	if e != nil {
 		return discoveryIssue("unavailable")
 	}
-	return applyPublicBatch(db, data, top)
+	return applyPublicBatch(ctx, db, data, top, check)
 }
 func publicCommandEnv() []string {
 	env := []string{"NODE_ENV=production"}
@@ -56,8 +56,10 @@ func publicCommandEnv() []string {
 	}
 	return env
 }
-func applyBusModule(db *sql.DB, data []byte) error { return applyPublicBatch(db, data, "") }
-func applyPublicBatch(db *sql.DB, data []byte, top string) error {
+func applyBusModule(db *sql.DB, data []byte) error {
+	return applyPublicBatch(context.Background(), db, data, "", false)
+}
+func applyPublicBatch(ctx context.Context, db *sql.DB, data []byte, top string, check bool) error {
 	var batch struct {
 		List      []struct{ ID, Title string }
 		ID, Title string
@@ -94,5 +96,11 @@ func applyPublicBatch(db *sql.DB, data []byte, top string) error {
 	if (!seen[batch.ID] && (top == "" || batch.ID != top)) || !ok || detail.Code != batch.ID || len(batch.Rows) == 0 {
 		return discoveryIssue("versions")
 	}
-	return busHints(db, batch.ID, batch.Rows)
+	if e := busHints(db, batch.ID, batch.Rows); e != nil {
+		return e
+	}
+	if check {
+		return crossCheckBus(ctx, db, batch.ID, batch.Rows)
+	}
+	return nil
 }

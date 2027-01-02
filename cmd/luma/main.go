@@ -925,7 +925,7 @@ func main() {
 					}
 				}
 				if *busModule != "" {
-					if err := refreshBusModule(context.Background(), db, *busModule, top); err != nil {
+					if err := refreshBusModule(context.Background(), db, *busModule, top, *publicHints); err != nil {
 						failed = append(failed, discoveryFailure("javbus", err))
 					}
 				}

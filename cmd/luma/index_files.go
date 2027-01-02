@@ -23,9 +23,11 @@ type indexRecord struct {
 	Approx string `xml:"https://sukebei.nyaa.si/xmlns/nyaa size"`
 }
 type fileEvidence struct {
-	Videos     int   `json:"videos,omitempty"`
-	VideoBytes int64 `json:"videoBytes,omitempty"`
-	Captions   int   `json:"captions,omitempty"`
+	packageSize int64
+	directory   bool
+	Videos      int   `json:"videos,omitempty"`
+	VideoBytes  int64 `json:"videoBytes,omitempty"`
+	Captions    int   `json:"captions,omitempty"`
 }
 
 func inspectIndexFiles(data []byte, hash, code string) (fileEvidence, error) {
@@ -59,10 +61,15 @@ func inspectIndexFiles(data []byte, hash, code string) (fileEvidence, error) {
 		return empty, errDiscovery
 	}
 	var result fileEvidence
+	result.directory = info.Length == 0
 	for _, f := range info.Files {
 		if len(f.Path) == 0 || f.Length < 0 || f.Length > 1<<53-1 {
 			return empty, errDiscovery
 		}
+		if f.Length > (1<<53-1)-result.packageSize {
+			return empty, errDiscovery
+		}
+		result.packageSize += f.Length
 		name := f.Path[len(f.Path)-1]
 		switch strings.ToLower(path.Ext(name)) {
 		case ".srt", ".ass", ".ssa", ".vtt", ".sub":
