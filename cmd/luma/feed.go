@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -132,7 +133,37 @@ type candidateFeatures struct {
 	Genres  []string         `json:"genres,omitempty"`
 	Plot    string           `json:"plot,omitempty"`
 }
+
+// 独立于候选输入，避免订阅方伪造已有资料依据。
+type featureEvidence struct {
+	Source string `json:"source"`
+	candidateFeatures
+}
+type storedFeatures struct {
+	candidateFeatures
+	Evidence  []featureEvidence `json:"evidence,omitempty"`
+	Truncated bool              `json:"evidenceTruncated,omitempty"`
+}
+
+func (f *storedFeatures) record(source string, v candidateFeatures) bool {
+	for _, seen := range f.Evidence {
+		if seen.Source == source && reflect.DeepEqual(seen.candidateFeatures, v) {
+			return false
+		}
+	}
+	if len(f.Evidence) >= 8 {
+		if f.Truncated {
+			return false
+		}
+		f.Truncated = true
+		return true
+	}
+	f.Evidence = append(f.Evidence, featureEvidence{Source: source, candidateFeatures: v})
+	return true
+}
+
 type feedCandidate struct {
+	MetadataSource string `json:"metadataSource,omitempty"`
 	queueInput
 	candidateFeatures
 }
@@ -170,7 +201,7 @@ func importFeed(db *sql.DB, data []byte, rules ...ratingRule) error {
 	var inputs []feedCandidate
 	for dec.More() {
 		var in feedCandidate
-		if len(inputs) >= 10000 || dec.Decode(&in) != nil || !in.candidateFeatures.valid() {
+		if len(inputs) >= 10000 || dec.Decode(&in) != nil || !in.candidateFeatures.valid() || (in.MetadataSource != "" && !ratingSource.MatchString(in.MetadataSource)) {
 			return errFeed
 		}
 		inputs = append(inputs, in)
@@ -206,7 +237,7 @@ func importFeed(db *sql.DB, data []byte, rules ...ratingRule) error {
 				}
 			}
 		}
-		if e = saveCandidateFeatures(tx, in.Code, in.candidateFeatures, rules...); e != nil {
+		if e = saveSourcedFeatures(tx, in.Code, in.candidateFeatures, in.MetadataSource, rules...); e != nil {
 			return e
 		}
 	}
@@ -216,6 +247,10 @@ func importFeed(db *sql.DB, data []byte, rules ...ratingRule) error {
 // 从多个来源逐字段补齐缺失信息。只有新存入的评分来源才能触发资格判定规则。
 // 不得改写已审核的条目。
 func saveCandidateFeatures(tx *sql.Tx, code string, v candidateFeatures, rules ...ratingRule) error {
+	return saveSourcedFeatures(tx, code, v, "", rules...)
+}
+
+func saveSourcedFeatures(tx *sql.Tx, code string, v candidateFeatures, source string, rules ...ratingRule) error {
 	if len(v.Actors)+len(v.Genres)+len(v.Plot)+len(v.Ratings) == 0 {
 		return nil
 	}
@@ -230,11 +265,15 @@ func saveCandidateFeatures(tx *sql.Tx, code string, v candidateFeatures, rules .
 	if err != nil {
 		return err
 	}
-	var current candidateFeatures
+	var current storedFeatures
 	if err = json.Unmarshal([]byte(raw), &current); err != nil {
 		return err
 	}
-	changed := false
+	if len(current.Evidence) == 0 && raw != "{}" {
+		// 旧库没有提供方信息，不能把新到的来源倒推为历史来源。
+		current.record("", current.candidateFeatures)
+	}
+	changed := current.record(source, v)
 	if len(current.Actors) == 0 && len(v.Actors) > 0 {
 		current.Actors = v.Actors
 		changed = true

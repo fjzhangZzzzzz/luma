@@ -1670,6 +1670,30 @@ function candidateDetails(id){
    fields.lastElementChild.append(el('div','muted','仅发送原简介给已配置的翻译模型。'),translate)
   }
   body.replaceChildren(fields,scores)
+  const evidence=el('details','fieldSources'),lines=el('dl')
+  let differences=0
+  function add(label,source,value,conflict){
+   if(conflict)differences++
+   lines.append(el('dt','',label+' · '+(source||'来源未标注')+(conflict?' · 与当前值不同':'')),el('dd','',value))
+  }
+  for(const entry of data.evidence||[]){
+   for(const [key,label] of [['actors','演员'],['genres','题材'],['plot','简介']]){
+    const value=entry[key]
+    if(!value?.length)continue
+    const normalized=x=>Array.isArray(x)?JSON.stringify([...x].sort()):x
+    add(label,entry.source,Array.isArray(value)?value.join('、'):value,normalized(value)!==normalized(data[key]))
+   }
+   for(const r of entry.ratings||[]){
+    const cur=data.ratings?.find(x=>x.source.toLowerCase()===r.source.toLowerCase())
+    add('评分 · '+r.source,entry.source,r.score+' / 10 · '+(r.votes==null?'人数未知':r.votes+' 人'),
+     !cur||cur.score!==r.score||(r.votes!=null&&cur.votes!=null&&cur.votes!==r.votes))
+   }
+  }
+  if(lines.childElementCount){
+   evidence.append(el('summary','',differences?'资料来源 · '+differences+' 项差异':'资料来源'),lines)
+   if(data.evidenceTruncated)evidence.append(el('p','muted','仅保留前 8 份不同的资料记录。'))
+   body.append(evidence)
+  }
  }
  async function read(){
   if(!panel.open||loaded||busy)return
