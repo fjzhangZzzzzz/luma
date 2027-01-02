@@ -24,6 +24,9 @@ type planVersion struct {
 	Subtitles bool   `json:"subtitles"`
 }
 
+const belowQualityFloor = "没有达到画质要求的版本"
+const missingReference = "缺少来源引用"
+
 type planEntry struct {
 	Revision  string `json:"revision,omitempty"`
 	ID        int64  `json:"id"`
@@ -296,7 +299,7 @@ func choosePlan(q queueItem, versions []planVersion, counts map[string]int, exis
 	case exists:
 		p.Reason = "媒体库已有相同编号"
 	case len(versions) == 0:
-		p.Reason = "缺少来源引用"
+		p.Reason = missingReference
 	default:
 		var best planVersion
 		for _, v := range versions {
@@ -316,7 +319,7 @@ func choosePlan(q queueItem, versions []planVersion, counts map[string]int, exis
 			}
 		}
 		if best.SourceID == "" {
-			p.Reason = "没有达到画质要求的版本"
+			p.Reason = belowQualityFloor
 			return p
 		}
 		p.Blocked = false
