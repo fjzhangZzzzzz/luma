@@ -61,7 +61,7 @@ func advisorObject(d *json.Decoder, fields map[string]any) bool {
 	return e == nil && end == json.Delim('}')
 }
 
-func advisorCandidates(ctx context.Context, db *sql.DB, key string) ([]advisorCandidate, []int64, error) {
+func advisorCandidates(ctx context.Context, db *sql.DB, key string, selected ...int64) ([]advisorCandidate, []int64, error) {
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
 		return nil, nil, e
@@ -75,7 +75,18 @@ func advisorCandidates(ctx context.Context, db *sql.DB, key string) ([]advisorCa
 	for _, p := range plans {
 		choices[p.ID] = p
 	}
-	rows, e := tx.QueryContext(ctx, "SELECT id,code,title,height FROM candidates WHERE status='pending' ORDER BY id DESC LIMIT 12")
+	query := `SELECT c.id,c.code,c.title,c.height FROM candidates c
+ LEFT JOIN candidate_interest i ON i.candidate=c.id
+ WHERE c.status='pending' AND coalesce(i.choice,'')<>'skip'`
+	var args []any
+	if len(selected) > 0 {
+		query += " AND c.id IN (?" + strings.Repeat(",?", len(selected)-1) + ")"
+		for _, id := range selected {
+			args = append(args, id)
+		}
+	}
+	// Do not disclose the local ranking order to the model.
+	rows, e := tx.QueryContext(ctx, query+" ORDER BY c.id DESC LIMIT 12", args...)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -138,10 +149,25 @@ func registerAdvisor(mux *http.ServeMux, db *sql.DB, endpoint, model, key string
 		}
 		var confirm bool
 		var preference string
+		var selected []int64
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
-		if !advisorObject(d, map[string]any{"confirm": &confirm, "preference": &preference}) || !confirm || d.Decode(new(any)) != io.EOF || utf8.RuneCountInString(preference) > 160 || !advisorText(preference, key) {
+		if !advisorObject(d, map[string]any{"confirm": &confirm, "preference": &preference, "ids": &selected}) || !confirm || d.Decode(new(any)) != io.EOF || utf8.RuneCountInString(preference) > 160 || !advisorText(preference, key) {
 			w.WriteHeader(400)
 			return
+		}
+		if selected != nil {
+			if len(selected) == 0 || len(selected) > 12 {
+				w.WriteHeader(400)
+				return
+			}
+			seen := map[int64]bool{}
+			for _, id := range selected {
+				if id <= 0 || seen[id] {
+					w.WriteHeader(400)
+					return
+				}
+				seen[id] = true
+			}
 		}
 		select {
 		case busy <- struct{}{}:
@@ -152,12 +178,17 @@ func registerAdvisor(mux *http.ServeMux, db *sql.DB, endpoint, model, key string
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 		defer cancel()
-		options, ids, e := advisorCandidates(ctx, db, key)
+		options, ids, e := advisorCandidates(ctx, db, key, selected...)
 		if e != nil {
 			w.WriteHeader(500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		// A stale client selection must never fall back to different titles.
+		if selected != nil && len(selected) != len(ids) {
+			w.WriteHeader(409)
+			return
+		}
 		if len(ids) == 0 {
 			io.WriteString(w, "[]")
 			return

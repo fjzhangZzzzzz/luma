@@ -319,7 +319,8 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <input name="height" type="number" min="0" max="8640" placeholder="分辨率高度，如 1080" aria-label="分辨率高度">
 <button>添加候选</button></form>
 <form id="advise" hidden><label>本次偏好 <input maxlength="160" name="preference" placeholder="可选，例如偏好剧情片"></label>
-<p class="muted">确认后会向已配置的模型发送最近最多 12 条待审片名、分辨率和本次偏好。本次排序不发送演员、题材、评分或简介。</p>
+<p class="muted">确认后向已配置的模型发送当前筛选中前 12 条符合条件的待审片名、分辨率和本次偏好。排除没兴趣和版本受限的作品。不会发送演员、题材、评分或简介。</p>
+<details id="modelScope"><summary id="modelScopeCount">核对本次范围</summary><ol id="modelScopeList"></ol></details>
 <button id="modelRank" type="button">确认发送并排序</button><button type="button" id="localRank" hidden>恢复本地排序</button></form>
 <div id="discoveryBar" hidden><button type="button" id="refreshDiscovery">刷新候选与版本</button>
 <span id="discoveryStatus" class="muted" role="status"></span></div>
@@ -1171,27 +1172,52 @@ $('saveActors').onclick=async()=>{
  actorNames.disabled=$('saveActors').disabled=false
 }
 function clearAdvice(){
- adviceEpoch++;advice.clear();$('localRank').hidden=true;$('modelRank').disabled=false
+ adviceEpoch++;advice.clear();$('localRank').hidden=true;delete $('modelRank').dataset.busy;$('modelRank').disabled=false
 }
 $('advise').onsubmit=e=>e.preventDefault()
 $('localRank').onclick=()=>{clearAdvice();queueUpdate()}
+function advisorSelection(){
+ return Array.from($('decisions').children).filter(row=>!row.hidden&&row.dataset.advisorId).slice(0,12)
+}
+function updateAdvisorScope(){
+ if($('advise').hidden)return
+ const scope=advisorSelection()
+ $('modelScopeCount').textContent='核对本次范围 · '+scope.length+' 部'
+ $('modelScopeList').replaceChildren(...scope.map(row=>el('li','',row.dataset.advisorLabel)))
+ $('modelRank').disabled=!scope.length||$('modelRank').dataset.busy==='1'
+}
 $('modelRank').onclick=async()=>{
  const submit=$('modelRank')
  if($('advise').hidden||submit.disabled)return
+ const ids=advisorSelection().map(row=>Number(row.dataset.advisorId))
+ if(!ids.length)return
  const ticket=++adviceEpoch
+ const preference=new FormData($('advise')).get('preference')
+ const fallback=async message=>{
+  if(ticket!==adviceEpoch)return
+  if(advice.size){
+   advice.clear();$('localRank').hidden=true
+   await queueUpdate()
+  }
+  if(ticket===adviceEpoch)$('queueNote').textContent=message
+ }
+ submit.dataset.busy='1'
  submit.disabled=true
  $('queueNote').textContent='正在请求模型建议…'
  try{
-  const response=await fetch('/api/v1/advisor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true,preference:new FormData($('advise')).get('preference')})})
+  const response=await fetch('/api/v1/advisor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true,ids,preference})})
   if(ticket!==adviceEpoch)return
-  if(!response.ok){$('queueNote').textContent=response.status===429?'已达到模型请求上限，请稍后再试':'无法取得模型建议，仍可手动审核。';return}
+  if(!response.ok){await fallback(response.status===409?'候选状态已改变，未发送。请刷新并重新核对。':response.status===429?'已达到模型请求上限，请稍后再试':'无法取得模型建议，仍可手动审核。');return}
   const rows=await response.json()
   if(ticket!==adviceEpoch)return
+  if(ids.join()!==advisorSelection().map(row=>row.dataset.advisorId).join()||preference!==new FormData($('advise')).get('preference')){
+   await fallback('筛选范围或偏好已变化，本次建议未采用。');return
+  }
   advice=new Map(rows.map((row,index)=>[row.id,{...row,index}]))
   $('localRank').hidden=!advice.size
   await queueUpdate()
- }catch{if(ticket===adviceEpoch)$('queueNote').textContent='未取得模型建议，仍可手动审核。'}
- finally{if(ticket===adviceEpoch)submit.disabled=false}
+ }catch{await fallback('未取得模型建议，仍可手动审核。')}
+ finally{if(ticket===adviceEpoch){delete submit.dataset.busy;updateAdvisorScope()}}
 }
 let candidateCoversEnabled=false
 function addCandidateCover(row,id){
@@ -1484,6 +1510,7 @@ function filterReviews(){
   if(row.hidden)row.querySelector('video')?.pause()
   else n++
  }
+ if(!$('advise').hidden)updateAdvisorScope()
  const count=visibleRechecks().length
  const ready=byRating&&!invalid&&source&&score.value&&votes.value&&votes.valueAsNumber<=2147483647
  $('recheckRatings').disabled=checkingRatings||!ready||!count||count>200
@@ -1604,6 +1631,7 @@ async function queueUpdate(change,focusId){
   configureReviewFilters(local)
   $('matchedOnly').disabled=!available
   if(!available)$('matchedOnly').checked=false
+  if(advice.size&&[...advice.keys()].some(id=>!local?.has(id)||local.get(id).interest?.choice==='skip'||local.get(id).version?.blocked))clearAdvice()
   const order=advice.size?'模型优先 · 其余按本地顺序':local?'本地排序':'本地排序不可用 · 仍可手动审核'
   note.textContent=pending.length+' 部待审核'+(available?'（其中 '+matched+' 部有匹配版本）':'')+' · 共 '+rows.length+' 部 · '+order+(stagingOffline?' · 暂存目录不可用，请稍后刷新':'')
   if(pending.some(x=>local?.get(x.id)?.interest))note.textContent+='。'+interestHint
@@ -1617,6 +1645,10 @@ async function queueUpdate(change,focusId){
    const summary=x.status==='pending'?local?.get(x.id)?.summary:null
    const interest=x.status==='pending'?local?.get(x.id)?.interest:null
    if(interest)row.dataset.interest=interest.choice||'unmarked'
+   if(interest&&interest.choice!=='skip'&&!version?.blocked){
+    row.dataset.advisorId=x.id
+    row.dataset.advisorLabel=[x.code,x.title!==x.code?x.title:'',(version?.height||x.height)?(version?.height||x.height)+'p':''].filter(Boolean).join(' · ')
+   }
    if(candidateCoversEnabled)addCandidateCover(row,x.id)
    row.append(el('strong','',[x.code,x.title,state].filter(Boolean).join(' · ')),el('p','muted',reason))
    if(x.status==='pending'){
@@ -1715,6 +1747,7 @@ $('candidates').onclose=()=>{
  clearAdvice();reviewEpoch++
  for(const player of $('decisions').querySelectorAll('video'))player.pause()
  $('decisions').replaceChildren()
+ $('modelScopeList').replaceChildren();$('modelScope').open=false
  clearReviewFilters()
  configureReviewFilters(null)
 }

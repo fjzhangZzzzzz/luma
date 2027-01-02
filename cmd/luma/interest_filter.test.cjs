@@ -11,7 +11,7 @@ function page() {
         dataset:{interest,recheck:i>=4?'':String(i+1)}, querySelector:()=>null
     }))
     const reviewEvidence = new Map(rows.map((row,i)=>[row,[{source:'Test',score:i===3?6:8,votes:100}]]))
-    const controls = {decisions:{children:rows},matchedOnly:{checked:false},reviewRatings:{hidden:false},
+    const controls = {advise:{hidden:true},decisions:{children:rows},matchedOnly:{checked:false},reviewRatings:{hidden:false},
         recheckRatings:{},recheckNote:{},reviewCount:{}}
     for(const id of ['reviewInterest','reviewLane','reviewStage','reviewSearch','reviewSource','reviewScore','reviewVotes'])
         controls[id]={value:'',validity:{valid:true}}
