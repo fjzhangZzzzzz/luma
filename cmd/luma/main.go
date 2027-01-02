@@ -440,6 +440,7 @@ func main() {
 	secureHost := flag.String("https-host", "", "exact public HTTPS web authority")
 	cert := flag.String("tls-cert", "", "TLS certificate chain path")
 	keyFile := flag.String("tls-key", "", "TLS private key path")
+	candidateNFO := flag.String("candidate-nfo", "", "optional trusted local metadata directory for pending candidates")
 	xmlFeed := flag.String("discover-xml", "", "optional trusted RSS 2.0 or Atom candidate feed URL")
 	feedURL := flag.String("discover-url", "", "optional trusted candidate JSON subscription URL")
 	every := flag.Duration("discover-every", 0, "poll period (minimum 15m), default once at startup")
@@ -486,6 +487,17 @@ func main() {
 				}
 			}
 		}
+	}
+	if *candidateNFO != "" {
+		if *containerHTTP || *indexOnly {
+			log.Fatal("Candidate metadata requires loopback administration")
+		}
+		root, err := openStaging(*candidateNFO, *folder, *strmRoot, *nfo, *art, *catalogRoot, *stagePath)
+		if err != nil {
+			log.Fatal("Candidate metadata requires a separate local directory")
+		}
+		*candidateNFO = root.Name()
+		root.Close()
 	}
 	var coverRoot *os.Root
 	if *coverURL != "" && (!validDiscoveryURL(*coverURL) || *containerHTTP || *indexOnly) {
@@ -579,7 +591,7 @@ func main() {
 	if *xmlFeed != "" && !validDiscoveryURL(*xmlFeed) {
 		log.Fatal("Invalid RSS or Atom subscription")
 	}
-	if *every != 0 && ((*xmlFeed == "" && *feedURL == "" && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
+	if *every != 0 && ((*candidateNFO == "" && *xmlFeed == "" && *feedURL == "" && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
 		log.Fatal("Invalid subscription interval")
 	}
 	if *candidateLimit < 0 || *candidateLimit > 60 || (*candidateLimit > 0 && (*endpoint == "" || *containerHTTP)) {
@@ -741,7 +753,7 @@ func main() {
 		log.Fatal("Cannot load private import details")
 	}
 	var discovery *discoveryMonitor
-	if *xmlFeed != "" || *feedURL != "" || *versionsURL != "" || *feeds != "" || *versions != "" {
+	if *candidateNFO != "" || *xmlFeed != "" || *feedURL != "" || *versionsURL != "" || *feeds != "" || *versions != "" {
 		discovery = &discoveryMonitor{interval: *every, run: func(reload bool) []string {
 			failed := []string{}
 			if reload && *versions != "" && refreshLocalVersions(db, *versions) != nil {
@@ -760,6 +772,9 @@ func main() {
 			}
 			if err := discoverSyndication(context.Background(), db, *xmlFeed, rules...); err != nil {
 				failed = append(failed, discoveryFailure("syndication", err))
+			}
+			if *candidateNFO != "" && importCandidateNFO(db, *candidateNFO, rules...) != nil {
+				failed = append(failed, "candidateNFO")
 			}
 			if len(failed) > 0 {
 				log.Printf("Discovery refresh incomplete: %v", failed)
