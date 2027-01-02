@@ -77,7 +77,7 @@ test('已评价馆藏从想看直接续播，未匹配作品仅能查看候选',
   return node
  }
  const media={privateCode:'A',p:{rating:'like',t:30}}
- const ctx={items:[media],el,btn:(text,click)=>Object.assign(el('button','',text),{click}),
+ const ctx={items:[media],el,indexEvidence:()=>null,btn:(text,click)=>Object.assign(el('button','',text),{click}),
   seconds:String,detail:x=>events.push(['详情',x]),play:x=>events.push(['播放',x]),openReview:id=>events.push(['审核',id])}
  vm.runInNewContext(html.slice(html.indexOf('function wantedPreview('),html.indexOf('async function loadDiscoveryHome(')),ctx)
  const rows=['A','B'].map((code,id)=>({id,summary:{code},interest:{choice:'want'}}))
@@ -118,4 +118,17 @@ test('两栏同时加载时最近发现优先，共享剩余额度及失败状�
   assert.deepEqual(calls,success?[1,2]:[1])
   assert.equal(budget.remaining,0)
  }
+})
+
+test('索引线索仅展示整包标注，不计入单文件预算',()=>{
+ const lines=[]
+ const ctx={el(tag,cls,text){if(text)lines.push(text);return {append(){}}}}
+ vm.runInNewContext(html.slice(html.indexOf('function indexEvidence('),html.indexOf('function previewLimitsEditor(')),ctx)
+ const summary={code:'A',indexHints:[{height:1080,subtitleHint:true,packageBytes:4294967296}]}
+ ctx.indexEvidence(summary)
+ assert.ok(lines.some(x=>x.includes('1080p')&&x.includes('整包')&&x.includes('中文字幕')))
+ const plan=ctx.wantedPreview([{summary,interest:{choice:'want'}}],new Set())
+ assert.equal(plan.unknown,1)
+ assert.equal(plan.bytes,0)
+ assert.equal(ctx.previewBudget(plan.entries,{tasks:1,parallel:1,bytes:8589934592}).tasks,0)
 })

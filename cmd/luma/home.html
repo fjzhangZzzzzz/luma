@@ -869,6 +869,19 @@ async function showHomeAdvice(root,pending,ticket,budget){
   note.textContent=e.message==='429'?'本小时模型额度已用完，仍可查看本地推荐。':'模型建议暂不可用，仍可查看本地推荐。'
  }
 }
+function indexEvidence(summary){
+ const hints=summary?.indexHints
+ if(!hints?.length)return null
+ const box=el('details','indexEvidence')
+ box.append(el('summary','','索引线索 · '+hints.length+' 种标注，待核实'))
+ for(const hint of hints){
+  box.append(el('p','muted',[hint.height?'标题标注 '+hint.height+'p':'画质未知',
+   hint.subtitleHint?'标题提及中文字幕':'字幕未知',
+   hint.packageBytes?'整包 '+previewSize(hint.packageBytes):'整包大小未知'].join(' · ')))
+ }
+ box.append(el('small','muted','最多展示 8 种标注。整包大小不计入单文件额度，需核实版本后才能获取。'))
+ return box
+}
 function wantedPreview(all,owned){
  const rows=all.filter(x=>x.interest?.choice==='want')
  let bytes=0,unknown=0,existing=0
@@ -995,6 +1008,8 @@ function showWantedPreview(root,all,matches,expanded){
    row.append(watch,review)
    if(restore?.id===x.id)focus=restore.autoplay?watch:review
   }else row.append(btn('查看候选资料',()=>openReview(x.id)))
+  const evidence=indexEvidence(x.summary)
+  if(evidence)row.append(evidence)
   const outcome=el('small','muted')
   labels.push(outcome)
   row.append(outcome,cancel)
@@ -2248,6 +2263,8 @@ async function queueUpdate(change,focusId){
    row.append(el('strong','',[x.code,x.title,state].filter(Boolean).join(' · ')),el('p','muted',reason))
    if(x.status==='pending'){
     if(summary){
+     const evidence=indexEvidence(summary)
+     if(evidence)row.append(evidence)
      const tags=[summary.actors?.join('、'),summary.genres?.join('、')].filter(Boolean)
      if(tags.length)row.append(el('p','muted',tags.join(' · ')))
      const badges=el('div','reviewScores')

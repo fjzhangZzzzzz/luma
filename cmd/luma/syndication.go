@@ -44,6 +44,10 @@ func syndicationCandidate(title string, features candidateFeatures) (feedCandida
 
 // 只读取 RSS 条目或 Atom 条目下的直接文本子节点。
 func syndicationJSON(data []byte) ([]byte, error) {
+	return parseSyndication(data, nil)
+}
+
+func parseSyndication(data []byte, index func(feedCandidate, int64)) ([]byte, error) {
 	if len(data) > maxDiscoveryBytes || !utf8.Valid(data) {
 		return nil, errDiscovery
 	}
@@ -52,6 +56,17 @@ func syndicationJSON(data []byte) ([]byte, error) {
 	var stack []xml.Name
 	var root, channel, atom, skip bool
 	var count, entry int
+	var size int64
+	var seenSize bool
+	recordSize := func(s string) {
+		n, e := strconv.ParseInt(s, 10, 64)
+		if e != nil || n <= 0 || n > (1<<53)-1 || seenSize && n != size {
+			size = 0
+		} else {
+			size = n
+		}
+		seenSize = true
+	}
 	var field, title string
 	var text strings.Builder
 	var features candidateFeatures
@@ -79,6 +94,9 @@ func syndicationJSON(data []byte) ([]byte, error) {
 				}
 				root = true
 				atom = n == (xml.Name{Space: atomNS, Local: "feed"})
+				if index != nil && atom {
+					return nil, errDiscovery
+				}
 				if !atom && n != (xml.Name{Local: "rss"}) {
 					return nil, errDiscovery
 				}
@@ -97,6 +115,7 @@ func syndicationJSON(data []byte) ([]byte, error) {
 				}
 				entry = depth + 1
 				title = ""
+				size, seenSize = 0, false
 				features = candidateFeatures{}
 				continue
 			}
@@ -106,6 +125,23 @@ func syndicationJSON(data []byte) ([]byte, error) {
 			if depth > entry {
 				skip = true
 				continue
+			}
+			if index != nil && n.Local == "attr" && (n.Space == "http://torznab.com/schemas/2015/feed" || n.Space == "http://www.newznab.com/DTD/2010/feeds/attributes/") {
+				var key, value string
+				for _, a := range t.Attr {
+					if a.Name.Space != "" {
+						continue
+					}
+					switch a.Name.Local {
+					case "name":
+						key = a.Value
+					case "value":
+						value = a.Value
+					}
+				}
+				if key == "size" {
+					recordSize(value)
+				}
 			}
 			if n.Space != stack[0].Space {
 				continue
@@ -138,6 +174,12 @@ func syndicationJSON(data []byte) ([]byte, error) {
 		case xml.EndElement:
 			if entry > 0 && depth == entry+1 && field != "" {
 				s := strings.Join(strings.Fields(text.String()), " ")
+				if index != nil && field == "size" {
+					if skip {
+						s = ""
+					}
+					recordSize(s)
+				}
 				if !skip && feedPlain(s) && s != "" {
 					switch field {
 					case "title":
@@ -159,14 +201,18 @@ func syndicationJSON(data []byte) ([]byte, error) {
 			}
 			if entry > 0 && depth == entry {
 				if v, ok := syndicationCandidate(title, features); ok {
-					out = append(out, v)
+					if index != nil {
+						index(v, size)
+					} else {
+						out = append(out, v)
+					}
 				}
 				entry = 0
 			}
 			stack = stack[:depth-1]
 		}
 	}
-	if !root || !atom && !channel || len(stack) != 0 || count > 0 && len(out) == 0 {
+	if !root || !atom && !channel || len(stack) != 0 || index == nil && count > 0 && len(out) == 0 {
 		return nil, errDiscovery
 	}
 	return json.Marshal(out)
