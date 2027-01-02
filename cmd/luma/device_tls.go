@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"path"
+	"slices"
 	"strings"
 	"time"
 )
@@ -39,6 +40,12 @@ func deviceTLS(backend http.Handler, addr, allowed, certFile, keyFile string) (*
 	leaf, e := x509.ParseCertificate(cert.Certificate[0])
 	now := time.Now()
 	if e != nil || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) || leaf.VerifyHostname(bind.Addr().String()) != nil {
+		return nil, invalid
+	}
+	// Match the Android pinned-leaf verifier before accepting a listener.
+	if len(leaf.ExtKeyUsage)+len(leaf.UnknownExtKeyUsage) > 0 &&
+		!slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) &&
+		!slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny) {
 		return nil, invalid
 	}
 	permitted := func(remote string) bool {

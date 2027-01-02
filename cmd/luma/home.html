@@ -244,6 +244,7 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <div id="search" hidden><input id="q" type="search" placeholder="搜索片名、演员、题材或简介" aria-label="搜索"><button onclick="go('home')">取消</button></div>
 <main>
 <div id="warning" role="alert"></div>
+<button type="button" id="deviceExpiry" hidden style="color:#ffdb91;background:#49351e;margin:8px 0;white-space:normal"></button>
 <div id="toast" hidden role="status"><span id="notice"></span><button id="moreReason" hidden>补充原因</button><button id="undo">撤销</button><div id="quick" hidden></div></div>
 <div id="browse">
 <div class="bar" id="tools" hidden><h2 id="count"></h2>
@@ -377,6 +378,7 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <textarea readonly id="setupProfile" rows="3" style="width:100%;box-sizing:border-box"></textarea></label>
 <button type="button" id="copySetup">复制连接信息</button>
 <p class="muted" id="setupExpiry" role="status"></p>
+<p class="muted">更换设备证书后，请先核对新指纹，再在 Android 的「设备」中退出旧配对并重新连接。不要忽略证书错误。</p>
 </section>
 <p class="muted">输入手机或电视上的六位码。最多连接 8 台设备，有效期 30 天。</p>
 <fieldset id="pairFields">
@@ -1939,7 +1941,20 @@ async function devices(){
   }
  }catch{root.textContent='设备服务未启用'}
 }
-let setupRequest=0
+let setupRequest=0,deviceExpiryTimer
+function watchDeviceExpiry(seconds){
+ clearTimeout(deviceExpiryTimer)
+ const button=$('deviceExpiry')
+ button.hidden=true
+ if(!Number.isSafeInteger(seconds)||seconds<=0||$('setupPanel').hidden)return
+ const ms=seconds*1000-Date.now(),day=86400000
+ if(ms<=14*day){
+  button.textContent=(ms<=0?'设备证书已过期':('设备证书将在 '+Math.ceil(ms/day)+' 天内到期'))+' · 查看配对与更新说明'
+  button.hidden=false
+ }
+ if(ms>0)deviceExpiryTimer=setTimeout(()=>watchDeviceExpiry(seconds),Math.min(ms,3600000))
+}
+$('deviceExpiry').onclick=()=>{if(!$('pair').hidden)$('pair').click()}
 $('device').addEventListener('close',()=>{
  setupRequest++
  $('setupProfile').value=''
@@ -2176,6 +2191,7 @@ async function load(){
    candidateCoversEnabled=r.headers.get('X-Luma-Candidate-Covers')==='1'
    localCovers=r.headers.get('X-Luma-Local-Covers')==='1'
    $('setupPanel').hidden=r.headers.get('X-Luma-Device-Setup')!=='1'
+   watchDeviceExpiry(Number(r.headers.get('X-Luma-Device-Expires')))
    privateLibrary=r.headers.get('X-Luma-Private')==='1'
    dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
    libraryReceiver=r.headers.get('X-Luma-Receiver')

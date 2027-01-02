@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 )
 
 func deviceSetup(next http.Handler, secure *http.Server) http.Handler {
@@ -19,6 +20,7 @@ func deviceSetup(next http.Handler, secure *http.Server) http.Handler {
 		if r.URL.Path != "/api/v1/review/device-setup" {
 			if r.URL.Path == "/api/v1/library" && r.Method == "GET" && privateReview(r) {
 				w.Header().Set("X-Luma-Device-Setup", "1")
+				w.Header().Set("X-Luma-Device-Expires", strconv.FormatInt(leaf.NotAfter.Unix(), 10))
 			}
 			next.ServeHTTP(w, r)
 			return
