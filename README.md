@@ -320,7 +320,7 @@ Query each submitted job from the review dialog. Only its own stored task ID is
 queried. The progress display does not prove delivery. Refresh files to match
 the exact top-level name or a single file inside an identically named directory matching the accepted offline receipt. Optional `deliveredName` defaults to the planned
 target and must use the same extension. Other nested and multi-file deliveries
-require operator review. Luma neither renames nor imports cloud deliveries.
+require operator review. Luma never renames the cloud source.
 Keep the same staging origin and path across restarts. This mode excludes
 webhook dispatch and the local verified receiver. Tested against a simulated
 API. Live provider behavior still requires a scoped trial.
@@ -350,12 +350,12 @@ credential or signed URL. A change to size or modification time invalidates
 previous decisions. Use a trusted receiver that publishes complete files
 atomically and changes the timestamp on replacement. Do not reuse a name with
 the same size and timestamp. Listing failures leave the review queue available.
-Cloud staging never copies files or changes cloud contents.
+Cloud staging never changes cloud contents. With local import enabled, a confirmed copy reads a full signed stream, checks its declared byte count and rechecks the remote identity before local publication.
 
 To opt into copying a kept delivery into a trusted local library, combine
 `-local DIRECTORY -local-rescan -staging DIRECTORY` with
 `-staging-import-max-bytes 10737418240` (example limit of 10 GiB per file).
-The default is zero, which disables writes. Use a stable private destination
+For cloud delivery replace `-staging DIRECTORY` with the read-only OpenList options above. The default is zero, which disables writes. Use a stable private destination
 directory on a filesystem supporting hard links. Only Luma should write it.
 The loopback operator confirms the exact target and family visibility separately.
 Luma checks the decision again after copying and publishes the complete private
