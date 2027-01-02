@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -58,7 +59,7 @@ func TestStagingImport(t *testing.T) {
 				check(library, "abcdef")
 				return scenario != "refresh failed"
 			}
-			normal := stagingImport(mux, db, stage, library, 6, refresh)
+			normal := stagingImport(mux, db, &previewSource{root: stage}, library, 6, refresh)
 			post := func(handler http.Handler, route, body string, remote bool, want int) {
 				t.Helper()
 				const origin = "http://127.0.0.1:18096"
@@ -90,7 +91,7 @@ func TestStagingImport(t *testing.T) {
 			post(normal, "import", body(2, target, false), false, 400)
 			post(normal, "import", body(2, "../escape.mkv", true), false, 400)
 			post(normal, "import", body(1, target, true), false, 409)
-			limited := stagingImport(mux, db, stage, library, 5, refresh)
+			limited := stagingImport(mux, db, &previewSource{root: stage}, library, 5, refresh)
 			post(limited, "import", valid, false, 413)
 			empty := func() {
 				t.Helper()
@@ -193,6 +194,81 @@ func TestStagingImport(t *testing.T) {
 			err := db.QueryRow("SELECT decision,version FROM preview_decisions WHERE candidate=1 AND media_id=?", id).Scan(&action, &version)
 			if err != nil || action != "keep" || version != 2 {
 				t.Fatalf("decision %q v%d (%v)", action, version, err)
+			}
+		})
+	}
+}
+
+func TestCloudStagedCopy(t *testing.T) {
+	for _, scenario := range []string{"changed", "truncated", "ok"} {
+		t.Run(scenario, func(t *testing.T) {
+			db, _ := setupDispatch(t, filepath.Join(t.TempDir(), "db.sqlite"), "")
+			if _, err := db.Exec("UPDATE candidates SET status='approved'"); err != nil {
+				t.Fatal(err)
+			}
+			var copied atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/fs/list":
+					if r.Header.Get("Authorization") != "test" {
+						t.Error("missing list identity")
+					}
+					second := 0
+					if copied.Load() && scenario == "changed" {
+						second = 1
+					}
+					fmt.Fprintf(w, `{"code":200,"data":{"total":1,"content":[{"name":"Original.mkv","size":6,"modified":"2026-01-01T00:00:0%dZ","sign":"short"}]}}`, second)
+				case "/p/incoming/Original.mkv":
+					if r.Header.Get("Authorization") != "" || r.URL.Query().Get("sign") != "short" {
+						t.Error("invalid stream identity")
+					}
+					copied.Store(true)
+					if scenario == "truncated" {
+						fmt.Fprint(w, "abc")
+						return
+					}
+					fmt.Fprint(w, "abcdef")
+				default:
+					t.Error("unexpected route")
+				}
+			}))
+			defer srv.Close()
+			s := &previewSource{base: srv.URL, dir: "/incoming", token: "test"}
+			req := dispatchRequest{ID: 1, Confirm: true, dispatchPayload: dispatchPayload{SourceID: "opaque_1", Target: "TEST-1.mkv"}}
+			if reserveDispatch(db, req, rand.Text()) != 0 || !acceptWithReceipt(db, 1, s.scope(), "job", "Original.mkv") {
+				t.Fatal("receipt")
+			}
+			files, e := s.snapshot(t.Context(), db, 1)
+			if e != nil {
+				t.Fatal(e)
+			}
+			id := files["Original.mkv"].ID
+			if _, e = db.Exec("INSERT INTO preview_decisions VALUES(1,?,'keep',1)", id); e != nil {
+				t.Fatal(e)
+			}
+			library, e := os.OpenRoot(t.TempDir())
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer library.Close()
+			v := stagedCopy{1, 1, id, "TEST-1.mkv"}
+			if v.publish(t.Context(), db, s, library, 5) != 413 || copied.Load() {
+				t.Fatal("quota")
+			}
+			code := v.publish(t.Context(), db, s, library, 6)
+			if code != map[string]int{"ok": 204, "changed": 409, "truncated": 502}[scenario] {
+				t.Fatal(code)
+			}
+			if scenario == "ok" {
+				b, e := os.ReadFile(filepath.Join(library.Name(), v.target))
+				if e != nil || string(b) != "abcdef" {
+					t.Fatal("copy")
+				}
+				if v.publish(t.Context(), db, s, library, 6) != 409 {
+					t.Fatal("replay")
+				}
+			} else if entries, e := os.ReadDir(library.Name()); e != nil || len(entries) > 0 {
+				t.Fatal("partial output")
 			}
 		})
 	}

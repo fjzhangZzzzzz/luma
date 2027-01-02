@@ -33,7 +33,7 @@ func (s *previewSource) valid(base, dir string) bool {
 }
 
 // Snapshots are request-scoped. Signed playback links never enter SQLite or JSON.
-func (s *previewSource) snapshot(ctx context.Context, db *sql.DB, candidate int64) (map[string]item, error) {
+func (s *previewSource) snapshot(ctx context.Context, db *sql.DB, candidate int64, observe ...func(string, string, int64)) (map[string]item, error) {
 	if s == nil || s.root != nil {
 		return nil, nil
 	}
@@ -45,7 +45,7 @@ func (s *previewSource) snapshot(ctx context.Context, db *sql.DB, candidate int6
 			dirs[name] = true
 		}
 		return nil
-	}, true, nil)
+	}, true, nil, observe...)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (s *previewSource) snapshot(ctx context.Context, db *sql.DB, candidate int6
 	}
 	for _, name := range names {
 		seen := map[string]bool{}
-		children, err := remoteListing(ctx, s.base, s.dir+"/"+name, s.token, nil, true, seen)
+		children, err := remoteListing(ctx, s.base, s.dir+"/"+name, s.token, nil, true, seen, observe...)
 		if err != nil {
 			return result, err
 		}

@@ -238,7 +238,7 @@ func remotePage(base, dir, token string, onDir func(string) error) ([]item, erro
 	return remoteListing(context.Background(), base, dir, token, onDir, false, nil)
 }
 
-func remoteListing(parent context.Context, base, dir, token string, onDir func(string) error, staging bool, seen map[string]bool) ([]item, error) {
+func remoteListing(parent context.Context, base, dir, token string, onDir func(string) error, staging bool, seen map[string]bool, observe ...func(string, string, int64)) ([]item, error) {
 	u, e := url.Parse(base)
 	if e != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "127.0.0.1")) || !strings.HasPrefix(dir, "/") || path.Clean(dir) != dir {
 		return nil, unavailable
@@ -304,6 +304,9 @@ func remoteListing(parent context.Context, base, dir, token string, onDir func(s
 			stream := url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/p" + path.Join(dir, f.Name)}
 			if f.Sign != "" {
 				stream.RawQuery = url.Values{"sign": {f.Sign}}.Encode()
+			}
+			for _, fn := range observe {
+				fn(id, stream.String(), f.Size)
 			}
 			out = append(out, item{metadata{}, nil, f.Name, "OpenList", id, func(w http.ResponseWriter, r *http.Request) {
 				q, e := http.NewRequestWithContext(r.Context(), r.Method, stream.String(), nil)
@@ -525,7 +528,7 @@ func main() {
 		defer root.Close()
 		coverRoot = root
 	}
-	if *importLimit < 0 || (*importLimit > 0 && (!*localRescan || *stagePath == "")) {
+	if *importLimit < 0 || (*importLimit > 0 && (!*localRescan || (*stagePath == "" && *stageBase == ""))) {
 		log.Fatal("Staged import requires staging and local rescan")
 	}
 	var previews *previewSource
@@ -955,7 +958,7 @@ func main() {
 		if *localRescan {
 			handler = localRefresh(handler, refresh)
 			if *importLimit > 0 {
-				handler = stagingImport(handler, db, stage, localRoot, *importLimit, refresh)
+				handler = stagingImport(handler, db, previews, localRoot, *importLimit, refresh)
 			}
 		}
 	}
