@@ -15,6 +15,8 @@
 
 优先复用 [JavMaster 的高评榜缓存](https://github.com/evolutionXMR/javmaster/blob/f151fe99716c1ccd2cfb54b10e0159a4ac0ee2f0/most_wanted.py)。已有该服务时，私有库用 `-javmaster-chart` 指向只读的 `javlibrary_best_rated.json` 绝对路径，替代 `-best-rated`。只接收最近一天的公开榜单，按原顺序选取首个有效作品预览，名次不作为数值评分。JavMaster 需要自行刷新缓存。JAVBus 复用上述本机 API，仍依赖站点可访问。
 
+同时开启公开索引 `-public-version-hints` 和 JAVBus 模块时，以本轮公开编号和一致的资源标识核对至多三份种子元数据。只访问固定公开索引，不加入下载网络。预览分别显示目录包总量、唯一匹配的视频字节数、多视频冲突和字幕文件数。仅有标题或高清标签仍不足以自动交付。
+
 公开新作可独立启用 `-javbus-module`，传入可信的 [JavBus API 2.1.6](https://github.com/ovnrain/javbus-api/tree/490754db05ebb8a8c0cd8624ee84656e5c423166) 编译产物 `dist/javbus-parser.js` 绝对路径。需要 Node.js、上游依赖及编译产物。Luma 每次启动和间隔至少 12 小时的发现刷新会调用模块，读取首屏和首个符合编号条件的作品详情与版本。不会启动额外 HTTP 服务。只保存公开候选，版本摘要保留在当前进程，未核实的标签不用于自动交付。这个来源没有评分，独立于高评榜，与本机 JAVBus API 预览二选一。
 
 私有库启用 `-best-rated` 后在发现刷新时读取 JAVLibrary 最高评价页，进程内两次请求至少间隔 12 小时。可选 `-javbus-preview http://127.0.0.1:端口` 直接关联首条评分作品的版本，只在独立预览模式可用。网页受限时可用浏览器已保存的公开页面运行 `luma chart-preview 榜单.html html:详情.html 草案.json`，仅提取榜内唯一作品的可核对磁力链接，未渲染版本列表时不会生成草案。

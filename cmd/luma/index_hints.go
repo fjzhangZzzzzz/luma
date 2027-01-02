@@ -60,7 +60,7 @@ func readHints(tx *sql.Tx) (map[string][]indexHint, error) {
 	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='index_hints')").Scan(&present); err != nil || !present {
 		return nil, err
 	}
-	rows, err := tx.Query("SELECT code,height,subtitles,package_bytes,approx,source,checked,videos,video_bytes,captions FROM temp.index_hints WHERE source='' OR checked>unixepoch()-604800 ORDER BY code,height DESC,subtitles DESC,package_bytes")
+	rows, err := tx.Query("SELECT code,height,subtitles,package_bytes,approx,source,checked,videos,video_bytes,captions FROM temp.index_hints WHERE source='' OR checked>unixepoch()-604800 ORDER BY code,video_bytes>0 DESC,videos>0 DESC,height DESC,subtitles DESC,package_bytes")
 	if err != nil {
 		return nil, err
 	}

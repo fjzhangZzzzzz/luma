@@ -36,7 +36,7 @@ func TestIndexFileEvidence(t *testing.T) {
 		hash := fmt.Sprintf("%x", sha1.Sum(raw))
 		data := append(append([]byte("d4:info"), raw...), 'e')
 		v, err := inspectIndexFiles(data, hash, "DEMO-123")
-		if err != nil || v.Videos != test.videos || v.Captions != test.subs || v.VideoBytes != test.size {
+		if v.packageSize != int64(len(test.names))*4294967296 || v.directory != (len(test.names) > 1) || err != nil || v.Videos != test.videos || v.Captions != test.subs || v.VideoBytes != test.size {
 			t.Fatal(v, err)
 		}
 		if _, err = inspectIndexFiles(data, strings.Repeat("0", 40), "DEMO-123"); err == nil {
@@ -46,6 +46,18 @@ func TestIndexFileEvidence(t *testing.T) {
 	for _, bad := range []string{"http://sukebei.nyaa.si/download/1.torrent", "https://sukebei.nyaa.si/download/1.torrent?key=2", "https://sukebei.nyaa.si.invalid/download/1.torrent"} {
 		if publicMetaURL.MatchString(bad) {
 			t.Fatal("不应访问非固定来源")
+		}
+	}
+}
+
+func TestSharedRecords(t *testing.T) {
+	hash := strings.Repeat("ab", 20)
+	row := busRow{Title: "TEST-123", Link: "magnet:?xt=urn:btih:" + hash}
+	doc := `<rss xmlns:nyaa="https://sukebei.nyaa.si/xmlns/nyaa"><channel><item><title>TEST-123 1080p</title><link>https://sukebei.nyaa.si/download/123.torrent</link><nyaa:infoHash>` + hash + `</nyaa:infoHash></item></channel></rss>`
+	for i, data := range []string{doc, strings.Replace(doc, hash, strings.Repeat("cd", 20), 1), strings.Replace(doc, "TEST-123", "TEST-456", 1), strings.Replace(doc, ".si/", ".si.invalid/", 2)} {
+		entries, e := sharedRecords([]byte(data), "TEST-123", []busRow{row})
+		if e != nil || (len(entries) == 1) != (i == 0) {
+			t.Fatal(i, e)
 		}
 	}
 }
