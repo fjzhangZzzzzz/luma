@@ -419,8 +419,8 @@ display, ranking and rules. It never guesses the scale from a low score.
 An absent vote count is unknown. Zero means a known
 count of zero. By default, ratings alone do not grant a quality exception.
 
-For existing pending items, choose one trusted rating source and enter both
-minimums in local Web review. The 720p recheck button counts only visible
+For existing pending items, choose a trusted rating source and enter the minimum
+score in local Web review. Optionally require a minimum vote count. The 720p recheck button counts only visible
 non-classics with a recorded height of 720–1079 and no prior qualification.
 Confirmation permanently marks up to 200 matches as rating-qualified in
 one transaction. A stale status or failed threshold cancels the batch.
@@ -430,9 +430,9 @@ previous qualifications. Version matching still checks the actual source.
 
 To allow 720p when a trusted feed first supplies qualifying ratings, pass
 `-rating-rule Survey:8.2:50 -rating-rule Panel:9:100` (example thresholds).
-Each rule requires a source, a minimum score and a minimum vote count.
+Each rule requires a source, a minimum score and a vote policy. Use `Survey:8.2:any` to explicitly accept scores without vote counts, or leave the Web minimum votes field blank.
 One source must meet both inclusive thresholds. Source names ignore case.
-Missing counts never qualify. A feed supplies its own source labels, so
+Missing counts never qualify under a numeric minimum, even zero. A feed supplies its own source labels, so
 configure only trusted inputs. While rules are enabled, the feed's
 `qualified` flag is ignored. Explicit manual entries and classic status
 remain available. The 720p floor still applies.
