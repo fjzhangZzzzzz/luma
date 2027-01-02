@@ -264,6 +264,11 @@ const titleConflictReason = "发行方标题不同，作品身份待核"
 // 待处理预览与最终派发决策共用同一套选择逻辑。
 // 只有 readPlanTx 向派发流程返回可执行的计划。
 func plansForStatus(tx *sql.Tx, status string) ([]planEntry, error) {
+	return candidatePlans(tx, status, 0)
+}
+
+// 周榜临时版本没有静态清单，仍须检查已入库作品和身份冲突。
+func candidatePlans(tx *sql.Tx, status string, weeklyID int64) ([]planEntry, error) {
 	var e error
 	versions := map[string][]planVersion{}
 	counts := map[string]int{}
@@ -328,7 +333,7 @@ func plansForStatus(tx *sql.Tx, status string) ([]planEntry, error) {
 			return nil, e
 		}
 		// 未配置版本来源时仅展示已知身份冲突，不改变其他候选的排序。
-		if status == "pending" && !present && !conflict {
+		if status == "pending" && !present && !conflict && q.ID != weeklyID {
 			continue
 		}
 		entry := choosePlan(q, versions[q.Code], counts, existing[q.Code])

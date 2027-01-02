@@ -161,14 +161,46 @@ func weeklyVersions(next http.Handler, db *sql.DB, module string, check bool, sc
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if x != nil {
+			reason, err := weeklyBlock(tx, id, code)
+			if err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			if reason != "" {
+				choices = nil
+			}
 			for _, o := range choices {
 				offers[o.Token] = o
 			}
-			json.NewEncoder(w).Encode(map[string]any{"hints": hints[code], "offers": choices})
+			json.NewEncoder(w).Encode(map[string]any{"hints": hints[code], "offers": choices, "blocked": reason})
 			return
 		}
 		json.NewEncoder(w).Encode(hints[code])
 	})
+}
+
+func weeklyBlock(tx *sql.Tx, id int64, code string) (string, error) {
+	plans, err := candidatePlans(tx, "pending", id)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range plans {
+		if p.ID != id || p.Code != code {
+			continue
+		}
+		if p.Reason != missingReference {
+			return p.Reason, nil
+		}
+		var skip bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM candidate_interest WHERE candidate=? AND choice='skip')", id).Scan(&skip); err != nil {
+			return "", err
+		}
+		if skip {
+			return "已跳过，不提交下载", nil
+		}
+		return "", nil
+	}
+	return "候选状态已变化，请刷新", nil
 }
 
 // 只在本次进程保存核对过的来源，浏览器不能自选磁力地址或改写大小。
