@@ -324,7 +324,7 @@ func (b offlineBudget) check(tx *sql.Tx, id, size int64, at time.Time) int {
 	}
 	start := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, at.Location()).UnixMilli()
 	rows, err := tx.Query(`SELECT coalesce((SELECT min(e.at) FROM candidate_events e WHERE e.candidate=d.candidate AND e.action='dispatch-unknown'),d.at),
- coalesce(z.expected,0),d.status='unknown' OR NOT EXISTS(SELECT 1 FROM preview_decisions p WHERE p.candidate=d.candidate)
+ coalesce(z.expected,0),d.status='unknown' OR (NOT EXISTS(SELECT 1 FROM preview_decisions p WHERE p.candidate=d.candidate) AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=d.candidate AND e.action='staged-import'))
  FROM dispatch_outbox d LEFT JOIN offline_sizes z USING(candidate)
  WHERE d.request_id LIKE 'openlist115:%' AND d.candidate<>?`, id)
 	if err != nil {

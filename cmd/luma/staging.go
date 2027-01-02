@@ -111,14 +111,16 @@ func (s *previewSource) checkedSnapshot(ctx context.Context, db *sql.DB, candida
 		if !packaged {
 			folder = name
 		}
-		var total int64
+		var total, clips int64
 		valid := true
 		children, err := remoteEntries(ctx, s.base, s.dir+"/"+folder, s.token, nil, true, false, seen, func(child string, size int64, dir bool) {
 			if dir || !validRemoteSegment(child) || size < 0 || size > (1<<53-1)-total {
 				valid = false
 				return
 			}
-			if child != name && !packageAttachment(child) {
+			if child != name && promotionalClip(child, size) {
+				clips += size
+			} else if child != name && !packageAttachment(child) {
 				valid = false
 			}
 			total += size
@@ -126,7 +128,16 @@ func (s *previewSource) checkedSnapshot(ctx context.Context, db *sql.DB, candida
 		if err != nil {
 			return nil, err
 		}
-		if packaged && (!valid || total != totals[name] || len(children) != 1 || children[0].Name != name) {
+		if packaged && clips > 0 {
+			var main []item
+			for _, child := range children {
+				if child.Name == name {
+					main = append(main, child)
+				}
+			}
+			children = main
+		}
+		if packaged && (!valid || clips > expected[name]/20 || total != totals[name] || len(children) != 1 || children[0].Name != name) {
 			if mismatches != nil {
 				mismatches[name] = true
 			}
@@ -289,6 +300,18 @@ func serveStagedFile(w http.ResponseWriter, r *http.Request, db *sql.DB, source 
 		w.Header().Set("Content-Type", "video/quicktime")
 	}
 	http.ServeContent(w, r, name, info.ModTime(), f)
+}
+
+// 只排除名称明确且占比很低的附带短片。识别结果不授予删除权限。
+func promotionalClip(name string, size int64) bool {
+	if !video(name) || size <= 0 || size > 64<<20 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name))) {
+	case "sample", "trailer", "promo", "promotion", "广告", "推广", "样片", "预告片":
+		return true
+	}
+	return false
 }
 
 func packageAttachment(name string) bool {

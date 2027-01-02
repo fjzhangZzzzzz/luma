@@ -99,6 +99,7 @@ func applyCatalog(items []item, root string, private bool) error {
 		if private {
 			// 伴随文件只描述已有文件，不能作为批准或获取记录。
 			m.PrivateRatings = row.Ratings
+			m.PrivateCode = privateCloudCode(x.Source, x.Name)
 		}
 		m.movieKeys = row.MovieKeys
 		m.Series, m.Season, m.Episode = row.Series, row.Season, row.Episode

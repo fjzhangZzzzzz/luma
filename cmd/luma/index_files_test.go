@@ -75,3 +75,25 @@ func TestSharedRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestPackageWithShortClip(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		bytes int64
+		ok    bool
+	}{
+		{"sample.mp4", 10 << 20, true}, {"广告.mp4", 5 << 20, true}, {"other.mp4", 2 << 20, false}, {"sample.mp4", 60 << 20, false}, {"DEMO-123-CD2.mp4", 1 << 20, false},
+	} {
+		files := []map[string]any{{"length": tc.bytes, "path": []string{tc.name}}, {"length": int64(1 << 30), "path": []string{"DEMO-123.mp4"}}, {"length": 100, "path": []string{"DEMO-123.zh.srt"}}}
+		raw, e := bencode.Marshal(map[string]any{"name": "folder", "files": files})
+		if e != nil {
+			t.Fatal(e)
+		}
+		hash := fmt.Sprintf("%x", sha1.Sum(raw))
+		v, e := inspectIndexFiles(append(append([]byte("d4:info"), raw...), 'e'), hash, "DEMO-123")
+		_, ok := packagePreview("DEMO-123", hash, v)
+		if e != nil || ok != tc.ok || v.Videos != 2 || v.Captions != 1 || v.packageSize != (1<<30)+tc.bytes+100 {
+			t.Fatal(tc, e, v)
+		}
+	}
+}
