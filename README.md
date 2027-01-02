@@ -195,7 +195,9 @@ Web and paired Android clients request `GET /api/v1/recommendations`. Ranking ru
 
 For optional review on the loopback Web UI, set `-advisor-url` to a local chat completions endpoint and specify `-advisor-model`. Supply a key through `LUMA_ADVISOR_KEY` only when required. HTTPS endpoints require explicit `-allow-remote-advisor`. Leave these options unset for offline use.
 
-Each confirmed request can disclose up to 12 pending titles, their resolution, positional indexes and your preference text to the configured provider. Web review selects the first 12 eligible pending rows matching the current filters. It excludes skipped and blocked items. A stale selection fails without substituting other titles. The provider receives neither internal IDs nor local display order. Requests without an explicit selection retain the legacy latest-first limit and exclude skipped candidates. With a version inventory, Luma uses the selected resolution. Titles may identify your interests. The server caches results in SQLite and limits new requests to six per hour. The advisor caps completions at 1,200 tokens and uses `max_completion_tokens` for GPT-5 and later numbered GPT models and numbered o-series models. It does not retry rejected requests automatically. Advice cannot approve, download or rename media. Review the queue manually before dispatch.
+With `-advisor-excerpts`, a title that is empty after filtering can be replaced with up to 100 characters of the synopsis. Luma removes exact cast-name matches and the catalog code, but excerpts may still identify people or works. This option defaults to off.
+
+Each ranking request can disclose up to 12 pending titles, their resolution, positional indexes and your preference text to the configured provider. Web review selects the first 12 eligible pending rows matching the current filters. It excludes skipped and blocked items. A stale selection fails without substituting other titles. The provider receives neither internal IDs nor local display order. Requests without an explicit selection retain the legacy latest-first limit and exclude skipped candidates. With a version inventory, Luma uses the selected resolution. Titles may identify your interests. The server caches results in SQLite and limits new requests to six per hour. The advisor caps completions at 1,200 tokens and uses `max_completion_tokens` for GPT-5 and later numbered GPT models and numbered o-series models. It does not retry rejected requests automatically. Advice cannot approve, download or rename media. Review the queue manually before dispatch.
 
 ### After preview
 
@@ -440,7 +442,7 @@ Candidate translation is disabled by default. To offer it on the local review
 page, configure the translation endpoint and model above and add
 `-candidate-translation-hourly 6`. The limit accepts 1–60 new attempts per
 rolling hour, including failed calls. HTTPS requires `-allow-remote-translation`.
-Each new translation needs a click and confirmation. Only the synopsis is
+Click Translate to send a synopsis immediately. Only the synopsis is
 sent as user content. Opening details does not call the provider. The original
 and cached translation remain separate. Protect the local database and its
 backups, which can contain both.
