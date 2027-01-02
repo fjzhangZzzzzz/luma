@@ -130,7 +130,8 @@ func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchR
 func (s *previewSource) offlineRequest(ctx context.Context, link, writeToken string) (*http.Request, error) {
 	body, _ := json.Marshal(map[string]any{
 		"path": s.dir, "urls": []string{link},
-		"tool": "115 Open", "delete_policy": "delete_never",
+		// 支持此扩展的接收端仍可轮询状态，但不得自动重新提交任务。
+		"tool": "115 Open", "delete_policy": "delete_never", "no_auto_retry": true,
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base+"/api/fs/add_offline_download", bytes.NewReader(body))
 	if err != nil {
