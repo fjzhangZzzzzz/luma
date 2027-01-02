@@ -27,6 +27,9 @@ func stagingImport(next http.Handler, db *sql.DB, source *previewSource, library
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/staging/import" {
 			if r.URL.Path == "/api/v1/library" && localAdminRequest(r) {
+				if source.scraper != nil {
+					w.Header().Set("X-Luma-Staging-Scraper", "Javinizer")
+				}
 				w.Header().Set("X-Luma-Staging-Import", "1")
 			}
 			next.ServeHTTP(w, r)
@@ -76,6 +79,10 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, source *previewSour
 			return 409
 		}
 		return 500
+	}
+	// 115 可能在下载过程中预先显示完整大小，因此必须同时核对回执和文件。
+	if source.completed != nil && !source.completed(ctx, db, v.id) {
+		return http.StatusPreconditionFailed
 	}
 	if _, err := library.Lstat(v.target); !errors.Is(err, os.ErrNotExist) {
 		return 409

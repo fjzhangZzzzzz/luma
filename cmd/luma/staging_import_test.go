@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -277,6 +279,11 @@ func TestCloudStagedCopy(t *testing.T) {
 			}
 			defer library.Close()
 			v := stagedCopy{1, 1, id, "TEST-123.mkv"}
+			s.completed = func(context.Context, *sql.DB, int64) bool { return false }
+			if status := v.publish(t.Context(), db, s, library, 6); status != 412 || copied.Load() {
+				t.Fatal("未完成任务不允许读取正片", status)
+			}
+			s.completed = func(_ context.Context, _ *sql.DB, candidate int64) bool { return candidate == 1 }
 			if v.publish(t.Context(), db, s, library, 5) != 413 || copied.Load() {
 				t.Fatal("quota")
 			}

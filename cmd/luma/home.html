@@ -1528,7 +1528,7 @@ document.addEventListener('keydown',e=>{
   else if(page==='search')go('home')
  }
 })
-let privateLibrary=false,compatible=false,dispatchEnabled=false,libraryReceiver=null,stagingImportEnabled=false
+let privateLibrary=false,compatible=false,dispatchEnabled=false,libraryReceiver=null,stagingImportEnabled=false,stagingScraper=false
 let playbackEpoch=0,shelfEpoch=0,frameEpoch=-1
 async function fetchCheckpoints(){
  const response=await fetch('/api/v1/state',{cache:'no-store',signal:AbortSignal.timeout(5000)})
@@ -2175,10 +2175,10 @@ function decisionPanel(record,staged=false){
  }
  if(staged&&stagingImportEnabled&&media.decision==='keep'&&!record.mediaId&&!record.ambiguous){
   const targetLabel=privateLibrary?'本机私有库':'家庭媒体库'
-  const importButton=btn('复制到'+targetLabel,async()=>{
+  const importButton=btn((stagingScraper?'刮削并复制到':'复制到')+targetLabel,async()=>{
    if(importButton.disabled||!confirm('确认将「'+record.target+'」复制到'+targetLabel+'？'+(privateLibrary?'仅限本机访问。':'入库后家人可见。')+'将保留暂存源文件，不覆盖已有文件。'))return
    for(const b of controls)b.disabled=true
-   status.textContent='正在复制到'+targetLabel+'…'
+   status.textContent=stagingScraper?'正在核对完成回执、用 Javinizer 刮削并复制到'+targetLabel+'…':'正在复制到'+targetLabel+'…'
    try{
     const response=await fetch('/api/v1/staging/import',{
      method:'POST',headers:{'Content-Type':'application/json'},redirect:'error',
@@ -2187,6 +2187,7 @@ function decisionPanel(record,staged=false){
     if(response.status===204){location.reload();return}
     if(response.status===202)status.textContent='文件已复制，请手动重新扫描媒体库，无需再次复制。'
     else if(response.status===409)status.textContent='目标文件冲突或记录已更新，未覆盖已有文件。请重新加载审核列表核对。'
+    else if(response.status===412)status.textContent='暂未确认下载完成，未复制。请先查询 115 进度。'
     else if(response.status===424)status.textContent='Javinizer 刮削失败或资料与番号不符，未复制视频。请检查来源后重试。'
     else if(response.status===422)status.textContent='文件摘要与受理记录不符，未入库。请核对暂存文件和来源。'
     else if(response.status===413)status.textContent='文件过大，超出导入限制。'
@@ -2996,7 +2997,7 @@ async function load(){
    dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
    libraryReceiver=r.headers.get('X-Luma-Receiver')
   }
-  if(url==='/api/v1/library')stagingImportEnabled=r.headers.get('X-Luma-Staging-Import')==='1'
+  if(url==='/api/v1/library'){stagingImportEnabled=r.headers.get('X-Luma-Staging-Import')==='1';stagingScraper=r.headers.get('X-Luma-Staging-Scraper')==='Javinizer'}
   if(url==='/api/v1/library')canProbeAudio=r.headers.get('X-Luma-Audio-Tracks')==='1'
   if(url==='/api/v1/library')compatible=r.headers.get('X-Luma-Compatible')==='1'
   return r.json()
