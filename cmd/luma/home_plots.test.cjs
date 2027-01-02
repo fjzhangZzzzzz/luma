@@ -177,3 +177,12 @@ test('改评和撤销同时写入原因，首次评价保留预选原因',()=>{
  ctx.change(x,'dislike')
  assert.deepEqual(saved,[['rating','dislike','quality'],['rating','like',''],['rating','dislike','quality'],['rating','','']])
 })
+
+test('新增预演排除历史和已有作品，历史想看不占首批额度',()=>{
+ const ctx={}
+ vm.runInNewContext(html.slice(html.indexOf('function previewBudget('),html.indexOf('function previewLimitsEditor(')),ctx)
+ const entries=[1,2,3,4].map(id=>({x:{id,version:{estimatedBytes:10,height:1080}},owned:id===2}))
+ const v=ctx.previewBudget(entries,{newOnly:true,added:[2,3,4],tasks:1,parallel:1,bytes:10})
+ assert.deepEqual([...v.outcomes],['历史想看 · 不计额度','','模拟首批','延后 · 任务数已满'])
+ assert.equal(v.bytes,10)
+})

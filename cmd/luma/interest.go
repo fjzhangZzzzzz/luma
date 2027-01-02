@@ -14,11 +14,15 @@ type candidateInterest struct {
 }
 
 // 额度仅用于只读测算，与派发、授权目录和任务回执隔离。
+// preview_window 的 0 行标记本库已开始预演，正数只记录本轮主动新增的想看。
+// 不读取或写入派发表，切换预演范围时清空上轮记录。
 type previewLimits struct {
-	Tasks    int64 `json:"tasks"`
-	Bytes    int64 `json:"bytes"`
-	Parallel int64 `json:"parallel"`
-	Version  int64 `json:"version"`
+	NewOnly  bool            `json:"newOnly"`
+	Added    json.RawMessage `json:"added"`
+	Tasks    int64           `json:"tasks"`
+	Bytes    int64           `json:"bytes"`
+	Parallel int64           `json:"parallel"`
+	Version  int64           `json:"version"`
 }
 
 func registerInterest(mux *http.ServeMux, db *sql.DB) {
@@ -38,8 +42,14 @@ func registerInterest(mux *http.ServeMux, db *sql.DB) {
 			return
 		}
 		var v previewLimits
+		tx, err := db.BeginTx(r.Context(), nil)
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		defer tx.Rollback()
 		if r.Method == "GET" {
-			if err := db.QueryRow("SELECT tasks,bytes,parallel,version FROM preview_limits WHERE id=1").Scan(&v.Tasks, &v.Bytes, &v.Parallel, &v.Version); err != nil {
+			if err := tx.QueryRow("SELECT tasks,bytes,parallel,version FROM preview_limits WHERE id=1").Scan(&v.Tasks, &v.Bytes, &v.Parallel, &v.Version); err != nil {
 				w.WriteHeader(500)
 				return
 			}
@@ -48,13 +58,17 @@ func registerInterest(mux *http.ServeMux, db *sql.DB) {
 				w.WriteHeader(403)
 				return
 			}
-			fields := map[string]any{"tasks": &v.Tasks, "bytes": &v.Bytes, "parallel": &v.Parallel, "version": &v.Version}
+			var mode bool
+			fields := map[string]any{"newOnly": &mode, "tasks": &v.Tasks, "bytes": &v.Bytes, "parallel": &v.Parallel, "version": &v.Version}
 			d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
-			if !advisorObject(d, fields) || len(fields) != 0 || d.Decode(new(any)) != io.EOF || v.Version < 0 || v.Tasks < 0 || v.Bytes < 0 || v.Parallel < 0 || max(v.Tasks, v.Bytes, v.Parallel) > (1<<53)-1 {
+			valid := advisorObject(d, fields)
+			_, unchanged := fields["newOnly"]
+			delete(fields, "newOnly")
+			if !valid || len(fields) != 0 || d.Decode(new(any)) != io.EOF || v.Version < 0 || v.Tasks < 0 || v.Bytes < 0 || v.Parallel < 0 || max(v.Tasks, v.Bytes, v.Parallel) > (1<<53)-1 {
 				w.WriteHeader(400)
 				return
 			}
-			res, err := db.Exec("UPDATE preview_limits SET tasks=?,bytes=?,parallel=?,version=version+1 WHERE id=1 AND version=?", v.Tasks, v.Bytes, v.Parallel, v.Version)
+			res, err := tx.Exec("UPDATE preview_limits SET tasks=?,bytes=?,parallel=?,version=version+1 WHERE id=1 AND version=?", v.Tasks, v.Bytes, v.Parallel, v.Version)
 			if err != nil {
 				w.WriteHeader(500)
 				return
@@ -64,7 +78,24 @@ func registerInterest(mux *http.ServeMux, db *sql.DB) {
 				return
 			}
 			v.Version++
+			if !unchanged {
+				if mode {
+					_, err = tx.Exec("INSERT OR IGNORE INTO preview_window VALUES(0)")
+				} else {
+					_, err = tx.Exec("DELETE FROM preview_window")
+				}
+				if err != nil {
+					w.WriteHeader(500)
+					return
+				}
+			}
 		}
+		var added string
+		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM preview_window WHERE candidate=0),json_group_array(candidate) FROM preview_window WHERE candidate>0").Scan(&v.NewOnly, &added); err != nil || tx.Commit() != nil {
+			w.WriteHeader(500)
+			return
+		}
+		v.Added = json.RawMessage(added)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(v)
 	})
@@ -76,10 +107,12 @@ func registerInterest(mux *http.ServeMux, db *sql.DB) {
 		}
 		var id int64
 		var v candidateInterest
-		fields := map[string]any{"scope": &v.Scope, "id": &id, "choice": &v.Choice, "version": &v.Version}
+		var undo bool
+		fields := map[string]any{"undo": &undo, "scope": &v.Scope, "id": &id, "choice": &v.Choice, "version": &v.Version}
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 		valid := advisorObject(d, fields)
 		delete(fields, "scope")
+		delete(fields, "undo")
 		if !valid || len(fields) != 0 || (v.Scope != "" && (v.Choice == "" || (v.Scope != "cast" && v.Scope != "genre" && v.Scope != "item"))) || d.Decode(new(any)) != io.EOF || id <= 0 || v.Version < 0 || (v.Choice != "want" && v.Choice != "skip" && v.Choice != "") {
 			w.WriteHeader(400)
 			return
@@ -90,6 +123,15 @@ func registerInterest(mux *http.ServeMux, db *sql.DB) {
 			return
 		}
 		defer tx.Rollback()
+		if v.Choice != "want" || undo {
+			_, err = tx.Exec("DELETE FROM preview_window WHERE candidate=?", id)
+		} else {
+			_, err = tx.Exec("INSERT OR IGNORE INTO preview_window SELECT ? WHERE EXISTS(SELECT 1 FROM preview_window WHERE candidate=0) AND NOT EXISTS(SELECT 1 FROM candidate_interest WHERE candidate=? AND choice='want')", id, id)
+		}
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
 		result, err := tx.ExecContext(r.Context(), `INSERT INTO candidate_interest(candidate,choice,version)
  SELECT c.id,?,?+1 FROM candidates c WHERE c.id=? AND c.status='pending'
  AND coalesce((SELECT version FROM candidate_interest WHERE candidate=c.id),0)=?

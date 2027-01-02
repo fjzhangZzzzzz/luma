@@ -109,6 +109,17 @@ func TestPreviewLimits(t *testing.T) {
 	if !strings.Contains(request("", 200), `"bytes":4294967296`) {
 		t.Fatal("额度未保留")
 	}
+	start := `{"tasks":2,"bytes":100,"parallel":1,"version":1,"newOnly":true}`
+	if !strings.Contains(request(start, 200), `"newOnly":true`) {
+		t.Fatal("未开始预演")
+	}
+	request(start, 409)
+	if err = initQueue(db); err != nil || !strings.Contains(request("", 200), `"newOnly":true`) {
+		t.Fatal("预演状态丢失")
+	}
+	if !strings.Contains(request(`{"tasks":2,"bytes":100,"parallel":1,"version":2,"newOnly":false}`, 200), `"newOnly":false`) {
+		t.Fatal("未停止预演")
+	}
 	var n int
 	if err = db.QueryRow("SELECT count(*) FROM dispatch_outbox").Scan(&n); err != nil || n != 0 {
 		t.Fatal("预演不应派发")
