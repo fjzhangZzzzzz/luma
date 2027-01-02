@@ -209,6 +209,9 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 .chips button{padding:7px 13px;border-radius:18px;background:#262626;font-size:14px}
 .chips button[aria-pressed=true]{background:#005d7d;color:white}
 .cast button{flex:0 0 116px;overflow-wrap:anywhere}
+.cast .actorEntry{display:grid;gap:6px;flex:0 0 116px;min-width:0}
+.cast .actorFollow{font-size:.85em;padding:7px}
+.cast .actorFollow[aria-pressed=true]{color:#91e1ff;background:#15445b}
 .cast i{margin:0 auto 10px;width:84px;height:84px;border-radius:50%;display:grid;place-items:center;background:#262c37;color:#c5d9ec;font:24px system-ui}
 @media(max-width:1150px){.ribbon .rate button:not(.primary){font-size:0;gap:0}}
 @media(max-width:900px){.ribbon{align-items:flex-start;flex-direction:column;gap:8px}.ribbon .rate button:not(.primary){font-size:14px;gap:6px}.shelf.wide .card{flex-basis:38%}}
@@ -594,7 +597,8 @@ function shelf(root,label,list,key,custom){
  const h=el('div','heading'),line=el('div','shelf'),buttons=el('div','flex')
  line.dataset.label=label
  h.append(el('h2','',label),buttons)
- if(custom)buttons.append(btn('审核全部 '+list.length+' ›',()=>openReview()))
+ if(custom&&root.classList.contains('followedCast'))buttons.append(el('small','muted',list.length>20?'前 20 部 · 共 '+list.length+' 部':list.length+' 部'))
+ else if(custom)buttons.append(btn('审核全部 '+list.length+' ›',()=>openReview()))
  else if(key)buttons.append(btn('全部 '+list.length+' ›',()=>go(key)))
  for(const [name,d] of [['prev',-1],['next',1]]){
   const b=btn('',()=>line.scrollBy({left:d*line.clientWidth*.85}),'round')
@@ -770,7 +774,7 @@ async function showHomeAdvice(root,pending,ticket){
 }
 async function loadDiscoveryHome(root,change=null){
  const ticket=++discoveryHomeEpoch
- const rows=await shortlist()
+ const [rows,prefs]=await Promise.all([shortlist(),readActorPrefs().catch(()=>null)])
  if(!root.isConnected||ticket!==discoveryHomeEpoch||!privateLibrary)return
  root.querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line))
  root.replaceChildren()
@@ -805,6 +809,16 @@ async function loadDiscoveryHome(root,change=null){
  }
  if(pending.length){
   showHomeAdvice(root,pending,ticket)
+  if(prefs?.actors.length){
+   const names=new Set(prefs.actors.map(a=>a.toLowerCase()))
+   const followed=pending.filter(x=>x.summary.actors?.some(a=>names.has(a.toLowerCase())))
+   const picks=followed.filter(x=>x.playable).concat(followed.filter(x=>!x.playable))
+   if(picks.length){
+    const section=el('section','followedCast')
+    shelf(section,'关注演员的作品',picks,null,discoveryCard)
+    root.append(section)
+   }
+  }
   shelf(root,'可直接试看',pending.filter(x=>x.playable),null,discoveryCard)
   shelf(root,'候选推荐',pending,null,discoveryCard)
   return
@@ -1035,9 +1049,14 @@ function detail(x,focus,candidateId){
   const h=el('div','heading');h.append(el('h2','','演员'));root.append(h)
   const cast=el('div','cast')
   for(const name of x.actors){
-   const b=btn('',()=>go('search',name));b.append(el('i','',name.slice(0,1)),name);cast.append(b)
+   const b=btn('',()=>go('search',name));b.append(el('i','',name.slice(0,1)),name)
+   if(privateLibrary){
+    const entry=el('div','actorEntry')
+    entry.append(b);cast.append(entry)
+   }else cast.append(b)
   }
   root.append(cast)
+  if(privateLibrary)attachActorFollows(cast,x)
  }
  const features=z=>[...(z.actors||[]).map(a=>'a'+a),...(z.genres||[]).map(g=>'g'+g)]
  const known=new Set(features(x))
@@ -1297,16 +1316,65 @@ function resetActors(){
  actorNames.value=actorStatus.textContent=''
  actorNames.disabled=$('saveActors').disabled=$('reloadActors').hidden=true
 }
+async function readActorPrefs(){
+ const response=await fetch(actorURL,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)})
+ if(!response.ok)throw Error()
+ const prefs=await response.json()
+ if(!Array.isArray(prefs.actors)||!prefs.actors.every(x=>typeof x==='string')||!Number.isSafeInteger(prefs.version))throw Error()
+ return prefs
+}
+async function attachActorFollows(cast,x){
+ const live=()=>cast.isConnected&&current===x
+ let prefs
+ try{prefs=await readActorPrefs()}catch{return}
+ if(!live())return
+ const status=el('small','muted')
+ status.setAttribute('role','status');cast.after(status)
+ const buttons=[]
+ function update(){
+  buttons.forEach((b,i)=>{
+   const name=x.actors[i],on=prefs.actors.some(a=>a.toLowerCase()===name.toLowerCase())
+   b.disabled=false;b.textContent=on?'已关注':'＋ 关注'
+   b.setAttribute('aria-pressed',String(on))
+   b.setAttribute('aria-label',(on?'取消关注 ':'关注 ')+name)
+  })
+ }
+ for(const [i,entry] of [...cast.children].entries()){
+  const name=x.actors[i]
+  const b=btn('',async()=>{
+   const adding=b.getAttribute('aria-pressed')!=='true'
+   const actors=adding?[...prefs.actors,name]:prefs.actors.filter(a=>a.toLowerCase()!==name.toLowerCase())
+   if(actors.length>100){status.textContent='已关注 100 位演员，请先取消部分关注。';return}
+   buttons.forEach(button=>button.disabled=true)
+   status.textContent='保存中…'
+   try{
+    const r=await fetch(actorURL,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({actors,version:prefs.version})})
+    if(r.status===409){
+     prefs=await readActorPrefs()
+     status.textContent='名单已在别处修改，已重新加载，请核对后再操作。'
+    }else if(r.status===204){
+     prefs={actors,version:prefs.version+1}
+     homeBatch=null;clearAdvice()
+     status.textContent=adding?'已关注，返回首页查看推荐。':'已取消关注。'
+     const home=$('discoveryHome')
+     if(home&&!current)loadDiscoveryHome(home)
+    }else throw Error()
+    if(live())update()
+   }catch{
+    if(live())status.textContent='无法确认保存结果，请重新打开详情核对。'
+   }
+  },'actorFollow')
+  entry.append(b);buttons.push(b)
+ }
+ update()
+}
 async function loadActors(){
  const ticket=++actorEpoch
  actorNames.disabled=$('saveActors').disabled=$('reloadActors').hidden=true
  actorStatus.textContent='正在加载…'
  try{
-  const response=await fetch(actorURL,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)})
-  if(!response.ok)throw Error()
-  const {actors,version}=await response.json()
+  const {actors,version}=await readActorPrefs()
   if(ticket!==actorEpoch)return
-  if(!Array.isArray(actors)||!actors.every(x=>typeof x==='string')||!Number.isSafeInteger(version))throw Error()
   actorVersion=version
   actorNames.value=actors.join('\n')
   actorNames.disabled=$('saveActors').disabled=false
