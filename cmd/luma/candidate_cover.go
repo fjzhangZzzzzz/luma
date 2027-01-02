@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"image/jpeg"
@@ -10,9 +11,11 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -224,4 +227,74 @@ func privatePoster(root *os.Root) func(*item, string, int64, int64) {
 			w.Write(data)
 		}
 	}
+}
+
+// 只允许发行页作品链接内的固定图片服务，不根据本地片单构造外部查询。
+var publisherJPEG = regexp.MustCompile(`^https://cdn[.]up-timely[.]com/image/[0-9]{1,5}/content/[0-9]{1,12}/[A-Za-z0-9_-]{8,128}[.]jpg$`)
+
+type publisherArtwork struct{ busy atomic.Bool }
+
+func (a *publisherArtwork) start(db *sql.DB, root *os.Root, art map[string]string) {
+	if !a.busy.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer a.busy.Store(false)
+		rows, err := db.Query(`SELECT c.code FROM candidates c LEFT JOIN candidate_features f ON c.id=f.candidate WHERE c.status='pending' AND json_extract(f.features,'$.publisherTitle') IS NULL ORDER BY c.id DESC`)
+		if err != nil {
+			return
+		}
+		var codes []string
+		for rows.Next() {
+			var code string
+			if rows.Scan(&code) != nil {
+				rows.Close()
+				return
+			}
+			if publicCode.MatchString(code) && publisherJPEG.MatchString(art[code]) {
+				if _, e := root.Lstat(code + ".jpg"); errors.Is(e, os.ErrNotExist) {
+					codes = append(codes, code)
+				}
+			}
+		}
+		rows.Close()
+		if rows.Err() != nil {
+			return
+		}
+		for i, code := range codes {
+			if i >= 96 {
+				return
+			}
+			if i > 0 {
+				time.Sleep(3 * time.Second)
+			}
+			err = fetchValidatedDocument(context.Background(), art[code], []string{"image/jpeg"}, func(raw []byte) error {
+				return savePublisherJPEG(root, code, raw)
+			}, true)
+			if err == discoveryIssue("restricted") || err == discoveryIssue("limited") {
+				return
+			}
+		}
+	}()
+}
+func savePublisherJPEG(root *os.Root, code string, raw []byte) error {
+	if !publicCode.MatchString(code) {
+		return errDiscovery
+	}
+	data := cleanCover(raw)
+	if len(data) == 0 {
+		return errDiscovery
+	}
+	tmp := ".cover-" + rand.Text()
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(tmp)
+	_, err = f.Write(data)
+	closed := f.Close()
+	if err != nil || closed != nil {
+		return errDiscovery
+	}
+	return root.Link(tmp, code+".jpg")
 }

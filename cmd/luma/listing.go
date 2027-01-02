@@ -16,17 +16,17 @@ import (
 )
 
 func discoverListing(ctx context.Context, db *sql.DB, endpoint string) error {
-	return discoverListingDetails(ctx, db, endpoint, 0, nil)
+	return discoverListingDetails(ctx, db, endpoint, 0, nil, nil)
 }
 
-func discoverListingDetails(ctx context.Context, db *sql.DB, endpoint string, limit int, collect func([]feedCandidate)) error {
+func discoverListingDetails(ctx context.Context, db *sql.DB, endpoint string, limit int, collect func([]feedCandidate), art map[string]string) error {
 	if endpoint == "" {
 		return nil
 	}
 	var feed []byte
 	err := fetchDocument(ctx, endpoint, []string{"text/html"}, func(data []byte) error {
 		var err error
-		feed, err = parseListing(data, endpoint)
+		feed, err = parseListingArt(data, endpoint, art)
 		if err != nil {
 			return err
 		}
@@ -56,6 +56,8 @@ func discoverListingDetails(ctx context.Context, db *sql.DB, endpoint string, li
 var listingScore = regexp.MustCompile(`^\(?([0-9](?:\.[0-9]{1,2})?|10(?:\.0{1,2})?)\)?$`)
 
 type listingCard struct {
+	cover   string
+	linked  bool
 	fields  map[string]*strings.Builder
 	invalid bool
 }
@@ -133,6 +135,9 @@ func listingJSON(data []byte) ([]byte, error) {
 }
 
 func parseListing(data []byte, endpoint string) ([]byte, error) {
+	return parseListingArt(data, endpoint, nil)
+}
+func parseListingArt(data []byte, endpoint string, art map[string]string) ([]byte, error) {
 	publisher := isPublisher(endpoint)
 	origin := publisherOrigin(endpoint)
 	if len(data) > maxDiscoveryBytes || !utf8.Valid(data) {
@@ -164,11 +169,14 @@ func parseListing(data []byte, endpoint string) ([]byte, error) {
 			}
 			continue
 		}
-		if kind != html.StartTagToken && kind != html.EndTagToken {
+		if kind != html.StartTagToken && kind != html.EndTagToken && !(art != nil && publisher && kind == html.SelfClosingTagToken) {
 			continue
 		}
 		name, attrs := z.TagName()
 		tag := string(name)
+		if kind == html.SelfClosingTagToken && tag != "img" {
+			continue
+		}
 		if tag == "script" || tag == "style" || tag == "template" || tag == "noscript" {
 			if kind == html.StartTagToken {
 				ignored++
@@ -200,6 +208,25 @@ func parseListing(data []byte, endpoint string) ([]byte, error) {
 				b := new(strings.Builder)
 				b.WriteString(id)
 				card.fields["id"] = b
+				card.linked = true
+			}
+		}
+		if art != nil && publisher && card != nil && ignored == 0 {
+			if tag == "a" && kind == html.EndTagToken {
+				card.linked = false
+			}
+			if tag == "img" && card.linked {
+				for attrs {
+					k, v, more := z.TagAttr()
+					attrs = more
+					if string(k) == "data-src" && publisherJPEG.Match(v) {
+						if card.cover != "" && card.cover != string(v) {
+							card.cover = "-"
+						} else {
+							card.cover = string(v)
+						}
+					}
+				}
 			}
 		}
 		if publisher && ignored == 0 && card != nil && tag == "p" {
@@ -240,6 +267,13 @@ func parseListing(data []byte, endpoint string) ([]byte, error) {
 				if publisher && !ok && !card.invalid {
 					delete(card.fields, "title")
 					v, ok = card.candidate()
+				}
+				if ok && art != nil && card.cover != "" && publicCode.MatchString(v.Code) {
+					if old := art[v.Code]; old != "" && old != card.cover {
+						art[v.Code] = "-"
+					} else {
+						art[v.Code] = card.cover
+					}
 				}
 				if ok && !seen[v.Code] {
 					seen[v.Code] = true
