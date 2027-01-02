@@ -701,6 +701,10 @@ function discoveryCard(x){
  const hint=x.why[0]||s.actors?.slice(0,2).join('、')||s.genres?.slice(0,2).join('、')
  if(x.model)c.append(el('span','modelWhy','模型 '+x.model.score+' · '+x.model.why))
  if(x.model)c.append(homePlot(x.id))
+ if(x.playable){
+  const watch=btn('查看并试看',()=>detail(x.playable,watch),'privateWatch')
+  c.append(watch)
+ }
  if(hint)c.append(el('span','why',hint))
  if(x.interest)c.append(interestButtons(x))
  return c
@@ -749,7 +753,8 @@ async function loadDiscoveryHome(root,change=null){
  root.querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line))
  root.replaceChildren()
  const all=Array.from(rows?.values()||[]).filter(x=>x.summary?.code)
- const pending=all.filter(x=>x.interest?.choice!=='skip')
+ const matches=new Map(items.filter(x=>x.privateCode&&x.stream).map(x=>[x.privateCode,x]))
+ const pending=all.filter(x=>x.interest?.choice!=='skip').map(x=>({...x,playable:matches.get(x.summary.code)}))
  if(all.some(x=>x.interest)){
   const tools=el('div','flex')
   for(const [key,label] of [['want','想看'],['skip','没兴趣'],['unmarked','未标记']]){
@@ -776,7 +781,12 @@ async function loadDiscoveryHome(root,change=null){
   if(fresh.interest.choice)notice.append(el("span","muted","影响范围"),interestScope(fresh))
   root.append(notice)
  }
- if(pending.length){showHomeAdvice(root,pending,ticket);shelf(root,'候选推荐',pending,null,discoveryCard);return}
+ if(pending.length){
+  showHomeAdvice(root,pending,ticket)
+  shelf(root,'可直接试看',pending.filter(x=>x.playable),null,discoveryCard)
+  shelf(root,'候选推荐',pending,null,discoveryCard)
+  return
+ }
  const h=el('div','heading')
  h.append(el('h2','',rows?'发现新作品':'候选暂时不可用'),btn('打开候选审核',()=>openReview()))
  root.append(h,el('p','muted',rows?'在审核页粘贴片单或添加编号，候选会按偏好排序。':'请打开审核页重试。'))

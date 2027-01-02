@@ -51,7 +51,7 @@ review. Home cards only use local candidate covers. Opening the review
 dialog can use a configured remote cover provider. An empty queue offers
 a direct link to paste a list or add a code.
 
-Private mode optionally reads one flat OpenList folder with `-private-openlist ORIGIN -dir /personal` and a dedicated read-only `LUMA_PRIVATE_OPENLIST_TOKEN`. Use HTTPS or a local tunnel on 127.0.0.1. Use a separate origin or directory from staging. Subdirectories are skipped. Use local rescan to refresh signed links. Startup translation is disabled for this source.
+Private mode optionally reads one flat OpenList folder with `-private-openlist ORIGIN -dir /personal` and a dedicated read-only `LUMA_PRIVATE_OPENLIST_TOKEN`. Use HTTPS or a local tunnel on 127.0.0.1. Use a separate origin or directory from staging. Subdirectories are skipped. A single unambiguous code in a unique cloud filename can link a pending candidate to playback, cast, genres and synopsis. This local match does not mark a delivery or change any decision. Use local rescan to refresh signed links. Startup translation is disabled for this source.
 
 Private mode rejects device pairing, non-loopback listeners, container mode and shared library databases. The private database marker survives backup and restore. Ordinary scans skip the hidden folder and refuse explicit roots inside it. Never mount the private tree inside another media service. Do not open the private database or folder with older builds that lack these checks. Keep the host and browser trusted. Login does not encrypt media or the database at rest. Local processes running as your user can read your files. Stop the process when finished.
 

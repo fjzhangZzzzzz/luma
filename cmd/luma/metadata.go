@@ -20,6 +20,7 @@ type metadata struct {
 	Identifiers []nfoIdentifier `xml:"uniqueid" json:"-"`
 
 	matchesImport func(int64, int64) bool
+	PrivateCode   string `xml:"-" json:"privateCode,omitempty"`
 	Series        string `xml:"-" json:"series,omitempty"`
 	Season        int    `xml:"-" json:"season,omitempty"`
 	Episode       int    `xml:"-" json:"episode,omitempty"`

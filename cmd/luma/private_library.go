@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log"
 	"net"
@@ -82,6 +83,9 @@ func privateImportDetails(db *sql.DB, items []item, endpoint, model string, cove
 	if err = checkLibraryScope(tx, true); err != nil {
 		return err
 	}
+	if err = matchPrivateCloud(tx, items); err != nil {
+		return err
+	}
 	if err = fillImportEvidence(tx, items, privatePoster(covers)); err != nil {
 		return err
 	}
@@ -144,4 +148,57 @@ func (s *previewSource) libraryItems() ([]item, error) {
 		}
 	}
 	return rows, nil
+}
+
+// A unique filename match offers playback only. It does not establish delivery,
+// change approval, or create import evidence.
+func matchPrivateCloud(tx *sql.Tx, items []item) error {
+	byCode := map[string]*item{}
+	for i := range items {
+		x := &items[i]
+		if x.Source != "OpenList" {
+			continue
+		}
+		stem := strings.TrimSuffix(x.Name, filepath.Ext(x.Name))
+		v, ok := syndicationCandidate(stem, candidateFeatures{})
+		if !ok {
+			continue
+		}
+		if _, exists := byCode[v.Code]; exists {
+			byCode[v.Code] = nil
+		} else {
+			byCode[v.Code] = x
+		}
+	}
+	if len(byCode) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(`SELECT c.code,c.title,coalesce(f.features,'{}') FROM candidates c LEFT JOIN candidate_features f ON f.candidate=c.id WHERE c.status='pending'`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code, title, raw string
+		if err := rows.Scan(&code, &title, &raw); err != nil {
+			return err
+		}
+		x := byCode[code]
+		if x == nil {
+			continue
+		}
+		var f candidateFeatures
+		if err := json.Unmarshal([]byte(raw), &f); err != nil {
+			return err
+		}
+		x.details.PrivateCode = code
+		if title == "" {
+			title = code
+		}
+		x.details.Title = title
+		x.details.Actors = f.Actors
+		x.details.Genres = f.Genres
+		x.details.Plot = f.Plot
+	}
+	return rows.Err()
 }
