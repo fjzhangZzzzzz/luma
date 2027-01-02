@@ -223,6 +223,61 @@ def drill_exporter(binary, base):
         raise RuntimeError("Bundled movie identity export failed")
 
 
+def drill_private(binary, base):
+    media = base / ".luma-private"
+    media.mkdir()
+    feed = base / "private-feed"
+    feed.mkdir()
+    (feed / "fixture.json").write_text(json.dumps([
+        {"code": "DEMO-1", "height": 1080, "actors": ["Example"], "plot": "Fixture"},
+        {"code": "DEMO-2", "height": 720, "genres": ["Mystery"]},
+        {"code": "DEMO-3", "height": 1080, "actors": ["Another"]},
+    ]), encoding="utf-8")
+    source = base / "private.sqlite"
+    args = ("-private-library", "-index-only", "-web-port", "18198", "-local", media)
+    run_native(binary, base, *args, "-db", source, "-feeds", feed)
+    with closing(sqlite3.connect(source)) as conn:
+        conn.executescript("""
+            UPDATE review_actors SET actors='["Example"]',version=1 WHERE id=1;
+            INSERT INTO candidate_interest(candidate,choice,version)
+                SELECT id,CASE code WHEN 'DEMO-1' THEN 'want' WHEN 'DEMO-2' THEN 'skip' ELSE '' END,
+                       CASE code WHEN 'DEMO-3' THEN 2 ELSE 1 END FROM candidates;
+            UPDATE candidates SET status='approved' WHERE code='DEMO-3';
+            INSERT INTO preview_taste(candidate,rating,reason,version)
+                SELECT id,'like','story',1 FROM candidates WHERE code='DEMO-3';
+        """)
+
+    def evidence(path):
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            return [conn.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
+                    for table in ("private_library", "candidates", "candidate_features",
+                                  "review_actors", "candidate_interest", "preview_taste")]
+
+    expected = evidence(source)
+    if [len(rows) for rows in expected] != [0, 3, 3, 1, 3, 1]:
+        raise RuntimeError("Incomplete private review fixture")
+    snapshot, restored = base / "private-backup", base / "private-restore"
+    run_native(binary, base, "backup", "-db", source, "-out", snapshot)
+    run_native(binary, base, "restore", "-from", snapshot, "-out", restored)
+    recovered = restored / "library.sqlite"
+    if evidence(recovered) != expected:
+        raise RuntimeError("Private state lost during restore")
+    family = base / "family-check"
+    family.mkdir()
+    try:
+        run_native(binary, base, "-index-only", "-local", family, "-db", recovered,
+                   stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        if b"Cannot initialize library database" not in error.stderr:
+            raise RuntimeError("Unexpected family index failure") from error
+    else:
+        raise RuntimeError("Family mode accepted a private restore")
+    run_native(binary, base, *args, "-db", recovered)
+    if any(evidence(path) != expected for path in (source, snapshot / "library.sqlite", recovered)):
+        raise RuntimeError("Private review state changed on reindex")
+    print("PASS private restore, family isolation, actor, interest and preview feedback retention")
+
+
 def drill(out, previous=None):
     machine = platform.machine().lower()
     arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
@@ -233,6 +288,7 @@ def drill(out, previous=None):
         base = Path(tmp).resolve()
         binary = unpack_native(out, target, base / "current")
         drill_exporter(binary, base)
+        drill_private(binary, base)
         initial = binary
         if previous is not None:
             initial = unpack_native(previous, target, base / "previous")
