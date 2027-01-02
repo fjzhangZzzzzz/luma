@@ -1477,8 +1477,16 @@ function previewTastePanel(record){
  }
  return box
 }
+function privatePlayback(player){
+ if(!privateLibrary)return
+ player.disableRemotePlayback=true
+ player.disablePictureInPicture=true
+ player.setAttribute('controlslist','noremoteplayback nodownload')
+ player.setAttribute('x-webkit-airplay','deny')
+}
 function stagedPreview(record){
  const player=el('video')
+ privatePlayback(player)
  player.controls=true
  player.playsInline=true
  player.preload='none'
@@ -2301,6 +2309,7 @@ async function load(){
    $('setupPanel').hidden=r.headers.get('X-Luma-Device-Setup')!=='1'
    watchDeviceExpiry(Number(r.headers.get('X-Luma-Device-Expires')))
    privateLibrary=r.headers.get('X-Luma-Private')==='1'
+   privatePlayback(video)
    homeTranslations=Number(r.headers.get('X-Luma-Home-Translations'))||0
    homeAdvisor=privateLibrary&&r.headers.get('X-Luma-Home-Advisor')==='1'
    dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'

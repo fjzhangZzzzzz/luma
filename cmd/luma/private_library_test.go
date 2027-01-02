@@ -96,3 +96,23 @@ func TestPrivateLibraryBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateCloudFlatListing(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/api/fs/list" || r.Header.Get("Authorization") != "read-only" {
+			t.Error("unexpected request")
+			w.WriteHeader(403)
+			return
+		}
+		w.Write([]byte(`{"code":200,"data":{"total":3,"content":[{"name":"clip.mp4","sign":"private"},{"name":"album","is_dir":true},{"name":"ignore.nfo"}]}}`))
+	}))
+	defer srv.Close()
+	source := previewSource{base: srv.URL, dir: "/personal", token: "read-only"}
+	if !source.valid("", "") || source.valid(srv.URL, "/personal/staging") {
+		t.Fatal("directory boundary")
+	}
+	rows, err := source.libraryItems()
+	if err != nil || len(rows) != 1 || rows[0].Name != "clip.mp4" || rows[0].Source != "OpenList" {
+		t.Fatal("expected single flat video")
+	}
+}
