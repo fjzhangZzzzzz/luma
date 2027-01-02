@@ -43,6 +43,13 @@ func TestCandidateCoverPrivacy(t *testing.T) {
 		}
 		return w
 	}
+	const local = "/api/v1/local-candidate-cover/1"
+	const library = "/api/v1/library"
+	if get(library, "same-origin", true, false, 404).Header().Get("X-Luma-Local-Covers") != "1" ||
+		get(library, "same-origin", true, true, 404).Header().Get("X-Luma-Local-Covers") != "" ||
+		get(library, "same-origin", false, false, 404).Header().Get("X-Luma-Local-Covers") != "" {
+		t.Fatal("incorrect local cover visibility")
+	}
 	write := func(data []byte) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(dir, "TEST-1.jpg"), data, 0600); err != nil {
@@ -65,6 +72,7 @@ func TestCandidateCoverPrivacy(t *testing.T) {
 	write(append(buf.Bytes(), []byte("secret-marker")...))
 	for _, site := range []string{"cross-site", "same-site", "none", ""} {
 		get(path, site, true, false, 403)
+		get(local, site, true, false, 403)
 	}
 	get(path, "same-origin", false, false, 403)
 	get(path, "same-origin", true, true, 403)
@@ -74,6 +82,21 @@ func TestCandidateCoverPrivacy(t *testing.T) {
 	if _, err := jpeg.Decode(bytes.NewReader(w.Body.Bytes())); err != nil || bytes.Contains(w.Body.Bytes(), []byte("secret-marker")) || w.Header().Get("Cache-Control") != "private, no-store" || w.Header().Get("Cross-Origin-Resource-Policy") != "same-origin" {
 		t.Fatal("unsafe cover response")
 	}
+	get(local, "same-origin", false, false, 403)
+	get(local, "same-origin", true, true, 403)
+	get(local+"?x=1", "same-origin", true, false, 403)
+	if !bytes.Equal(get(local, "same-origin", true, false, 200).Body.Bytes(), w.Body.Bytes()) {
+		t.Fatal("local response differs from sanitized JPEG")
+	}
+	if _, err = db.Exec("UPDATE candidates SET status='approved'"); err != nil {
+		t.Fatal(err)
+	}
+	get(local, "same-origin", true, false, 404)
+	handler = candidateCovers(db, nil, "", http.NotFoundHandler())
+	if get(library, "same-origin", true, false, 404).Header().Get("X-Luma-Local-Covers") != "" {
+		t.Fatal("local covers advertised without root")
+	}
+	handler = candidateCovers(db, root, "", http.NotFoundHandler())
 	if _, err = db.Exec("UPDATE candidates SET code='../TEST-1'"); err != nil {
 		t.Fatal(err)
 	}
@@ -103,9 +126,10 @@ func TestCandidateCoverProvider(t *testing.T) {
 	}))
 	defer provider.Close()
 	handler := localInsights(candidateCovers(db, root, provider.URL+"/covers", http.NotFoundHandler()))
+	path := "/api/v1/candidate-cover/1"
 	get := func(site string, want int, n int32) {
 		t.Helper()
-		r := httptest.NewRequest("GET", "http://127.0.0.1:18096/api/v1/candidate-cover/1", nil)
+		r := httptest.NewRequest("GET", "http://127.0.0.1:18096"+path, nil)
 		r.RemoteAddr = "127.0.0.1:8080"
 		r.Header.Set("Sec-Fetch-Site", site)
 		r.Header.Set("Cookie", "private")
@@ -134,8 +158,14 @@ func TestCandidateCoverProvider(t *testing.T) {
 	if err = os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
+	path = "/api/v1/local-candidate-cover/1"
+	get("same-origin", 404, 0)
+	path = "/api/v1/candidate-cover/1"
 	get("same-origin", 200, 1)
 	get("same-origin", 200, 1)
+	path = "/api/v1/local-candidate-cover/1"
+	get("same-origin", 404, 1)
+	path = "/api/v1/candidate-cover/1"
 	if err = os.WriteFile(file, []byte("invalid"), 0600); err != nil {
 		t.Fatal(err)
 	}

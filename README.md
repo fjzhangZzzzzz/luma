@@ -45,6 +45,12 @@ On a trusted single-user computer, start a second instance with its own absolute
 
 Open https://127.0.0.1:18198 and sign in. Sessions expire after 12 hours or on restart. The private page hides its contents in background tabs and checks the session before revealing them again. It also checks once a minute while visible. A failed check returns you to login. Checks do not extend the session. Signing out revokes the current session, cancels active transfers and notifies other tabs in the same browser. Already buffered or saved data cannot be recalled. Local review, search, playback, favorites and feedback use this instance. For confirmed copies use a separate staging directory and the normal staging import flags. Use separate feeds, covers and backups. Keep remote providers disabled unless you intend to share data with them.
 
+The private home page shows up to 20 pending recommendations, even before
+the first video is imported. Select a card to focus that candidate in
+review. Home cards only use local candidate covers. Opening the review
+dialog can use a configured remote cover provider. An empty queue offers
+a direct link to paste a list or add a code.
+
 Private mode rejects device pairing, non-loopback listeners, container mode and shared library databases. The private database marker survives backup and restore. Ordinary scans skip the hidden folder and refuse explicit roots inside it. Never mount the private tree inside another media service. Do not open the private database or folder with older builds that lack these checks. Keep the host and browser trusted. Login does not encrypt media or the database at rest. Local processes running as your user can read your files. Stop the process when finished.
 
 ## Loopback media browser

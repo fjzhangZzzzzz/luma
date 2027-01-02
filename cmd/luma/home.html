@@ -544,18 +544,19 @@ function select(k){
 const rowObserver=new ResizeObserver(entries=>{
  for(const entry of entries)entry.target.onscroll?.()
 })
-function shelf(root,label,list,key){
+function shelf(root,label,list,key,custom){
  if(!list.length)return
  const h=el('div','heading'),line=el('div','shelf'),buttons=el('div','flex')
  line.dataset.label=label
  h.append(el('h2','',label),buttons)
- if(key)buttons.append(btn('全部 '+list.length+' ›',()=>go(key)))
+ if(custom)buttons.append(btn('审核全部 '+list.length+' ›',()=>openReview()))
+ else if(key)buttons.append(btn('全部 '+list.length+' ›',()=>go(key)))
  for(const [name,d] of [['prev',-1],['next',1]]){
   const b=btn('',()=>line.scrollBy({left:d*line.clientWidth*.85}),'round')
   b.innerHTML=icon(name);b.setAttribute('aria-label',d<0?'向左':'向右');buttons.append(b)
  }
  if(key==='resume')line.classList.add('wide')
- for(const x of list.slice(0,key==='suggest'?12:20))line.append(card(x,key==='suggest',key==='resume'))
+ for(const x of list.slice(0,key==='suggest'?12:20))line.append(custom?custom(x):card(x,key==='suggest',key==='resume'))
  const [prev,next]=buttons.querySelectorAll('.round')
  function bounds(){
   prev.disabled=line.scrollLeft<2
@@ -568,6 +569,32 @@ function shelf(root,label,list,key){
  },{passive:false})
  requestAnimationFrame(bounds)
  root.append(h,line)
+}
+let localCovers=false,discoveryHomeEpoch=0
+function discoveryCard(x){
+ const c=el('div','card'),b=btn('',()=>openReview(x.id),'open')
+ const s=x.summary,name=s.title||s.code
+ const a=art({id:(x.id*137%360).toString(16),title:s.code,poster:localCovers?'/api/v1/local-candidate-cover/'+x.id:''},'art')
+ const info=[laneLabels[x.lane],s.height?s.height+'p':'',x.version?.subtitles?'中文字幕':''].filter(Boolean).join(' · ')
+ b.title=[s.code,name,info,...x.why].join(' · ')
+ b.setAttribute('aria-label','审核 '+name)
+ b.append(a,el('b','',name),el('small','',info))
+ c.append(b)
+ const hint=x.why[0]||s.actors?.slice(0,2).join('、')||s.genres?.slice(0,2).join('、')
+ if(hint)c.append(el('span','why',hint))
+ return c
+}
+async function loadDiscoveryHome(root){
+ const ticket=++discoveryHomeEpoch
+ const rows=await shortlist()
+ if(!root.isConnected||ticket!==discoveryHomeEpoch||!privateLibrary)return
+ root.querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line))
+ root.replaceChildren()
+ const pending=Array.from(rows?.values()||[]).filter(x=>x.summary?.code)
+ if(pending.length){shelf(root,'候选推荐',pending,null,discoveryCard);return}
+ const h=el('div','heading')
+ h.append(el('h2','',rows?'发现新作品':'候选暂时不可用'),btn('打开候选审核',()=>openReview()))
+ root.append(h,el('p','muted',rows?'在审核页粘贴片单或添加编号，候选会按偏好排序。':'请打开审核页重试。'))
 }
 let byID
 function render(){
@@ -582,6 +609,11 @@ function render(){
  $('source').hidden=new Set(items.map(x=>x.source)).size<2
  $('sort').hidden=['suggest','resume'].includes(page)
  if(page==='home'){
+  if(privateLibrary){
+   const discovery=el('section');discovery.id='discoveryHome'
+   grid.append(discovery);loadDiscoveryHome(discovery)
+   if(!items.length)return
+  }
   const libs=el('div','libraries'),h=el('div','heading')
   h.append(el('h2','','我的媒体库'));grid.append(h,libs)
   const ordered=select('year')
@@ -1592,6 +1624,7 @@ async function queueUpdate(change,focusId){
  }catch{note.textContent='未能确认结果，请重新打开核对。'}
 }
 $('candidates').onclose=()=>{
+ if(privateLibrary&&$('discoveryHome'))loadDiscoveryHome($('discoveryHome'))
  discoveryTicket++;clearTimeout(discoveryTimer);$('discoveryStatus').textContent=''
  pasteList.open=false;pasteText.value='';resetPaste()
  actorPrefs.open=false;resetActors()
@@ -1983,6 +2016,7 @@ async function load(){
   if(url==='/api/v1/library'){
    $('discoveryBar').hidden=r.headers.get('X-Luma-Discovery')!=='1'
    candidateCoversEnabled=r.headers.get('X-Luma-Candidate-Covers')==='1'
+   localCovers=r.headers.get('X-Luma-Local-Covers')==='1'
    privateLibrary=r.headers.get('X-Luma-Private')==='1'
    dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
    libraryReceiver=r.headers.get('X-Luma-Receiver')
