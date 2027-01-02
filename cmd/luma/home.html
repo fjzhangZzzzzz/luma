@@ -359,6 +359,12 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <dialog id="device" aria-labelledby="deviceTitle">
 <button type="button" style="float:right" id="closeDevice">关闭</button>
 <h2 id="deviceTitle">连接设备</h2>
+<section id="setupPanel" hidden>
+<label>将整行粘贴到 Android 的服务器地址栏，核对指纹后获取配对码。
+<textarea readonly id="setupProfile" rows="3" style="width:100%;box-sizing:border-box"></textarea></label>
+<button type="button" id="copySetup">复制连接信息</button>
+<p class="muted" id="setupExpiry" role="status"></p>
+</section>
 <p class="muted">输入手机或电视上的六位码。最多连接 8 台设备，有效期 30 天。</p>
 <fieldset id="pairFields">
 <label id="scopeLabel" hidden>访问范围
@@ -1810,7 +1816,36 @@ async function devices(){
   }
  }catch{root.textContent='设备服务未启用'}
 }
+let setupRequest=0
+$('device').addEventListener('close',()=>{
+ setupRequest++
+ $('setupProfile').value=''
+ $('setupExpiry').textContent=''
+})
+async function loadSetup(){
+ if($('setupPanel').hidden)return
+ const request=++setupRequest
+ $('copySetup').disabled=true
+ $('copySetup').textContent='复制连接信息'
+ try{
+  const r=await fetch('/api/v1/review/device-setup',{cache:'no-store',mode:'same-origin'})
+  if(!r.ok)throw Error()
+  const {profile,expires}=await r.json()
+  if(request!==setupRequest)return
+  const remaining=expires*1000-Date.now()
+  $('setupExpiry').textContent=(remaining<=0?'证书已过期，请先更新。':remaining<=14*86400000?'证书即将到期。':'')+'有效期至 '+new Date(expires*1000).toLocaleString()
+  if(remaining<=0)return
+  $('setupProfile').value=profile
+  $('copySetup').disabled=false
+ }catch{if(request===setupRequest)$('setupExpiry').textContent='无法读取连接信息，请手动配置。'}
+}
+$('copySetup').onclick=async()=>{
+ const field=$('setupProfile')
+ try{await navigator.clipboard.writeText(field.value);$('copySetup').textContent='已复制'}
+ catch{field.select();$('copySetup').textContent='已选中，请手动复制'}
+}
 $('pair').onclick=()=>{
+ loadSetup()
  devices();resetGuestFiles();$('code').value=''
  $('scopeLabel').hidden=!guestEnabled;$('pairScope').value='family'
  pairingScope();$('device').showModal()
@@ -2017,6 +2052,7 @@ async function load(){
    $('discoveryBar').hidden=r.headers.get('X-Luma-Discovery')!=='1'
    candidateCoversEnabled=r.headers.get('X-Luma-Candidate-Covers')==='1'
    localCovers=r.headers.get('X-Luma-Local-Covers')==='1'
+   $('setupPanel').hidden=r.headers.get('X-Luma-Device-Setup')!=='1'
    privateLibrary=r.headers.get('X-Luma-Private')==='1'
    dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
    libraryReceiver=r.headers.get('X-Luma-Receiver')

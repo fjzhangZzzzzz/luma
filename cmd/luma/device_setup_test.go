@@ -1,0 +1,74 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestDeviceSetup(t *testing.T) {
+	const addr = "192.168.80.10:18443"
+	cert, key, _ := deviceTestCert(t)
+	secure, err := deviceTLS(http.NotFoundHandler(), addr, "192.168.80.12", cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der := secure.TLSConfig.Certificates[0].Certificate[0]
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("LUMA1 https://%s %x", addr, sha256.Sum256(der))
+	handler := deviceSetup(http.NotFoundHandler(), secure)
+	for _, tc := range []struct {
+		name, method, site, query string
+		admin, allowed            bool
+	}{
+		{"local admin", "GET", "same-origin", "", true, true},
+		{"nonadmin", "GET", "same-origin", "", false, false},
+		{"cross site", "GET", "cross-site", "", true, false},
+		{"same site", "GET", "same-site", "", true, false},
+		{"missing fetch metadata", "GET", "", "", true, false},
+		{"query", "GET", "same-origin", "?x=1", true, false},
+		{"empty query", "GET", "same-origin", "?", true, false},
+		{"wrong method", "POST", "same-origin", "", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, "http://127.0.0.1:18096/api/v1/review/device-setup"+tc.query, nil)
+			r.RemoteAddr = "127.0.0.1:45678"
+			if tc.admin {
+				r = r.WithContext(context.WithValue(r.Context(), insightsAdmin{}, true))
+			}
+			if tc.site != "" {
+				r.Header.Set("Sec-Fetch-Site", tc.site)
+			}
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if !tc.allowed {
+				if w.Code < 400 || w.Code >= 500 || strings.Contains(w.Body.String(), "LUMA1") {
+					t.Fatalf("expected rejection without profile, status %d", w.Code)
+				}
+				return
+			}
+			if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("status %d, Cache-Control %q", w.Code, w.Header().Get("Cache-Control"))
+			}
+			var got struct {
+				Profile string
+				Expires int64
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Profile != want || got.Expires != leaf.NotAfter.Unix() {
+				t.Fatal("profile or expiry does not match device TLS listener")
+			}
+		})
+	}
+}

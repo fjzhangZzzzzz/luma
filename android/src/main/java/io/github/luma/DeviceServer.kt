@@ -11,6 +11,15 @@ import javax.net.ssl.X509TrustManager
 
 internal fun validPin(value: String) = value.isEmpty() || value.matches(Regex("[a-fA-F0-9]{64}"))
 
+internal fun parseDeviceSetup(line: String): DeviceServer? {
+    if (!line.startsWith("LUMA1 ")) return null
+    val parts = line.split(' ', limit = 4)
+    if (parts.size != 3) return null
+    val (_, origin, pin) = parts
+    if (serverOrigin(origin) != origin || pin.isEmpty() || !validPin(pin)) return null
+    return DeviceServer(origin, pin)
+}
+
 // The immutable server is captured together with the bearer for each media and poster request.
 internal class DeviceServer(val origin: String, val pin: String = "") {
     init {

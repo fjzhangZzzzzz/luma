@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryTest {
+    @Test fun deviceSetupRequiresCanonicalHttpsAndPin() {
+        val origin = "https://10.0.0.1:18497"
+        val pin = "0123456789aBcDeF".repeat(4)
+        val line = "LUMA1 $origin $pin"
+        val setup = requireNotNull(parseDeviceSetup(line))
+        assertEquals(origin, setup.origin)
+        assertEquals(pin, setup.pin)
+        for (bad in listOf("http://example.test", "https://user:pass@example.test", "$origin/",
+            "$origin/media", "$origin?q", "$origin#x", "https://example.test:65536", "HTTPS://example.test"))
+            assertNull(parseDeviceSetup("LUMA1 $bad $pin"))
+        for (bad in listOf("LUMA2 $origin $pin", "LUMA1 $origin", "LUMA1 $origin ", line.dropLast(1),
+            line + "0", line.dropLast(1) + "g", "$line extra", "$line\n", " $line", "LUMA1  $origin $pin"))
+            assertNull(parseDeviceSetup(bad))
+    }
+
     @Test fun exactSessionOrigin() {
         val adb = "http://127.0.0.1:18097"
         assertEquals(if (BuildConfig.DEBUG) adb else null, sessionOrigin(adb))
