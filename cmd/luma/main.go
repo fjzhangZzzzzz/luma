@@ -750,14 +750,16 @@ func main() {
 			if reload && *feeds != "" && importFeeds(db, *feeds, rules...) != nil {
 				failed = append(failed, "localFeed")
 			}
-			if *versionsURL != "" && refreshVersions(context.Background(), db, *versionsURL) != nil {
-				failed = append(failed, "versions")
+			if *versionsURL != "" {
+				if err := refreshVersions(context.Background(), db, *versionsURL); err != nil {
+					failed = append(failed, discoveryFailure("versions", err))
+				}
 			}
-			if discover(context.Background(), db, *feedURL, rules...) != nil {
-				failed = append(failed, "feed")
+			if err := discover(context.Background(), db, *feedURL, rules...); err != nil {
+				failed = append(failed, discoveryFailure("feed", err))
 			}
-			if *xmlFeed != "" && discoverSyndication(context.Background(), db, *xmlFeed, rules...) != nil {
-				failed = append(failed, "syndication")
+			if err := discoverSyndication(context.Background(), db, *xmlFeed, rules...); err != nil {
+				failed = append(failed, discoveryFailure("syndication", err))
 			}
 			if len(failed) > 0 {
 				log.Printf("Discovery refresh incomplete: %v", failed)
