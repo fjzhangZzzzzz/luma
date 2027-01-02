@@ -12,7 +12,7 @@ import (
 )
 
 func TestLiveVersions(t *testing.T) {
-	const first = `{"code":"TEST-1","sourceId":"remote_1","ext":"mkv","height":2160,"subtitles":true}`
+	const first = `{"code":"TEST-1","sourceId":"remote_1","ext":"mkv","height":2160,"subtitles":true,"bytes":4294967296}`
 	const second = `{"code":"TEST-1","sourceId":"remote_1","ext":"mkv","height":1080,"subtitles":false}`
 	entered := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -28,6 +28,10 @@ func TestLiveVersions(t *testing.T) {
 			io.WriteString(w, "["+first+"]")
 		case "/second":
 			io.WriteString(w, "["+second+"]")
+		case "/conflict":
+			io.WriteString(w, "["+first+","+strings.Replace(first, "4294967296", "2", 1)+"]")
+		case "/zero":
+			io.WriteString(w, "["+strings.Replace(first, "4294967296", "0", 1)+"]")
 		case "/empty":
 			io.WriteString(w, "[]")
 		case "/redirect":
@@ -79,15 +83,22 @@ func TestLiveVersions(t *testing.T) {
 			t.Fatal("stale version survived", p)
 		}
 	}
-	for _, route := range []string{"/empty", "/redirect", "/invalid", "/link", "/html", "/encoded", "/large", "/unavailable", "/first?token=secret", "/cancel"} {
+	for _, route := range []string{"/zero", "/conflict", "/empty", "/redirect", "/invalid", "/link", "/html", "/encoded", "/large", "/unavailable", "/first?token=secret", "/cancel"} {
 		if p := fetch("/first"); p.Blocked || p.SourceID != "remote_1" || p.Height != 2160 || !p.Subtitles || p.Revision == "" {
 			t.Fatal("initial version not ready", p)
+		}
+		var size int64
+		if err := db.QueryRow("SELECT bytes FROM temp.plan_sizes WHERE source_id='remote_1'").Scan(&size); err != nil || size != 4294967296 {
+			t.Fatal("未读取来源大小", err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		if route == "/cancel" {
 			cancel()
 		}
 		e := refreshVersions(ctx, db, srv.URL+route)
+		if err := db.QueryRow("SELECT count(*) FROM temp.plan_sizes").Scan(&size); err != nil || size != 0 {
+			t.Fatal("旧大小未清除", err)
+		}
 		cancel()
 		if route == "/empty" {
 			if e != nil {
