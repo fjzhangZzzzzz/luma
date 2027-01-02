@@ -16,10 +16,11 @@ From the repository root, choose a **new** output directory for each build.
     python scripts/release.py build cache/server-001
     python scripts/release.py drill cache/server-001
 
-The default matrix covers Linux amd64/arm64, Windows amd64 and macOS amd64/arm64.
-Repeat --target to narrow the set, for example
+During the pilot, build and reproduce default to Linux amd64 and Windows
+amd64. Explicit --target arguments replace the defaults. To package the
+full matrix after its manual checks pass, use
 
-    python scripts/release.py build cache/server-002 --target windows-amd64 --target linux-amd64
+    python scripts/release.py build cache/server-002 --target linux-amd64 --target windows-amd64 --target linux-arm64 --target darwin-amd64 --target darwin-arm64
 
 Each ZIP contains the executable, LICENSE and THIRD-PARTY-NOTICES.txt with
 fixed timestamps. The build imports scripts/notices.py to collect the target's
@@ -74,8 +75,11 @@ automatic revocation on in-place upgrades or listener-only migrations.
 
 ## Native CI checks
 
-The verification workflow builds and runs each server target on its own
-architecture. It runs both a clean restore and an upgrade using a synthetic
+Pull requests run synthetic and container tests plus native Linux amd64
+and Windows amd64 checks. New commits cancel superseded PR runs. Main
+pushes repeat only the synthetic suite. Run Verify manually with the full
+option to include Linux arm64 and both macOS architectures before publishing
+those archives. The workflow runs each selected target on its native host. It runs both a clean restore and an upgrade using a synthetic
 library initialized by alpha.13. CI pins the SHA-256 of that release's checksum
 manifest. The drill verifies the ZIP against the manifest before executing it.
 When changing the baseline, review the release and update both the URL and the
@@ -87,7 +91,7 @@ CLI and SQLite, without testing playback or live credentials.
 
 On a Linux amd64 or arm64 host, run the following from the repository root.
 Use a trusted manifest and the matching native ZIP. The first command checks
-all five archives when the full set is available. With only the native ZIP,
+all archives listed in the manifest. With only the native ZIP,
 run the second command alone. It verifies that ZIP before extracting it.
 
     (cd cache/server-001 && sha256sum -c SHA256SUMS)
