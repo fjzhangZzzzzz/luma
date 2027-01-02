@@ -846,6 +846,7 @@ func main() {
 				failed = append(failed, "localCharts")
 			}
 			var codes []string
+			var groups [][]string
 			var collect func([]feedCandidate)
 			if *publicHints && !time.Now().Before(nextHints) {
 				checked, err := publicChecks(db)
@@ -853,8 +854,19 @@ func main() {
 					failed = append(failed, "publicHints")
 				} else {
 					collect = func(cards []feedCandidate) {
-						if code := pickSample(cards, checked, codes); code != "" {
+						if len(groups) >= 3 {
+							return
+						}
+						start := len(codes)
+						for len(codes)-start < 6 {
+							code := pickSample(cards, checked, codes)
+							if code == "" {
+								break
+							}
 							codes = append(codes, code)
+						}
+						if len(codes) > start {
+							groups = append(groups, codes[start:])
 						}
 					}
 				}
@@ -865,7 +877,7 @@ func main() {
 			if len(codes) > 0 {
 				nextHints = time.Now().Add(12 * time.Hour)
 
-				if err := refreshPublicHints(context.Background(), db, codes); err != nil {
+				if err := refreshPublicHints(context.Background(), db, groups); err != nil {
 					failed = append(failed, discoveryFailure("publicHints", err))
 				}
 			}

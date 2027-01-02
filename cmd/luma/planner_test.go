@@ -281,3 +281,32 @@ func TestPublicSampleHistory(t *testing.T) {
 		t.Fatal("仍显示过期线索")
 	}
 }
+
+func TestGroupPreservesOtherEvidence(t *testing.T) {
+	db, err := openStore(filepath.Join(t.TempDir(), "db.sqlite"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = restorePublicSamples(db); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT INTO public_samples VALUES('OLD-111',42,'[[720,0,0,0,1,1024,0]]'),('KEEP-333',43,'[[1080,0,0,0,1,2048,0]]')"); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(`<rss><channel><item><title>NEW-222 1080p</title></item><item><title>KEEP-333 720p</title></item><item><title>OTHER-555 720p</title></item></channel></rss>`)
+	err = saveHintGroup(tx, data, []string{"OLD-111", "NEW-222", "KEEP-333", "NONE-444"}, map[string]bool{"NEW-222": true, "KEEP-333": true}, "NEW-222", indexRecord{}, fileEvidence{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var good bool
+	err = tx.QueryRow("SELECT count(*)=4 AND sum(checked IN (42,43))=2 AND sum(code='NEW-222' AND json_array_length(hints)=1)=1 AND sum(code='NONE-444' AND hints='[]')=1 FROM public_samples").Scan(&good)
+	if err != nil || !good {
+		t.Fatal("分组隔离失败", err)
+	}
+}
