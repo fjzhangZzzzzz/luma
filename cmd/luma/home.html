@@ -1620,7 +1620,7 @@ async function checkDiscovery(manual=false){
   if(!response.ok)throw Error()
   const info=await response.json()
   if(ticket!==discoveryTicket)return
-  const names={localFeed:'本地候选',localVersions:'本地版本',feed:'候选订阅',syndication:'RSS / Atom',versions:'版本订阅'}
+  const names={localFeed:'本地候选',localVersions:'本地版本',feed:'候选订阅',candidateNFO:'候选 NFO',syndication:'RSS / Atom',versions:'版本订阅'}
   const issues={restricted:'访问受限',limited:'请求过于频繁',redirect:'来源要求跳转',unavailable:'暂不可用',format:'响应格式或大小异常',rejected:'导入未通过'}
   const failed=(info.failed||[]).map(value=>{
    const [key,reason]=value.split(':')

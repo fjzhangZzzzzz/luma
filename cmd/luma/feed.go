@@ -172,27 +172,67 @@ func importFeed(db *sql.DB, data []byte, rules ...ratingRule) error {
 	return tx.Commit()
 }
 
-// Older pending entries can be enriched once. A repeated import cannot
-// replace existing evidence or modify a reviewed candidate.
+// Fill missing fields independently across sources. Only newly stored rating
+// sources can trigger a qualification rule. Never rewrite a reviewed item.
 func saveCandidateFeatures(tx *sql.Tx, code string, v candidateFeatures, rules ...ratingRule) error {
 	if len(v.Actors)+len(v.Genres)+len(v.Plot)+len(v.Ratings) == 0 {
 		return nil
 	}
-	raw, e := json.Marshal(v)
-	if e != nil {
-		return e
-	}
 	code = queueSeparator.ReplaceAllString(strings.ToUpper(strings.TrimSpace(code)), "-")
-	result, e := tx.Exec(`INSERT INTO candidate_features(candidate,features)
- SELECT id,? FROM candidates WHERE code=? AND status='pending'
- ON CONFLICT(candidate) DO UPDATE SET features=json_set(candidate_features.features,'$.ratings',json_extract(excluded.features,'$.ratings'))
- WHERE json_type(candidate_features.features,'$.ratings') IS NULL AND json_type(excluded.features,'$.ratings')='array'`, string(raw), code)
-	if e != nil || len(rules) == 0 || len(v.Ratings) == 0 {
-		return e
+	var id int64
+	var raw string
+	err := tx.QueryRow(`SELECT c.id,coalesce(f.features,'{}') FROM candidates c
+ LEFT JOIN candidate_features f ON f.candidate=c.id WHERE c.code=? AND c.status='pending'`, code).Scan(&id, &raw)
+	if err == sql.ErrNoRows {
+		return nil
 	}
-	changed, e := result.RowsAffected()
-	if e != nil || changed == 0 {
-		return e
+	if err != nil {
+		return err
 	}
-	return qualifyRating(tx, code, v.Ratings, rules)
+	var current candidateFeatures
+	if err = json.Unmarshal([]byte(raw), &current); err != nil {
+		return err
+	}
+	changed := false
+	if len(current.Actors) == 0 && len(v.Actors) > 0 {
+		current.Actors = v.Actors
+		changed = true
+	}
+	if len(current.Genres) == 0 && len(v.Genres) > 0 {
+		current.Genres = v.Genres
+		changed = true
+	}
+	if current.Plot == "" && v.Plot != "" {
+		current.Plot = v.Plot
+		changed = true
+	}
+	var added candidateRatings
+next:
+	for _, rating := range v.Ratings {
+		if len(current.Ratings) >= 8 {
+			break
+		}
+		for _, prev := range current.Ratings {
+			if strings.EqualFold(prev.Source, rating.Source) {
+				continue next
+			}
+		}
+		current.Ratings = append(current.Ratings, rating)
+		added = append(added, rating)
+	}
+	if !changed && len(added) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(current)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO candidate_features(candidate,features) VALUES(?,?)
+ ON CONFLICT(candidate) DO UPDATE SET features=excluded.features`, id, string(data)); err != nil {
+		return err
+	}
+	if len(added) == 0 || len(rules) == 0 {
+		return nil
+	}
+	return qualifyRating(tx, code, added, rules)
 }
