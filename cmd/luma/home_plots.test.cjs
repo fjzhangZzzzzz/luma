@@ -163,3 +163,17 @@ test('发现栏目翻页保留位置，候选减少时回到有效分组',()=>{
  smaller.prev.click()
  assert.equal(smaller.prev.disabled,true)
 })
+
+test('改评和撤销同时写入原因，首次评价保留预选原因',()=>{
+ const ui={},saved=[]
+ const ctx={current:{},timer:0,clearTimeout(){},setTimeout(){},update(){},feedbackImpact(){},
+  $:id=>ui[id]??={},labels:{like:'喜欢',dislike:'不喜欢'},reasons:{quality:'画质'},
+  active:(x,a)=>x.p.rating===a,write:(action,x,v)=>saved.push([action,v.rating,v.reason])}
+ vm.runInNewContext(html.slice(html.indexOf('function change(x,a,r)'),html.indexOf('function controls(')),ctx)
+ const x={p:{rating:'',reason:'quality'}}
+ ctx.change(x,'dislike')
+ ctx.change(x,'like')
+ ui.undo.onclick()
+ ctx.change(x,'dislike')
+ assert.deepEqual(saved,[['rating','dislike','quality'],['rating','like',''],['rating','dislike','quality'],['rating','','']])
+})

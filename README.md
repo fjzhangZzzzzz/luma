@@ -104,7 +104,7 @@ GET /api/v1/library 返回含 id、name、source 和 stream 字段的数组。�
 
 ### 单用户状态
 
-GET /api/v1/state 返回有效 ID 到 favorite、rating、reason、t（秒）、d（时长，秒）和 at（进度更新时间，Unix 毫秒）的映射。向同一端点 POST 同源 JSON。操作为 favorite、rating、progress 和 clear。评分和原因独立于收藏标记。反馈不会发送给外部模型。
+GET /api/v1/state 返回有效 ID 到 favorite、rating、reason、t（秒）、d（时长，秒）和 at（进度更新时间，Unix 毫秒）的映射。向同一端点 POST 同源 JSON。操作为 favorite、rating、progress 和 clear。评分和原因独立于收藏标记。Web 首次评价可以先选原因，改评或取消时会清除原原因，撤销可一并恢复。私有首页的可试看卡片支持直接评价。反馈不会发送给外部模型。
 
 ### 本地图片与元数据
 

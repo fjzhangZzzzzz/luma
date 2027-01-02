@@ -547,8 +547,9 @@ function change(x,a,r){
  const p=x.p
  const favorite=a==='favorite'
  const old=favorite?{favorite:p.favorite}:{rating:p.rating,reason:p.reason}
- const fields=favorite?{favorite:!p.favorite}:r?{rating:p.rating,reason:p.reason===r?'':r}:{rating:p.rating===a?'':a}
- const action=favorite?'favorite':r?'reason-only':'rating-only'
+ // 首次评价允许先选原因。改评和取消时同时清除旧原因，撤销时成对恢复。
+ const fields=favorite?{favorite:!p.favorite}:r?{rating:p.rating,reason:p.reason===r?'':r}:{rating:p.rating===a?'':a,reason:p.rating?'':p.reason||''}
+ const action=favorite?'favorite':r?'reason-only':'rating'
  function apply(v){
   Object.assign(p,v);update(x)
   const saved=write(action,x,v)
@@ -822,7 +823,10 @@ function discoveryCard(x){
  if(x.model)c.append(homePlot(x.id))
  if(x.playable){
   const watch=btn('查看并试看',()=>detail(x.playable,watch),'privateWatch')
-  c.append(watch)
+  c.dataset.id=x.playable.id
+  const group=controls(x.playable)
+  paint(group,x.playable)
+  c.append(watch,group)
  }
  if(hint)c.append(el('span','why',hint))
  if(x.interest)c.append(interestButtons(x))
