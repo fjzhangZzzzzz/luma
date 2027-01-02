@@ -186,3 +186,14 @@ test('新增预演排除历史和已有作品，历史想看不占首批额度',
  assert.deepEqual([...v.outcomes],['历史想看 · 不计额度','','模拟首批','延后 · 任务数已满'])
  assert.equal(v.bytes,10)
 })
+
+test('115 任务失败与暂存文件匹配可以同时成立',async()=>{
+ const ctx={el:()=>({setAttribute(){},append(...children){this.children=children}}),btn:(label,click)=>({click}),fetch:async()=>({ok:true,json:async()=>({state:'failed',progress:0})})}
+ vm.runInNewContext(html.slice(html.indexOf('function offlineProgress('),html.indexOf('function downloadButton(')),ctx)
+ for(const mismatch of [false,true]){
+  const panel=ctx.offlineProgress({id:1,staged:{mediaId:'m'},sizeMismatch:mismatch})
+  await panel.children[0].click()
+  assert.equal(panel.children[2].textContent.includes('已匹配暂存文件'),!mismatch)
+  assert.match(panel.children[2].textContent,/勿重复提交/)
+ }
+})
