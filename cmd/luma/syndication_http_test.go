@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -36,11 +37,11 @@ func TestSyndicationHTTP(t *testing.T) {
 	}))
 	defer srv.Close()
 	for _, route := range []string{"/wrong-type", "/redirect", "/json"} {
-		if err := discoverSyndication(t.Context(), db, srv.URL+route); err != errDiscovery {
+		if err := discoverSyndication(t.Context(), db, srv.URL+route); !errors.Is(err, errDiscovery) {
 			t.Fatalf("%s returned %v", route, err)
 		}
 	}
-	if err := discover(t.Context(), db, srv.URL+"/json"); err != errDiscovery {
+	if err := discover(t.Context(), db, srv.URL+"/json"); !errors.Is(err, errDiscovery) {
 		t.Fatalf("JSON discovery accepted XML media type or returned unexpected error: %v", err)
 	}
 	for range 2 {
@@ -53,5 +54,20 @@ func TestSyndicationHTTP(t *testing.T) {
 	err = db.QueryRow("SELECT min(code), count(*), (SELECT count(*) FROM candidate_events) FROM candidates").Scan(&code, &count, &events)
 	if err != nil || code != "TEST-123" || count != 1 || events != 1 {
 		t.Fatal(code, count, events, err)
+	}
+}
+
+func TestDiscoveryFailureCategories(t *testing.T) {
+	for status, want := range map[int]string{401: "restricted", 403: "restricted", 302: "redirect", 429: "limited", 500: "unavailable", 200: "format"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(status)
+			io.WriteString(w, "PRIVATE")
+		}))
+		err := fetchSubscription(t.Context(), srv.URL+"/private", func([]byte) error { t.Fatal("invalid payload applied"); return nil })
+		srv.Close()
+		if !errors.Is(err, errDiscovery) || discoveryFailure("feed", err) != "feed:"+want {
+			t.Errorf("status %d unexpected classification", status)
+		}
 	}
 }

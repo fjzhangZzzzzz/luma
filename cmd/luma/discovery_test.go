@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -102,7 +103,7 @@ func TestDiscoveryLimits(t *testing.T) {
 		}
 		e = discover(ctx, db, srv.URL+route)
 		cancel()
-		if e != errDiscovery {
+		if !errors.Is(e, errDiscovery) {
 			t.Fatalf("missing sanitized failure for %s", route)
 		}
 	}
