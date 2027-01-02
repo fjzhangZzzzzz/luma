@@ -440,6 +440,7 @@ func main() {
 	secureHost := flag.String("https-host", "", "exact public HTTPS web authority")
 	cert := flag.String("tls-cert", "", "TLS certificate chain path")
 	keyFile := flag.String("tls-key", "", "TLS private key path")
+	xmlFeed := flag.String("discover-xml", "", "optional trusted RSS 2.0 or Atom candidate feed URL")
 	feedURL := flag.String("discover-url", "", "optional trusted candidate JSON subscription URL")
 	every := flag.Duration("discover-every", 0, "poll period (minimum 15m), default once at startup")
 	rescan := flag.Duration("strm-rescan", 0, "refresh a dedicated STRM library periodically (minimum 5m)")
@@ -555,7 +556,7 @@ func main() {
 			log.Fatal("Use -relink-list or both media IDs")
 		}
 	}
-	if *indexOnly && (*base != "" || *versionsURL != "" || *feedURL != "" || *endpoint != "" || *dispatchURL != "" || *advisorURL != "") {
+	if *indexOnly && (*base != "" || *versionsURL != "" || *feedURL != "" || *xmlFeed != "" || *endpoint != "" || *dispatchURL != "" || *advisorURL != "") {
 		log.Fatal("Offline indexing excludes network providers. Use local media, NFO or mounted STRM only.")
 	}
 	dispatchKey := ""
@@ -575,7 +576,10 @@ func main() {
 	if *versionsURL != "" && (*versions != "" || !validDiscoveryURL(*versionsURL)) {
 		log.Fatal("Use one valid version inventory source")
 	}
-	if *every != 0 && ((*feedURL == "" && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
+	if *xmlFeed != "" && !validDiscoveryURL(*xmlFeed) {
+		log.Fatal("Invalid RSS or Atom subscription")
+	}
+	if *every != 0 && ((*xmlFeed == "" && *feedURL == "" && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
 		log.Fatal("Invalid subscription interval")
 	}
 	if *candidateLimit < 0 || *candidateLimit > 60 || (*candidateLimit > 0 && (*endpoint == "" || *containerHTTP)) {
@@ -737,7 +741,7 @@ func main() {
 		log.Fatal("Cannot load private import details")
 	}
 	var discovery *discoveryMonitor
-	if *feedURL != "" || *versionsURL != "" || *feeds != "" || *versions != "" {
+	if *xmlFeed != "" || *feedURL != "" || *versionsURL != "" || *feeds != "" || *versions != "" {
 		discovery = &discoveryMonitor{interval: *every, run: func(reload bool) []string {
 			failed := []string{}
 			if reload && *versions != "" && refreshLocalVersions(db, *versions) != nil {
@@ -751,6 +755,9 @@ func main() {
 			}
 			if discover(context.Background(), db, *feedURL, rules...) != nil {
 				failed = append(failed, "feed")
+			}
+			if *xmlFeed != "" && discoverSyndication(context.Background(), db, *xmlFeed, rules...) != nil {
+				failed = append(failed, "syndication")
 			}
 			if len(failed) > 0 {
 				log.Printf("Discovery refresh incomplete: %v", failed)
