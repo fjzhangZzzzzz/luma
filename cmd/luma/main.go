@@ -180,6 +180,9 @@ func mediaServer(items []item, db *sql.DB, ffmpeg, dispatchURL, dispatchKey stri
 		}
 		if ffmpeg != "" {
 			w.Header().Set("X-Luma-Compatible", "1")
+			if privateReview(r) {
+				w.Header().Set("X-Luma-Audio-Tracks", "1")
+			}
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		if g, ok := guestFrom(r); ok {
