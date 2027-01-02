@@ -338,6 +338,8 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <select id="reviewSource" aria-label="评分来源"><option value="">任一来源</option></select>
 <label>最低分 <input id="reviewScore" type="number" min="0" max="10" step="0.1" placeholder="不限"></label>
 <label>最少评价 <input id="reviewVotes" type="number" min="0" step="1" placeholder="不限"></label>
+<button id="recheckRatings" type="button" disabled>复核 720p</button>
+<span id="recheckNote" role="status" class="muted"></span>
 <button id="clearReview" type="button">重置筛选</button>
 </div>
 </div>
@@ -1239,6 +1241,29 @@ function configureReviewFilters(local){
  if(previous&&enabled&&!sources.has(previous))select.add(new Option(previous+'（暂无）',previous))
  if(enabled)select.value=previous
 }
+let checkingRatings=false
+function visibleRechecks(){
+ return Array.from($('decisions').children).filter(r=>!r.hidden&&r.dataset.recheck).map(r=>Number(r.dataset.recheck))
+}
+$('recheckRatings').onclick=async()=>{
+ if(checkingRatings)return
+ filterReviews()
+ if($('recheckRatings').disabled)return
+ const ids=visibleRechecks(),source=$('reviewSource').value,score=$('reviewScore').valueAsNumber,votes=$('reviewVotes').valueAsNumber
+ if(!confirm('将当前筛选中 '+ids.length+' 部待审核作品标记为评分达标？来源 '+source+'，至少 '+score+' 分、'+votes+' 人评价。标记将保留，允许 720p，不会直接入库或下载。'))return
+ checkingRatings=true
+ const ticket=reviewEpoch
+ filterReviews()
+ try{
+  const response=await fetch('/api/v1/review/recheck',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rule:[source,score,votes].join(':'),ids})})
+  if(ticket!==reviewEpoch)return
+  if(response.status===409){alert('候选或评分已变化，整批未应用。请刷新后重试。');return}
+  if(response.status!==204)throw Error()
+  clearAdvice()
+  await queueUpdate()
+ }catch{if(ticket===reviewEpoch)alert('未能确认复核结果，请刷新核对。')}
+ finally{checkingRatings=false;filterReviews()}
+}
 function filterReviews(){
  const stage=$('reviewStage').value
  const query=$('reviewSearch').value.trim().toLowerCase()
@@ -1255,6 +1280,10 @@ function filterReviews(){
   if(row.hidden)row.querySelector('video')?.pause()
   else n++
  }
+ const count=visibleRechecks().length
+ const ready=byRating&&!invalid&&source&&score.value&&votes.value&&votes.valueAsNumber<=2147483647
+ $('recheckRatings').disabled=checkingRatings||!ready||!count||count>200
+ $('recheckNote').textContent=checkingRatings?'正在复核…':!ready?'指定评分来源、最低分和人数可复核 720p':count>200?'请缩小范围至 200 部以内':'可标记评分达标 '+count+' 部'
  $('reviewCount').textContent=byRating&&invalid?'请填写有效分数和人数':n+' 部'
 }
 $('reviewLane').onchange=$('matchedOnly').onchange=$('reviewStage').onchange=filterReviews
@@ -1392,6 +1421,8 @@ async function queueUpdate(change,focusId){
      if(badges.childElementCount)row.append(badges)
      reviewEvidence.set(row,summary.ratings||[])
     }
+    if(version&&x.qualified)row.append(el('p','muted','候选资料 · '+x.reason))
+    if(!x.qualified&&!x.classic&&x.height>=720&&x.height<1080)row.dataset.recheck=x.id
     row.dataset.match=version?.blocked===false?'yes':'no'
     const rec=local?.get(x.id),hint=advice.get(x.id)
     if(hint)row.append(el('p','modelRank','模型建议 '+hint.score+' · '+hint.why))

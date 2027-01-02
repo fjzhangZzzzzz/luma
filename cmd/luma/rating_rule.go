@@ -44,7 +44,7 @@ func (r *ratingRules) Set(value string) error {
 	return nil
 }
 
-// Called only when this transaction has actually stored new ratings.
+// Used for new feed evidence and explicit rechecks of stored ratings.
 // Approval, dispatch and file selection remain separate operations.
 func qualifyRating(tx *sql.Tx, code string, ratings candidateRatings, rules ratingRules) error {
 	for _, rule := range rules {
