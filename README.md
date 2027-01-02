@@ -419,8 +419,8 @@ display, ranking and rules. It never guesses the scale from a low score.
 An absent vote count is unknown. Zero means a known
 count of zero. By default, ratings alone do not grant a quality exception.
 
-For existing pending items, choose one trusted rating source and enter both
-minimums in local Web review. The 720p recheck button counts only visible
+For existing pending items, choose a trusted rating source and enter the minimum
+score in local Web review. Optionally require a minimum vote count. The 720p recheck button counts only visible
 non-classics with a recorded height of 720–1079 and no prior qualification.
 Confirmation permanently marks up to 200 matches as rating-qualified in
 one transaction. A stale status or failed threshold cancels the batch.
