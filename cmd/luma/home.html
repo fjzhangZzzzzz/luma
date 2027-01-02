@@ -320,9 +320,9 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <input name="height" type="number" min="0" max="8640" placeholder="分辨率高度，如 1080" aria-label="分辨率高度">
 <button>添加候选</button></form>
 <form id="advise" hidden><label>本次偏好 <input maxlength="160" name="preference" placeholder="可选，例如偏好剧情片"></label>
-<p class="muted">确认后向已配置的模型发送当前筛选中前 12 条符合条件的待审片名、分辨率和本次偏好。排除没兴趣和版本受限的作品。不会发送演员、题材、评分或简介。</p>
+<p class="muted">确认后向已配置的模型发送当前筛选中前 12 条符合条件的待审片名、分辨率和本次偏好。排除没兴趣和版本受限的作品。若服务已开启简介补充，仅有编号的作品会附带最多 100 字简介。</p>
 <details id="modelScope"><summary id="modelScopeCount">核对本次范围</summary><ol id="modelScopeList"></ol></details>
-<button id="modelRank" type="button">确认发送并排序</button><button type="button" id="localRank" hidden>恢复本地排序</button></form>
+<button id="modelRank" type="button">发送并排序</button><button type="button" id="localRank" hidden>恢复本地排序</button></form>
 <div id="discoveryBar" hidden><button type="button" id="refreshDiscovery">刷新候选与版本</button>
 <span id="discoveryStatus" class="muted" role="status"></span></div>
 <details id="actorPrefs" hidden>
@@ -1268,8 +1268,8 @@ function candidateDetails(id){
   }
   if(!scores.childElementCount)scores.append(el('span','muted','暂无来源评分'))
   if(data.canTranslate===true&&data.plot&&!data.translatedPlot){
-   const translate=btn('确认发送简介并翻译',async()=>{
-    if(busy||!confirm('仅将这部作品的原简介发送给已配置的翻译模型。确认发送并翻译？'))return
+   const translate=btn('翻译简介',async()=>{
+    if(busy)return
     busy=true;translate.disabled=true;status.textContent='正在翻译…'
     try{
      const response=await fetch(path+'/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})})

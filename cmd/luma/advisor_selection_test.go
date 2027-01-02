@@ -46,7 +46,7 @@ func TestAdvisorSelection(t *testing.T) {
 	}))
 	defer svc.Close()
 	m := http.NewServeMux()
-	if err := registerAdvisor(m, db, svc.URL, "mock", "", false); err != nil {
+	if err := registerAdvisor(m, db, svc.URL, "mock", "", false, false); err != nil {
 		t.Fatal(err)
 	}
 	reject := func(ids string, status int) {

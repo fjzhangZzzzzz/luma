@@ -61,7 +61,7 @@ func advisorObject(d *json.Decoder, fields map[string]any) bool {
 	return e == nil && end == json.Delim('}')
 }
 
-func advisorCandidates(ctx context.Context, db *sql.DB, key string, selected ...int64) ([]advisorCandidate, []int64, error) {
+func advisorCandidates(ctx context.Context, db *sql.DB, key string, excerpts bool, selected ...int64) ([]advisorCandidate, []int64, error) {
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
 		return nil, nil, e
@@ -75,7 +75,8 @@ func advisorCandidates(ctx context.Context, db *sql.DB, key string, selected ...
 	for _, p := range plans {
 		choices[p.ID] = p
 	}
-	query := `SELECT c.id,c.code,c.title,c.height FROM candidates c
+	query := `SELECT c.id,c.code,c.title,c.height,coalesce(f.features,'{}') FROM candidates c
+ LEFT JOIN candidate_features f ON f.candidate=c.id
  LEFT JOIN candidate_interest i ON i.candidate=c.id
  WHERE c.status='pending' AND coalesce(i.choice,'')<>'skip'`
 	var args []any
@@ -95,9 +96,9 @@ func advisorCandidates(ctx context.Context, db *sql.DB, key string, selected ...
 	var ids []int64
 	for rows.Next() {
 		var id int64
-		var code string
+		var code, features string
 		var v advisorCandidate
-		if e = rows.Scan(&id, &code, &v.Title, &v.Quality); e != nil {
+		if e = rows.Scan(&id, &code, &v.Title, &v.Quality, &features); e != nil {
 			return nil, nil, e
 		}
 		if p, ok := choices[id]; ok {
@@ -118,6 +119,27 @@ func advisorCandidates(ctx context.Context, db *sql.DB, key string, selected ...
 		if !advisorText(v.Title, key) || utf8.RuneCountInString(v.Title) > 160 {
 			v.Title = ""
 		}
+		if excerpts && v.Title == "" {
+			var f candidateFeatures
+			if json.Unmarshal([]byte(features), &f) == nil {
+				s := strings.Join(strings.Fields(f.Plot), " ")
+				for _, actor := range f.Actors {
+					if actor != "" {
+						s = strings.ReplaceAll(s, actor, "…")
+					}
+				}
+				if code != "" {
+					s = regexp.MustCompile("(?i)"+strings.ReplaceAll(regexp.QuoteMeta(code), "-", "[ _-]*")).ReplaceAllString(s, "")
+				}
+				if advisorText(s, key) {
+					r := []rune(s)
+					if len(r) > 100 {
+						r = r[:100]
+					}
+					v.Title = string(r)
+				}
+			}
+		}
 		v.Index = len(options) + 1
 		options = append(options, v)
 		ids = append(ids, id)
@@ -125,7 +147,7 @@ func advisorCandidates(ctx context.Context, db *sql.DB, key string, selected ...
 	return options, ids, rows.Err()
 }
 
-func registerAdvisor(mux *http.ServeMux, db *sql.DB, endpoint, model, key string, remote bool) error {
+func registerAdvisor(mux *http.ServeMux, db *sql.DB, endpoint, model, key string, remote, excerpts bool) error {
 	if endpoint == "" {
 		return nil
 	}
@@ -178,7 +200,7 @@ func registerAdvisor(mux *http.ServeMux, db *sql.DB, endpoint, model, key string
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 		defer cancel()
-		options, ids, e := advisorCandidates(ctx, db, key, selected...)
+		options, ids, e := advisorCandidates(ctx, db, key, excerpts, selected...)
 		if e != nil {
 			w.WriteHeader(500)
 			return

@@ -43,15 +43,15 @@ func advisorDB(t *testing.T) *sql.DB {
 func TestAdvisorDisabledAndRequestBoundary(t *testing.T) {
 	db := advisorDB(t)
 	m := http.NewServeMux()
-	if registerAdvisor(m, db, "", "", "", false) != nil || advisorPost(m, `{"confirm":true}`, nil).Code != 404 {
+	if registerAdvisor(m, db, "", "", "", false, false) != nil || advisorPost(m, `{"confirm":true}`, nil).Code != 404 {
 		t.Fatal("enabled by default")
 	}
 	for _, target := range []string{"https://example.invalid", "http://192.0.2.1", "http://localhost", "http://user@127.0.0.1", "http://127.0.0.1/?key=x"} {
-		if registerAdvisor(m, db, target, "mock", "", false) == nil {
+		if registerAdvisor(m, db, target, "mock", "", false, false) == nil {
 			t.Fatal("accepted endpoint")
 		}
 	}
-	if e := registerAdvisor(m, db, "https://example.invalid", "mock", "", true); e != nil {
+	if e := registerAdvisor(m, db, "https://example.invalid", "mock", "", true, false); e != nil {
 		t.Fatal(e)
 	}
 	for _, body := range []string{`{}`, `{"confirm":false}`, `{"confirm":true,"confirm":false}`, `{"confirm":true,"action":"approve"}`, `{"confirm":true}{}`, `{"confirm":true,"preference":null}`, `{"confirm":true,"preference":"file:///private"}`, `{"confirm":true,"preference":"Bearer private"}`, `{"confirm":true,"preference":"` + strings.Repeat("字", 161) + `"}`} {
@@ -138,7 +138,7 @@ func TestAdvisorAnonymousRankingAndCache(t *testing.T) {
 	defer svc.Close()
 	for i := 0; i < 2; i++ {
 		m := http.NewServeMux()
-		if e := registerAdvisor(m, db, svc.URL, "mock", "fake-credential", false); e != nil {
+		if e := registerAdvisor(m, db, svc.URL, "mock", "fake-credential", false, false); e != nil {
 			t.Fatal(e)
 		}
 		w := advisorPost(m, `{"confirm":true,"preference":"科幻"}`, nil)
@@ -165,7 +165,7 @@ func TestAdvisorBudgetAndFailure(t *testing.T) {
 	}))
 	defer svc.Close()
 	m := http.NewServeMux()
-	if e := registerAdvisor(m, db, svc.URL, "mock", "", false); e != nil {
+	if e := registerAdvisor(m, db, svc.URL, "mock", "", false, false); e != nil {
 		t.Fatal(e)
 	}
 	for i := 0; i < advisorHourly; i++ {
@@ -220,7 +220,7 @@ func TestAdvisorBusyDoesNotHoldDatabase(t *testing.T) {
 	defer svc.Close()
 	defer close(release)
 	m := http.NewServeMux()
-	if e := registerAdvisor(m, db, svc.URL, "mock", "", false); e != nil {
+	if e := registerAdvisor(m, db, svc.URL, "mock", "", false, false); e != nil {
 		t.Fatal(e)
 	}
 	go advisorPost(m, `{"confirm":true}`, nil)
@@ -248,7 +248,7 @@ func TestAdvisorSelectedVersion(t *testing.T) {
 	}
 	check := func(height int) {
 		t.Helper()
-		options, ids, e := advisorCandidates(context.Background(), db, "")
+		options, ids, e := advisorCandidates(context.Background(), db, "", false)
 		if e != nil {
 			t.Fatal(e)
 		}
