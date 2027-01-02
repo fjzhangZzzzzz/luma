@@ -918,8 +918,10 @@ function attachVersions(root,x,summary){
  }
  if(!summary.weekly?.lookup)return
  const status=el('small','muted','')
+ const choices=el('div')
  const lookup=btn('查找版本',async()=>{
   lookup.disabled=true
+  choices.replaceChildren()
   status.textContent='正在核对公开索引…'
   try{
    const response=await fetch('/api/v1/review/public-versions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(x.id),cache:'no-store',redirect:'error'})
@@ -927,16 +929,40 @@ function attachVersions(root,x,summary){
     status.textContent=response.status===429?'查询间隔至少 5 秒，请稍后再试':response.status===404?'榜单已过期或候选状态已变':'暂时无法查询版本'
     return
    }
-   summary.indexHints=await response.json()
+   const data=await response.json()
+   summary.indexHints=data?.hints??(Array.isArray(data)?data:[])
    summary.indexEmptyAt=0
    evidence?.remove()
    evidence=indexEvidence(summary)
    if(evidence){evidence.open=true;root.insertBefore(evidence,lookup)}
-   status.textContent=evidence?'仅核对版本，未提交下载':'本次查询未找到版本'
+   status.textContent=data?.offers?.length?'版本有效期 10 分钟，画质和字幕待核':evidence?'仅供参考，暂无可提交的已核对版本':'本次查询未找到版本'
+   for(const o of data?.offers||[]){
+    const label=o.Name+' · 整包 '+(o.Bytes/1073741824).toFixed(2)+' GiB'
+    choices.append(btn('下载到 115 · '+label,async()=>{
+     if(lookup.disabled||!confirm('确认有权获取该资源，并批准下载到 115 私有暂存区？\n'+label+'\n画质和字幕待核，消耗云端额度，不自动入库。'))return
+     lookup.disabled=true
+     choices.replaceChildren()
+     status.textContent='正在提交，请勿重复操作…'
+     try{
+      const r=await fetch('/api/v1/review/weekly-download',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:x.id,token:o.Token,confirm:true}),cache:'no-store',redirect:'error'})
+      if(r.status===204){
+       status.textContent='OpenList 已受理，等待 115 交付'
+       choices.append(offlineProgress({id:x.id}))
+       return
+      }
+      if([409,429].includes(r.status)){
+       status.textContent=r.status===429?'额度不足、正在核对或有未结任务':'版本已过期、存在冲突或已有任务，请刷新核对'
+       lookup.disabled=false
+       return
+      }
+      throw Error()
+     }catch{status.textContent='提交结果未确认，请到审核页查看回执，勿重复提交'}
+    }))
+   }
   }catch{status.textContent='连接中断，请稍后再试'}
   finally{lookup.disabled=false}
  },'publicVersions')
- root.append(lookup,status)
+ root.append(lookup,status,choices)
 }
 function indexEvidence(summary){
  const hints=summary?.indexHints

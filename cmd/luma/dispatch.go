@@ -167,16 +167,27 @@ func reserveDispatch(db *sql.DB, v dispatchRequest, requestID string) int {
 	return reserveWithBudget(db, v, requestID, offlineBudget{}, 0)
 }
 func reserveWithBudget(db *sql.DB, v dispatchRequest, requestID string, budget offlineBudget, size int64) int {
+	return reserveChecked(db, v, requestID, budget, size, nil)
+}
+func reserveChecked(db *sql.DB, v dispatchRequest, requestID string, budget offlineBudget, size int64, offer *weeklyOffer) int {
 	tx, e := db.Begin()
 	if e != nil {
 		return 500
 	}
 	defer tx.Rollback()
+	if offer != nil && !offer.approve(tx, v) {
+		return 409
+	}
 	plan, e := readPlanTx(tx)
 	if e != nil {
 		return 500
 	}
 	for _, p := range plan {
+		if offer != nil && p.ID == v.ID && p.Code == offer.code && p.Blocked && p.Reason == missingReference {
+			p.Blocked = false
+			p.SourceID = v.SourceID
+			p.Target = v.Target
+		}
 		if !v.matches(p) {
 			continue
 		}

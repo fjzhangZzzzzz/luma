@@ -60,29 +60,41 @@ func previewOfflineInventory(db *sql.DB, file string) error {
 }
 
 func newOfflineReceiver(file string, source *previewSource, writeToken string, limit int64) (*receiver, error) {
+	x, err := offlineCloud(source, writeToken, limit)
+	if err != nil {
+		return nil, err
+	}
+	return loadReceiver(file, x, limit)
+}
+func offlineCloud(source *previewSource, writeToken string, limit int64) (*receiver, error) {
 	if source == nil || source.root != nil || !source.valid("", "") || limit <= 0 || strings.TrimSpace(writeToken) == "" || strings.TrimSpace(writeToken) != writeToken || strings.ContainsAny(writeToken, "\r\n") || writeToken == strings.TrimSpace(source.token) {
 		return nil, os.ErrInvalid
 	}
-	return loadReceiver(file, &receiver{cloud: source, writeToken: writeToken}, limit)
+	return &receiver{cloud: source, writeToken: writeToken}, nil
 }
 
 func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchRequest, file delivery) int {
+	return x.submitChecked(parent, db, v, file, nil)
+}
+func (x *receiver) submitChecked(parent context.Context, db *sql.DB, v dispatchRequest, file delivery, offer *weeklyOffer) int {
 	if !persistentDispatchDB(db) {
 		return 500
 	}
-	plan, err := readPlan(db)
-	if err != nil {
-		return 500
-	}
-	allowed := false
-	for _, p := range plan {
-		if v.matches(p) {
-			allowed = true
-			break
+	if offer == nil {
+		plan, err := readPlan(db)
+		if err != nil {
+			return 500
 		}
-	}
-	if !allowed {
-		return 409
+		allowed := false
+		for _, p := range plan {
+			if v.matches(p) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return 409
+		}
 	}
 	kind, link := "btih", "magnet:?xt=urn:btih:"+file.url
 	if validOfflineHTTPS(file.url) {
@@ -122,7 +134,7 @@ func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchR
 		return 500
 	}
 	// 同一内容不得换用其他候选项或来源 ID 重复提交。
-	if status := reserveWithBudget(db, v, receipt, x.budget, file.Bytes); status != 0 {
+	if status := reserveChecked(db, v, receipt, x.budget, file.Bytes, offer); status != 0 {
 		return status
 	}
 	task, ok := sendOfflineOnce(req)
