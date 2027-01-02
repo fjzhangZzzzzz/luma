@@ -314,6 +314,8 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <form id="advise" hidden><label>本次偏好 <input maxlength="160" name="preference" placeholder="可选，例如偏好剧情片"></label>
 <p class="muted">确认后会向已配置的模型发送最近最多 12 条待审片名、分辨率和本次偏好。本次排序不发送演员、题材、评分或简介。</p>
 <button id="modelRank" type="button">确认发送并排序</button><button type="button" id="localRank" hidden>恢复本地排序</button></form>
+<div id="discoveryBar" hidden><button type="button" id="refreshDiscovery">刷新候选与版本</button>
+<span id="discoveryStatus" class="muted" role="status"></span></div>
 <details id="actorPrefs" hidden>
 <summary>喜欢的演员（私密）</summary>
 <p class="muted">每行一位，最多 100 位。名单仅用于本地候选排序，不发送给模型，也不会自动通过审核。</p>
@@ -1528,6 +1530,7 @@ async function queueUpdate(change,focusId){
  }catch{note.textContent='未能确认结果，请重新打开核对。'}
 }
 $('candidates').onclose=()=>{
+ discoveryTicket++;clearTimeout(discoveryTimer);$('discoveryStatus').textContent=''
  actorPrefs.open=false;resetActors()
  clearAdvice();reviewEpoch++
  for(const player of $('decisions').querySelectorAll('video'))player.pause()
@@ -1535,11 +1538,40 @@ $('candidates').onclose=()=>{
  clearReviewFilters()
  configureReviewFilters(null)
 }
+let discoveryTicket=0,discoveryTimer
+async function checkDiscovery(manual=false){
+ if($('discoveryBar').hidden||!$('candidates').open)return
+ const ticket=++discoveryTicket,button=$('refreshDiscovery'),status=$('discoveryStatus')
+ clearTimeout(discoveryTimer)
+ button.disabled=true
+ if(manual)status.textContent='正在刷新已配置的来源…'
+ try{
+  const response=await fetch('/api/v1/review/discovery',{cache:'no-store',signal:AbortSignal.timeout(35000),...(manual?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})}:{})})
+  if(ticket!==discoveryTicket)return
+  if(response.status===429){status.textContent='手动刷新间隔为一分钟，请稍后再试。';return}
+  if(response.status===409){
+   status.textContent='刷新已在进行…'
+   discoveryTimer=setTimeout(()=>checkDiscovery(),2000)
+   return
+  }
+  if(!response.ok)throw Error()
+  const info=await response.json()
+  if(ticket!==discoveryTicket)return
+  const names={localFeed:'本地候选',localVersions:'本地版本',feed:'候选订阅',versions:'版本订阅'}
+  const failed=(info.failed||[]).map(key=>names[key]||'来源')
+  const schedule=info.interval?'每 '+Math.round(info.interval/60)+' 分钟自动刷新':'未开启定时刷新'
+  status.textContent=info.running?'正在刷新…':[new Date(info.finished).toLocaleString(),failed.length?failed.join('、')+' 刷新失败':'刷新成功',schedule].join(' · ')
+  if(info.running)discoveryTimer=setTimeout(()=>checkDiscovery(),2000)
+  if(manual&&$('candidates').open){clearAdvice();await queueUpdate()}
+ }catch{if(ticket===discoveryTicket)status.textContent='刷新结果暂不可用，请重新打开审核页核对。'}
+ finally{if(ticket===discoveryTicket)button.disabled=false}
+}
+$('refreshDiscovery').onclick=()=>checkDiscovery(true)
 function openReview(focusId){
  if($('inbox').hidden)return
  if(focusId==null)clearReviewFilters()
  $('reviewCount').textContent=''
- clearAdvice();$('decisions').replaceChildren();$('candidates').showModal()
+ clearAdvice();$('decisions').replaceChildren();$('candidates').showModal();checkDiscovery()
  queue.then(()=>{if($('candidates').open)queueUpdate(null,focusId)})
 }
 $('inbox').onclick=()=>openReview()
@@ -1882,6 +1914,7 @@ async function load(){
   if(url==='/api/v1/library')guestEnabled=r.headers.get('X-Luma-Guest')==='1'
   if(url==='/api/v1/library')$('advise').hidden=r.headers.get('X-Luma-Advisor')!=='1'
   if(url==='/api/v1/library'){
+   $('discoveryBar').hidden=r.headers.get('X-Luma-Discovery')!=='1'
    candidateCoversEnabled=r.headers.get('X-Luma-Candidate-Covers')==='1'
    privateLibrary=r.headers.get('X-Luma-Private')==='1'
    dispatchEnabled=r.headers.get('X-Luma-Dispatch')==='1'
