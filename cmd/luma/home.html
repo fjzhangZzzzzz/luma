@@ -876,9 +876,11 @@ function indexEvidence(summary){
  const box=el('details','indexEvidence')
  box.append(el('summary','','索引线索 · '+hints.length+' 种标注，待核实'))
  for(const hint of hints){
+  const files=hint.videoBytes?'编号匹配视频 '+hint.videoBytes.toLocaleString('zh-CN')+' 字节':hint.videos>1?hint.videos+' 个视频，正片待核':'文件身份待核'
+  const subtitles=hint.captions?hint.captions+' 个外挂字幕文件，语言待核':'未见外挂字幕，内嵌未知'
   box.append(el('p','muted',[(hint.source||'本地索引')+(hint.checked?' · '+new Date(hint.checked*1000).toLocaleString('zh-CN')+' 核对':''),hint.height?'标题标注 '+hint.height+'p':'画质未知',
    hint.subtitleHint?'标题提及中文字幕':'字幕未知',
-   hint.packageBytes?'整包 '+previewSize(hint.packageBytes):hint.approx?'整包约 '+hint.approx:'整包大小未知'].join(' · ')))
+   hint.packageBytes?'整包 '+previewSize(hint.packageBytes):hint.approx?'整包约 '+hint.approx :'整包大小未知',hint.videos?files:null,hint.videos?subtitles:null].filter(Boolean).join(' · ')))
  }
  box.append(el('small','muted','最多展示 8 种标注。整包大小不计入单文件额度，需核实版本后才能获取。'))
  return box
