@@ -48,11 +48,11 @@ test('任一类不足时用另一类补足，不重复或超过十二项',()=>{
 
 test('最近发现按首次导入时间排序，忽略无依据的作品并保持原排序不变',()=>{
  const recent=vm.runInNewContext(html.slice(html.indexOf('function recentImports('),html.indexOf('function homeAdvicePicks('))+';recentImports')
- const rows=Array.from({length:16},(_,id)=>({id,summary:{firstImportedAt:id===0?200:id===15?undefined:100}}))
+ const rows=Array.from({length:16},(_,id)=>({id,summary:{firstImportedAt:id===0?200000:id===15?undefined:100000}}))
  assert.deepEqual(Array.from(recent(rows),x=>x.id),[0,14,13,12,11,10,9,8,7,6,5,4])
  assert.equal(rows[1].id,1)
  rows[1].summary.hasPlot=true
- rows[1].summary.firstImportedAt=95
+ rows[1].summary.firstImportedAt=100000-11725
  assert.deepEqual(Array.from(recent(rows),x=>x.id).slice(0,3),[0,1,14])
 })
 
