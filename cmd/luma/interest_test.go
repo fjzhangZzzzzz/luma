@@ -43,12 +43,16 @@ func TestInterestGuardAndUndo(t *testing.T) {
 	call(true, "https://example.invalid", want, 403)
 	call(true, origin, `{"id":1,"choice":"approve","version":0}`, 400)
 	call(true, origin, `{"id":1,"choice":"skip"}`, 400)
-	call(true, origin, want, 204)
+	call(true, origin, `{"id":1,"choice":"want","scope":"invalid","version":0}`, 400)
+	call(true, origin, `{"id":1,"choice":"want","scope":"cast","version":0}`, 204)
+	if got, err := readInterests(db); err != nil || got[1].Scope != "cast" {
+		t.Fatal("interest scope")
+	}
 	call(true, origin, want, 409)
 	call(true, origin, `{"id":1,"choice":"skip","version":1}`, 204)
 	call(true, origin, `{"id":1,"choice":"","version":2}`, 204)
 	v, e := readInterests(db)
-	if e != nil || v[1].Version != 3 || v[1].Choice != "" {
+	if e != nil || v[1].Scope != "" || v[1].Version != 3 || v[1].Choice != "" {
 		t.Fatal("undo")
 	}
 	if _, e = db.Exec("UPDATE candidates SET status='archived'"); e != nil {

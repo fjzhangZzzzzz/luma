@@ -21,6 +21,17 @@ func applyCandidateInterests(rows []shortlistEntry, interests map[int64]candidat
 		}
 		return out
 	}
+	// Common catalog labels say little about an individual's taste.
+	frequency := map[rankFeature]int{}
+	if len(rows) >= 20 {
+		for i := range rows {
+			for k := range tags(rows[i].Summary) {
+				if k.kind == "genre" {
+					frequency[k]++
+				}
+			}
+		}
+	}
 	for i := range rows {
 		vote := interests[rows[i].ID]
 		rows[i].Interest = &vote
@@ -34,6 +45,9 @@ func applyCandidateInterests(rows []shortlistEntry, interests map[int64]candidat
 			continue
 		}
 		for k := range tags(rows[i].Summary) {
+			if frequency[k]*10 > len(rows) || (vote.Scope != "" && vote.Scope != k.kind) {
+				continue
+			}
 			v := signals[k]
 			v.net += direction
 			v.count++
