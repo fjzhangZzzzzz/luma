@@ -182,3 +182,61 @@ func TestPrivateCloudCandidateMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateCloudRatings(t *testing.T) {
+	db, err := openStore(":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if initQueue(db) != nil || importFeed(db, []byte(`[{"code":"TEST-101","ratings":[{"source":"Panel","score":7,"votes":12}]}]`)) != nil {
+		t.Fatal("feed")
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	items := []item{
+		{Source: "OpenList", Name: "[8.1 9.23] test-101 sample.mp4"},
+		{Source: "OpenList", Name: "[10.0] TEST-102.mp4"},
+		{Source: "Local", Name: "[8] TEST-101.mp4"},
+		{Source: "OpenList", Name: "[8] TEST-103.mp4"},
+		{Source: "OpenList", Name: "TEST-103.mkv"},
+		{Source: "OpenList", Name: "[8] TEST-104 TEST-105.mp4"},
+	}
+	if err := matchPrivateCloud(tx, items); err != nil {
+		t.Fatal(err)
+	}
+	check := func(i int, key, want string) {
+		t.Helper()
+		b, err := json.Marshal(items[i].details)
+		var fields map[string]json.RawMessage
+		if err != nil || json.Unmarshal(b, &fields) != nil || string(fields[key]) != want {
+			t.Errorf("item %d: unexpected %s", i, key)
+		}
+	}
+	check(0, "privateRatings", `[{"source":"Panel","score":7,"votes":12}]`)
+	check(0, "privateFilenameRatings", `[{"source":"JAVLibrary","score":8.1},{"source":"JAVBus","score":9.23}]`)
+	check(1, "privateFilenameRatings", `[{"source":"JAVLibrary","score":10}]`)
+	for i := 1; i < len(items); i++ {
+		for _, key := range []string{"privateRatings", "privateCode", "title"} {
+			check(i, key, "")
+		}
+		if i > 1 {
+			check(i, "privateFilenameRatings", "")
+		}
+	}
+	var pending int
+	if tx.QueryRow("SELECT count(*) FROM candidates WHERE status='pending'").Scan(&pending) != nil || pending != 1 {
+		t.Fatal("changed candidate state")
+	}
+}
+
+func TestPrivateFilenameRatingsSyntax(t *testing.T) {
+	for i, prefix := range []string{" [8] ", "[08] ", "[0] ", "[8 0] ", "[8 10.1] ", "[11] ", "[8.] ", "[8 9 7] ", "[8,9] ", "[8]", "[8] note ", "[-1] ", "[8  9] "} {
+		if privateFilenameRatings(prefix+"TEST-101.mp4", "TEST-101") != nil {
+			t.Errorf("accepted invalid prefix %d", i)
+		}
+	}
+}

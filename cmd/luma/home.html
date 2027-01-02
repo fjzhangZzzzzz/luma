@@ -153,6 +153,8 @@ html.sessionLocked,html.sessionLocked *{visibility:hidden!important}
 .open b{margin:.33em 0 .05em;font-size:1em;font-weight:400}
 .open small,.why{font-size:.86em}
 .open small{color:#aaa}
+.open .libraryScore{color:#f6d68b}
+.libraryScores span{font-size:.9em;color:#f6d68b;background:#292722;border-radius:8px;padding:6px 10px}
 .card:hover .art,.open:focus-visible .art{box-shadow:0 0 0 2px #00a4dc}
 .card .rate{position:relative;align-self:end;justify-content:flex-end;opacity:0;background:linear-gradient(transparent,#000b);padding:24px 4px 4px;border-radius:0 0 5px 5px;pointer-events:none;z-index:2;gap:0}
 .card .rate button{width:38px;min-width:0;min-height:38px;max-width:33%;pointer-events:auto}
@@ -539,6 +541,19 @@ function art(x,cls){
  if(x.poster)box.append(image(x.poster))
  return box
 }
+function libraryScores(x){
+ if(!privateLibrary)return []
+ const seen=new Set(),result=[]
+ for(const [origin,ratings] of [['资料',x.privateRatings],['原文件名',x.privateFilenameRatings]]){
+  for(const r of ratings||[]){
+   const key=r.source.toLowerCase()
+   if(seen.has(key)||!Number.isFinite(r.score))continue
+   seen.add(key);result.push({...r,key,origin})
+  }
+ }
+ return result
+}
+function libraryScore(x,key){return libraryScores(x).find(r=>r.key===key)}
 function card(x,why,wide=false){
  const c=el('div','card'),b=btn('',()=>detail(x,b),'open')
  c.dataset.id=x.id
@@ -552,6 +567,12 @@ function card(x,why,wide=false){
  a.append(badge)
  if(x.p.t){const bar=el('progress');bar.value=x.p.t/x.p.d;a.append(bar)}
  b.append(a,el('b','',title(x)),el('small','',[x.year,x.p.t?seconds(x.p.t):'',!x.year?source(x):''].filter(Boolean).join(' · ')))
+ if(privateLibrary){
+  const key=$('sort').value.slice(6)
+  const values=libraryScores(x)
+  const shown=key?values.find(r=>r.key===key):values.find(r=>r.key==='javlibrary')||values[0]
+  if(shown)b.append(el('small','libraryScore',shown.source+' · '+shown.score+' / 10'))
+ }
  c.append(b,controls(x))
  if(x.stream){
   const quick=btn('▶',()=>{detail(x,b);play(x)},'quickPlay')
@@ -842,6 +863,11 @@ function render(){
   const list=select(page).filter(x=>(!$('source').value||x.source===$('source').value)&&[x.title,x.name,x.series,...(x.actors||[]),...(x.genres||[]),x.plot].join(' ').toLowerCase().includes(q))
   if(page==='suggest')list.splice(12)
   else if(page!=='resume'&&$('sort').value==='year')list.sort((a,b)=>Number(b.year||0)-Number(a.year||0))
+  else if(privateLibrary&&page!=='resume'&&$('sort').value.startsWith('score:')){
+   const key=$('sort').value.slice(6)
+   const scores=new Map(list.map(x=>[x,libraryScore(x,key)]))
+   list.sort((a,b)=>((scores.get(b)?.score??-1)-(scores.get(a)?.score??-1))||((scores.get(b)?.votes??-1)-(scores.get(a)?.votes??-1)))
+  }
   $('count').textContent=pages[page]+' · '+list.length
   const wall=el('div','grid')
   for(const x of list)wall.append(card(x,page==='suggest'))
@@ -972,7 +998,17 @@ function detail(x,focus,candidateId){
  }
  const tags=el('div','tags')
  for(const g of x.genres||[])tags.append(btn(g,()=>go('search',g)))
- copy.append(ribbon,tags,el('p','',x.plot||'暂无简介'))
+ copy.append(ribbon)
+ const scores=libraryScores(x)
+ if(scores.length){
+  const box=el('div','chips libraryScores')
+  for(const r of scores){
+   const count=Number.isInteger(r.votes)?r.votes.toLocaleString('zh-CN')+' 人':'人数未知'
+   box.append(el('span','',r.source+' · '+r.score+' / 10 · '+count+' · '+r.origin))
+  }
+  copy.append(box)
+ }
+ copy.append(tags,el('p','',x.plot||'暂无简介'))
  if(x.originalPlot){const original=el('details','');original.append(el('summary','','查看原文'),el('p','',x.originalPlot));copy.append(original)}
  const reasonsBox=el('div','chips');reasonsBox.dataset.item=x.id
  for(const [k,label] of Object.entries(reasons)){
@@ -2363,6 +2399,11 @@ async function load(){
   $('pair').hidden=true
   $('privacy').textContent='本机私有库 · 仅在可信的单用户电脑上使用'
   $('all').textContent='私有库'
+  for(const source of ['JAVLibrary','JAVBus']){
+   const key=source.toLowerCase()
+   const count=rows.filter(x=>libraryScore(x,key)).length
+   if(count)$('sort').add(new Option(source+' 评分 ↓ · '+count+' 部','score:'+key))
+  }
  }
  $('inbox').hidden=location.protocol==='https:'&&!privateLibrary
  if(location.protocol==='https:')guardWebSession()
