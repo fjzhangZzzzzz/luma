@@ -4,4 +4,6 @@
     <item name="pair_device" type="id" />
     <item name="change_server" type="id" />
     <item name="disconnect_device" type="id" />
+    <item name="refresh_library" type="id" />
+    <item name="library_search" type="id" />
 </resources>
