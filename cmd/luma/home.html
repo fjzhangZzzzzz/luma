@@ -293,7 +293,7 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <dialog id="candidates">
 <form method="dialog"><button style="float:right">关闭</button><h2>候选审核</h2></form>
 <p class="muted">选择入库只记录决定。派发需另行确认。</p>
-<button id="rescan" type="button" hidden>重新扫描本地片库</button>
+<button id="rescan" type="button" hidden>刷新媒体库</button>
 <span id="rescanStatus" role="status"></span>
 <form id="candidate">
 <input required name="code" maxlength="64" placeholder="作品编号" aria-label="作品编号">
@@ -1935,7 +1935,7 @@ $('rescan').onclick=async()=>{
  const button=$('rescan'),status=$('rescanStatus')
  if(button.hidden||button.disabled||current||!$('candidates').open)return
  button.disabled=true
- status.textContent='正在扫描本地片库…'
+ status.textContent='正在刷新媒体库…'
  try{
   const response=await fetch('/api/v1/library/rescan',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',redirect:'error'})
   if(response.status!==204)throw Error()

@@ -455,6 +455,7 @@ func main() {
 	xmlFeed := flag.String("discover-xml", "", "optional trusted RSS 2.0 or Atom candidate feed URL")
 	feedURL := flag.String("discover-url", "", "optional trusted candidate JSON subscription URL")
 	every := flag.Duration("discover-every", 0, "poll period (minimum 15m), default once at startup")
+	cloudRescan := flag.Duration("private-rescan", 0, "refresh a private OpenList library periodically (minimum 5m)")
 	rescan := flag.Duration("strm-rescan", 0, "refresh a dedicated STRM library periodically (minimum 5m)")
 	mobileAddr := flag.String("device-https", "", "optional private device TLS listener IP:port")
 	allowedDevices := flag.String("device-allow", "", "comma-separated permitted device IPs")
@@ -535,6 +536,12 @@ func main() {
 		}
 		defer root.Close()
 		coverRoot = root
+	}
+	if *cloudRescan != 0 {
+		if privateSource == nil || *cloudRescan < 5*time.Minute || *rescan != 0 {
+			log.Fatal("Private rescan requires private OpenList and an interval of at least five minutes")
+		}
+		*localRescan = true
 	}
 	if *importLimit < 0 || (*importLimit > 0 && (!*localRescan || (*stagePath == "" && *stageBase == ""))) {
 		log.Fatal("Staged import requires staging and local rescan")
@@ -843,7 +850,8 @@ func main() {
 	}
 	handler := mediaServer(items, db, *ffmpeg, *dispatchURL, dispatchKey)
 	var refresh func() bool
-	if *rescan > 0 || *localRescan {
+	scanInterval := max(*rescan, *cloudRescan)
+	if scanInterval > 0 || *localRescan {
 		var live atomic.Pointer[http.Handler]
 		// Keep the initial interface separate from the wrapper below.
 		initial := handler
@@ -859,7 +867,7 @@ func main() {
 				next, err = local(localRoot, *recursive)
 				if err == nil && privateSource != nil {
 					more, e := privateSource.libraryItems()
-					if e != nil {
+					if e != nil || len(more) == 0 {
 						return false
 					}
 					next = append(next, more...)
@@ -883,13 +891,13 @@ func main() {
 			live.Store(&candidate)
 			return true
 		}
-		if *rescan > 0 {
+		if scanInterval > 0 {
 			go func() {
-				ticker := time.NewTicker(*rescan)
+				ticker := time.NewTicker(scanInterval)
 				defer ticker.Stop()
 				for range ticker.C {
 					if !refresh() {
-						log.Print("STRM scan incomplete; previous library retained")
+						log.Print("Library scan incomplete; previous library retained")
 					}
 				}
 			}()
