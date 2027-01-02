@@ -60,6 +60,8 @@ class Library : Activity() {
     private var versions = emptyMap<String, List<MediaVersion>>()
     private var versionDialog: android.app.AlertDialog? = null
     private lateinit var switchVersion: Button
+    private lateinit var nextEpisode: Button
+    private var successors = emptyMap<String, Pair<String, String>>()
     private var query = ""
     private var filter = LibraryFilter.ALL
     private var firstHome = true
@@ -124,6 +126,7 @@ class Library : Activity() {
         selectedSeason = null
         versionDialog?.dismiss()
         versions = emptyMap()
+        successors = emptyMap()
         session.delete()
         server = null
         token = ""
@@ -231,11 +234,15 @@ class Library : Activity() {
         scroll = ScrollView(this).apply { addView(list) }
         screen = PlayerView(this).apply { visibility = View.GONE }
         switchVersion = button("版本") { chooseVersion(playing) }
+        nextEpisode = button("下一集") {
+            successors[playing]?.let { (id, label) -> playLatest(id, label) }
+        }
         tracks = LinearLayout(this).apply {
             visibility = View.GONE
             addView(button("音轨") { chooseTrack(C.TRACK_TYPE_AUDIO) })
             addView(button("字幕") { chooseTrack(C.TRACK_TYPE_TEXT) })
             addView(switchVersion)
+            addView(nextEpisode)
             addView(button("返回片库") { returnToLibrary() })
             if (!television) for (i in 0 until childCount)
                 getChildAt(i).layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -433,6 +440,9 @@ class Library : Activity() {
             val episodes = byId.filterValues { it.optString("series").isNotBlank() }.mapValues { (_, item) ->
                 Episode(item.getString("series").trim(), item.optInt("season"), item.optInt("episode"), nameOf(item))
             }
+            val nextById = nextEpisodes(episodes.filterKeys { id ->
+                byId.getValue(id).optString("stream") == "/api/v1/media/$id"
+            }).mapValues { (_, id) -> id to episodes.getValue(id).label }
             val shows = episodes.values.groupBy { it.series }.mapValues { (_, list) ->
                 list.map { it.season }.distinct().sorted()
             }.toSortedMap()
@@ -461,6 +471,7 @@ class Library : Activity() {
             runOnUiThread {
                 if (ticket != epoch || isDestroyed) return@runOnUiThread
                 versions = grouped
+                successors = nextById
                 if (firstHome && ranked.isNotEmpty()) filter = LibraryFilter.SUGGEST
                 firstHome = false
                 if (selectedSeries?.let { it !in shows } == true) selectedSeries = null
@@ -905,6 +916,9 @@ class Library : Activity() {
         resumePoint = pos
         hasStarted = false
         val group = versions[id]
+        val next = successors[id]
+        nextEpisode.visibility = if (next == null) View.GONE else View.VISIBLE
+        nextEpisode.contentDescription = next?.let { "下一集 · ${it.second}" }
         switchVersion.visibility = if (group == null) View.GONE else View.VISIBLE
         note.text = if (group == null) title else {
             val current = group.indexOfFirst { it.id == id }
@@ -938,7 +952,10 @@ class Library : Activity() {
                 if (state == Player.STATE_READY && !p.isCurrentMediaItemSeekable && pos > 0) {
                     note.text = "此文件无法跳转，从头播放 · 已保留原进度"
                 }
-                if (state == Player.STATE_ENDED) save()
+                if (state == Player.STATE_ENDED) {
+                    save()
+                    if (television && nextEpisode.visibility == View.VISIBLE) nextEpisode.requestFocus()
+                }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (player !== p) return

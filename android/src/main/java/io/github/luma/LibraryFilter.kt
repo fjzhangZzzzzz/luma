@@ -28,3 +28,18 @@ internal data class Episode(val series: String, val season: Int, val episode: In
         val order = compareBy(Episode::series, Episode::season, Episode::episode, Episode::title)
     }
 }
+
+// Never jump a gap, pick a cut arbitrarily or cross a season boundary.
+internal fun nextEpisodes(rows: Map<String, Episode>): Map<String, String> {
+    val slots = rows.entries.filter {
+        it.value.series.isNotBlank() && it.value.season > 0 && it.value.episode > 0
+    }.groupBy { (_, ep) -> Triple(ep.series, ep.season, ep.episode) }
+    return buildMap {
+        for ((slot, entries) in slots) {
+            val (series, season, number) = slot
+            val current = entries.singleOrNull() ?: continue
+            val next = slots[Triple(series, season, number + 1)]?.singleOrNull() ?: continue
+            put(current.key, next.key)
+        }
+    }
+}

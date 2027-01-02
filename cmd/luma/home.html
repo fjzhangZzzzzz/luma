@@ -936,6 +936,12 @@ function go(key,query=''){
  if(key==='resume')syncShelf()
 }
 let reviewReturn
+function followingEpisode(x){
+ if(!x.series?.trim()||!(x.season>0)||!(x.episode>0)||!x.stream)return null
+ const season=items.filter(y=>y.series?.trim()===x.series.trim()&&y.season===x.season&&y.stream)
+ const next=season.filter(y=>y.episode===x.episode+1)
+ return next.length===1&&season.filter(y=>y.episode===x.episode).length===1?next[0]:null
+}
 function detail(x,focus,candidateId){
  if(!current)reviewReturn=candidateId
  if(!current){backPos=scrollY;backFocus=focus;history.pushState({detail:true},'','#detail')}
@@ -948,6 +954,11 @@ function detail(x,focus,candidateId){
  name.append(el('h1','',title(x)),el('div','muted',[x.year,source(x),x.p.d?Math.ceil(x.p.d/60)+' 分钟':''].filter(Boolean).join('   ·   ')))
  const actions=controls(x,true)
  if(x.stream){const b=btn(x.p.t?'▶ 续播 '+seconds(x.p.t):'▶ 播放',()=>play(x),'primary');b.id='play';actions.prepend(b);if(compatible){actions.append(btn(x.p.t?'兼容续播 '+seconds(x.p.t):'兼容播放',()=>play(x,true),''));if(x.p.t)actions.append(btn('兼容播放 · 从头开始',()=>play(x,true,0),''))}}
+ const next=followingEpisode(x)
+ if(next){
+  const follow=btn('下一集 · 第 '+next.episode+' 集',()=>{if(current===x){detail(next);play(next)}})
+  follow.id='nextEpisode';follow.title=title(next);actions.append(follow)
+ }
  ribbon.append(name,actions)
  const versions=x.workId?items.filter(y=>y.workId===x.workId&&y.stream):[]
  if(versions.length>1){

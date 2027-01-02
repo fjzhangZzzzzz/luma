@@ -79,6 +79,8 @@ Start Luma with a dedicated folder containing only the test video. Verify the fi
 
 Other apps on the same device may access the forwarded port during this test. Remove the mapping with `adb -s DEVICE reverse --remove tcp:18096` and stop the server when finished.
 
+Web, Android and TV offer Next Episode for consecutive, uniquely identified episodes within one season. Selecting it checks the next episode’s own resume position. Missing episodes, specials and ambiguous versions require manual selection.
+
 Android and TV keep refresh and device actions above the scrolling list.
 Disconnecting asks for confirmation. Search matches all whitespace-separated
 terms across title, series, actor, genre and year in the current category.
