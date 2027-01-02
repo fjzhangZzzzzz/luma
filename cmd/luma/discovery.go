@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 )
@@ -29,7 +30,7 @@ func validDiscoveryURL(raw string) bool {
 	return u.Path == "" || path.Clean(u.Path) == u.Path
 }
 
-// Only a configured JSON document can contribute candidates. Never request
+// Only a configured document can contribute candidates. Never request
 // resources named by the document or expose the provider URL in errors.
 func discover(ctx context.Context, db *sql.DB, endpoint string, rules ...ratingRule) error {
 	if endpoint == "" {
@@ -44,6 +45,27 @@ func discover(ctx context.Context, db *sql.DB, endpoint string, rules ...ratingR
 }
 
 func fetchSubscription(ctx context.Context, endpoint string, apply func([]byte) error) error {
+	return fetchDocument(ctx, endpoint, []string{"application/json"}, apply)
+}
+
+func discoverSyndication(ctx context.Context, db *sql.DB, endpoint string, rules ...ratingRule) error {
+	if endpoint == "" {
+		return nil
+	}
+	types := []string{"application/rss+xml", "application/atom+xml", "application/xml", "text/xml"}
+	return fetchDocument(ctx, endpoint, types, func(data []byte) error {
+		feed, err := syndicationJSON(data)
+		if err != nil {
+			return err
+		}
+		if err := initQueue(db); err != nil {
+			return err
+		}
+		return importFeed(db, feed, rules...)
+	})
+}
+
+func fetchDocument(ctx context.Context, endpoint string, types []string, apply func([]byte) error) error {
 	if !validDiscoveryURL(endpoint) {
 		return errDiscovery
 	}
@@ -66,7 +88,7 @@ func fetchSubscription(ctx context.Context, endpoint string, apply func([]byte) 
 		if e != nil {
 			return errDiscovery
 		}
-		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Accept", strings.Join(types, ", "))
 		req.Header.Set("Accept-Encoding", "identity")
 		res, e := c.Do(req)
 		if e != nil {
@@ -78,7 +100,7 @@ func fetchSubscription(ctx context.Context, endpoint string, apply func([]byte) 
 		}
 		defer res.Body.Close()
 		typ, params, e := mime.ParseMediaType(res.Header.Get("Content-Type"))
-		if res.StatusCode != 200 || e != nil || typ != "application/json" || len(res.Header.Values("Content-Type")) != 1 || (params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8")) || res.Header.Get("Content-Encoding") != "" || res.ContentLength > maxDiscoveryBytes {
+		if res.StatusCode != 200 || e != nil || !slices.Contains(types, typ) || len(res.Header.Values("Content-Type")) != 1 || (params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8")) || res.Header.Get("Content-Encoding") != "" || res.ContentLength > maxDiscoveryBytes {
 			return errDiscovery
 		}
 		data, e := io.ReadAll(io.LimitReader(res.Body, maxDiscoveryBytes+1))
