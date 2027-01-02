@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"regexp"
+	"strings"
 )
 
 const catalogLimit = 16 << 20
@@ -92,6 +95,23 @@ func applyCatalog(items []item, root string, private bool) error {
 	for i := range items {
 		x := &items[i]
 		row, ok := byID[x.ID]
+		if private && !ok && x.Source == "OpenList" {
+			code := privateCloudCode(x.Source, x.Name)
+			if code != "" && x.Name == code+path.Ext(x.Name) {
+				raw := sidecar(dir, code+".nfo", maxCandidateNFOBytes)
+				if len(raw) > 0 {
+					var m struct {
+						IDs   []string `xml:"id"`
+						Title string   `xml:"title"`
+					}
+					f, e := parseCandidateNFO(raw)
+					if e == nil && xml.Unmarshal(raw, &m) == nil && len(m.IDs) == 1 && strings.EqualFold(strings.TrimSpace(m.IDs[0]), code) && strings.TrimSpace(m.Title) != "" {
+						row = catalogRow{ID: x.ID, Title: m.Title, Actors: f.Actors, Genres: f.Genres, Plot: f.Plot, Ratings: f.Ratings}
+						ok = true
+					}
+				}
+			}
+		}
 		if !ok || (private && x.Source != "OpenList") || (!private && x.Source != "STRM") {
 			continue
 		}

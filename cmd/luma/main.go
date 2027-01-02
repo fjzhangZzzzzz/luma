@@ -492,6 +492,9 @@ func main() {
 	mobileCert := flag.String("device-cert", "", "device TLS server certificate")
 	mobileKey := flag.String("device-key", "", "device TLS server private key")
 	offlinePreview := flag.String("offline-preview", "", "read a versioned offline manifest without registering a receiver")
+	organizeBase := flag.String("organize-openlist", "", "私有云端整理接口")
+	organizeStage := flag.String("organize-stage", "", "整理账号内的暂存根目录")
+	organizeDest := flag.String("organize-dest", "", "整理账号内的正式根目录")
 	weeklyDownload := flag.Bool("weekly-download", false, "允许私有周榜逐项确认下载")
 	offlineFile := flag.String("offline-manifest", "", "private allowlist for explicitly confirmed OpenList 115 Open tasks")
 	dailyTasks := flag.Int64("offline-daily-tasks", 0, "本库每天最多提交的 115 任务数")
@@ -657,6 +660,20 @@ func main() {
 		if *importLimit > 0 {
 			previews.completed = downloads.completed
 		}
+	}
+	var organizer *cloudOrganizer
+	if *organizeBase != "" || *organizeStage != "" || *organizeDest != "" {
+		ops := cloudOps{*organizeBase, os.Getenv("LUMA_ORGANIZE_TOKEN")}
+		cleaner := cloudOps{*organizeBase, os.Getenv("LUMA_CLEANUP_TOKEN")}
+		if !*weeklyDownload || !*localRescan || privateSource == nil || *weeklyJav == "" || *catalogRoot == "" || !ops.valid() || !cloudDirectory(*organizeStage) || !cloudDirectory(*organizeDest) || !validSTRMPath(*organizeStage) || !validSTRMPath(*organizeDest) || !strings.HasSuffix(*dir, *organizeDest) || !strings.HasSuffix(*organizeStage, *stageDir) || strings.HasPrefix(strings.ToLower(*organizeStage)+"/", strings.ToLower(*organizeDest)+"/") || strings.HasPrefix(strings.ToLower(*organizeDest)+"/", strings.ToLower(*organizeStage)+"/") || ops.token == downloads.writeToken || ops.token == previews.token || ops.token == privateSource.token || cleaner.token != "" && (!cleaner.valid() || cleaner.token == ops.token || cleaner.token == downloads.writeToken || cleaner.token == previews.token || cleaner.token == privateSource.token) {
+			log.Fatal("整理需要独立身份、私有目录、刮削器与周榜下载")
+		}
+		root, e := os.OpenRoot(*catalogRoot)
+		if e != nil {
+			log.Fatal("无法打开私有元数据目录")
+		}
+		defer root.Close()
+		organizer = &cloudOrganizer{library: privateSource, ops: ops, cleaner: cleaner, stage: *organizeStage, dest: *organizeDest, receiver: downloads, metadata: root, scrape: javScraper{bin: *weeklyJav}.run}
 	}
 	relinking := *relinkList || *relinkFrom != "" || *relinkTo != "" || *relinkApply
 	if relinking {
@@ -1187,6 +1204,11 @@ func main() {
 				weeklyReceiver = downloads
 			}
 			handler = weeklyVersions(handler, db, *busModule, *publicHints, scrape, weeklyReceiver)
+		}
+		if organizer != nil {
+			organizer.db = db
+			organizer.refresh = refresh
+			handler = organizer.wrap(handler)
 		}
 		handler = localInsights(handler)
 		if *localRescan {

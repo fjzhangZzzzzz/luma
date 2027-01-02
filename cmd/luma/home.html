@@ -305,6 +305,7 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <dialog id="candidates">
 <form method="dialog"><button style="float:right">关闭</button><h2>候选审核</h2></form>
 <p class="muted">选择入库只记录决定。派发需另行确认。</p>
+<details id="cloudOrganize" hidden style="overflow-wrap:anywhere"></details>
 <button id="rescan" type="button" hidden>刷新媒体库</button>
 <span id="rescanStatus" role="status"></span>
 <form id="candidate">
@@ -2581,12 +2582,94 @@ async function checkDiscovery(manual=false){
  finally{if(ticket===discoveryTicket)button.disabled=false}
 }
 $('refreshDiscovery').onclick=()=>checkDiscovery(true)
+let cloudBusy=false,cloudResults=false
+async function loadCloudOrganize(){
+ if(!privateLibrary||cloudBusy)return
+ const root=$('cloudOrganize'),path='/api/v1/cloud-organize'
+ cloudBusy=true
+ root.hidden=true
+ cloudResults=false
+ root.replaceChildren()
+ const refresh=btn('刷新入库预览',loadCloudOrganize)
+ try{
+  const response=await fetch(path,{cache:'no-store',redirect:'error'})
+  if(response.status===404)return
+  if(!response.ok)throw Error()
+  const data=await response.json(),rows=data.items||[]
+  root.append(el('summary','','云端入库 · '+rows.length+' 项'),refresh)
+  root.hidden=false
+  if(!rows.length){
+   root.append(el('p','muted','暂无待入库回执'))
+   return
+  }
+  root.append(el('p','muted','逐项核对后勾选，最多 20 项。确认后将从暂存区移动到云端正式目录。'))
+  const choices=[],clean=el('input'),submit=btn('',commit),status=el('p')
+  status.setAttribute('role','status')
+  clean.type='checkbox'
+  for(const item of rows){
+   const line=el('section'),label=el('label'),box=el('input')
+   box.type='checkbox'
+   box.disabled=!!item.blocked||!item.revision
+   box.onchange=update
+   label.append(box,' 回执 #'+item.id+' · '+(item.target||'目标待核对')+' · '+(item.bytes?previewSize(item.bytes):'大小未知'))
+   line.append(label)
+   for(const [name,files] of [['匹配字幕',item.subtitles],['可选清理',item.trash],['保留待核',item.held]]){
+    if(files?.length)line.append(el('div','muted',name+' · '+files.join('、')))
+   }
+   if(box.disabled)line.append(el('p','',item.blocked||'缺少预览版本，请刷新核对'))
+   root.append(line)
+   choices.push({box,item})
+  }
+  const cleanupLabel=el('label')
+  cleanupLabel.append(clean,' 入库核验通过后删除所选任务列出的可清理文件')
+  root.append(cleanupLabel,status,submit)
+  function selected(){return choices.filter(c=>c.box.checked&&!c.box.disabled).map(c=>c.item)}
+  function update(){
+   const list=selected()
+   clean.checked=false
+   cleanupLabel.hidden=!(data.cleanup===true&&list.some(x=>x.trash?.length))
+   submit.disabled=!list.length||list.length>20
+   submit.textContent='云端入库（'+list.length+' 项）'
+   status.textContent=list.length>20?'每次最多 20 项，请减少选择。':''
+  }
+  update()
+  async function commit(){
+   const list=selected(),cleanup=!cleanupLabel.hidden&&clean.checked
+   if(cloudBusy||!list.length||list.length>20)return
+   const files=list.map(x=>[x.target,...(x.subtitles||[])].join('、')).join('\n')
+   const warning=cleanup?'核验通过后删除：'+list.flatMap(x=>x.trash||[]).join('、'):'保留所有附带文件。'
+   if(!confirm('确认移动 '+list.length+' 项到云端正式目录？\n'+files+'\n'+warning))return
+   cloudBusy=true
+   refresh.disabled=submit.disabled=clean.disabled=true
+   for(const c of choices)c.box.disabled=true
+   status.textContent='正在入库，请勿重复提交。'
+   let results=[]
+   try{
+    const r=await fetch(path,{method:'POST',redirect:'error',cache:'no-store',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({items:list.map(({id,revision})=>({id,revision})),confirm:true,cleanup})})
+    if(r.ok)results=(await r.json()).results||[]
+   }catch{} // 回执不明时逐项提示核对，不自动重试。
+   finally{cloudBusy=false;refresh.disabled=false}
+   cloudResults=true
+   status.textContent='本次入库结果'
+   for(const x of list){
+    const result=results.find(y=>y.id===x.id)
+    root.append(el('p','',x.target+' · '+(result?(result.imported?'已入库':'入库未确认')+' · '+result.message:'结果未知，请核对暂存区和正式目录，勿重复提交。')))
+   }
+   root.append(btn('刷新片库',()=>$('rescan').hidden?location.reload():$('rescan').click()))
+  }
+ }catch{
+  root.replaceChildren(el('summary','','云端入库 · 暂时无法预览'),refresh)
+  root.hidden=false
+ }finally{cloudBusy=false}
+}
 function openReview(focusId,interestFilter){
  if($('inbox').hidden)return
  if(focusId==null)clearReviewFilters()
  if(interestFilter)$('reviewInterest').value=interestFilter
  $('reviewCount').textContent=''
  clearAdvice();$('decisions').replaceChildren();$('candidates').showModal();checkDiscovery()
+ if(!cloudResults)loadCloudOrganize()
  queue.then(()=>{if($('candidates').open)queueUpdate(null,focusId)})
 }
 $('inbox').onclick=()=>openReview()

@@ -316,7 +316,7 @@ func promotionalClip(name string, size int64) bool {
 
 func packageAttachment(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".jpg", ".jpeg", ".png", ".webp", ".txt", ".nfo", ".srt", ".ass", ".ssa", ".vtt", ".sub":
+	case ".url", ".jpg", ".jpeg", ".png", ".webp", ".txt", ".nfo", ".srt", ".ass", ".ssa", ".vtt", ".sub":
 		return true
 	}
 	return false
