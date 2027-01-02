@@ -296,7 +296,7 @@ func plansForStatus(tx *sql.Tx, status string) ([]planEntry, error) {
 	if e = rows.Err(); e != nil {
 		return nil, e
 	}
-	rows, e = tx.Query("SELECT id,code,classic,qualified,story FROM candidates WHERE status=? ORDER BY id", status)
+	rows, e = tx.Query("SELECT id,code,classic,qualified,story,json_extract(f.features,'$.publisherTitle') IS NOT NULL FROM candidates LEFT JOIN candidate_features f ON f.candidate=candidates.id WHERE status=? ORDER BY id", status)
 	if e != nil {
 		return nil, e
 	}
@@ -304,11 +304,14 @@ func plansForStatus(tx *sql.Tx, status string) ([]planEntry, error) {
 	result := []planEntry{}
 	for rows.Next() {
 		var q queueItem
-		if e = rows.Scan(&q.ID, &q.Code, &q.Classic, &q.Qualified, &q.Story); e != nil {
+		var conflict bool
+		if e = rows.Scan(&q.ID, &q.Code, &q.Classic, &q.Qualified, &q.Story, &conflict); e != nil {
 			return nil, e
 		}
 		entry := choosePlan(q, versions[q.Code], counts, existing[q.Code])
-		if revision.Valid && revision.String == "" {
+		if conflict {
+			entry = planEntry{ID: q.ID, Code: q.Code, Blocked: true, Reason: "发行方标题不同，作品身份待核"}
+		} else if revision.Valid && revision.String == "" {
 			entry = planEntry{ID: q.ID, Code: q.Code, Blocked: true, Reason: "版本清单暂不可用，请稍后重新核对"}
 		} else if !entry.Blocked {
 			entry.Revision = revision.String

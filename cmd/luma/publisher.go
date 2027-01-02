@@ -55,6 +55,17 @@ func publisherText(n *html.Node) string {
 }
 
 // 仅解析当前作品资料表。页脚和相关推荐中的演员不得混入。
+type titleMismatch struct{ title string }
+
+func (titleMismatch) Error() string { return "发行方标题不一致" }
+
+func recordTitleMismatch(db *sql.DB, item feedCandidate, conflict titleMismatch) error {
+	_, err := db.Exec(`INSERT INTO candidate_features(candidate,features)
+ SELECT id,json_object('publisherTitle',?) FROM candidates WHERE code=? AND title=? AND status='pending'
+ ON CONFLICT(candidate) DO UPDATE SET features=json_set(features,'$.publisherTitle',?)`, conflict.title, item.Code, item.Title, conflict.title)
+	return err
+}
+
 func publisherFeatures(data []byte, item feedCandidate) (candidateFeatures, error) {
 	var v candidateFeatures
 	if len(data) > maxDiscoveryBytes || !utf8.Valid(data) {
@@ -85,12 +96,19 @@ func publisherFeatures(data []byte, item feedCandidate) (candidateFeatures, erro
 		}
 		*target = n
 	}
-	if table == nil || title == nil || plot == nil || item.Code+" "+publisherText(title) != item.Title {
+	if table == nil || title == nil || plot == nil {
 		return v, errDiscovery
 	}
 	matches := publisherDVD.FindAllStringSubmatch(publisherText(table), 2)
 	if len(matches) != 1 || strings.ToUpper(matches[0][1])+"-"+matches[0][2] != item.Code {
 		return v, errDiscovery
+	}
+	name := publisherText(title)
+	if name == "" || len(name) > 2048 || !feedPlain(name) {
+		return v, errDiscovery
+	}
+	if item.Code+" "+name != item.Title {
+		return v, titleMismatch{item.Code + " " + name}
 	}
 	v.Plot = publisherText(plot)
 	field := ""
@@ -166,6 +184,9 @@ func enrichPublisher(ctx context.Context, db *sql.DB, feed []byte, limit int) er
 		calls++
 		err = fetchDocument(ctx, endpoint, []string{"text/html"}, func(data []byte) error {
 			v, e := publisherFeatures(data, item)
+			if mismatch, ok := e.(titleMismatch); ok {
+				return recordTitleMismatch(db, item, mismatch)
+			}
 			if e != nil {
 				return e
 			}
@@ -175,6 +196,9 @@ func enrichPublisher(ctx context.Context, db *sql.DB, feed []byte, limit int) er
 			}
 			defer tx.Rollback()
 			if e = saveSourcedFeatures(tx, item.Code, v, "Attackers"); e != nil {
+				return e
+			}
+			if _, e = tx.Exec(`UPDATE candidate_features SET features=json_remove(features,'$.publisherTitle') WHERE candidate IN (SELECT id FROM candidates WHERE code=? AND title=? AND status='pending') AND json_extract(features,'$.publisherTitle') IS NOT NULL`, item.Code, item.Title); e != nil {
 				return e
 			}
 			return tx.Commit()
