@@ -16,11 +16,17 @@ import (
 )
 
 func discoverListing(ctx context.Context, db *sql.DB, endpoint string) error {
+	return discoverListingDetails(ctx, db, endpoint, 0)
+}
+
+func discoverListingDetails(ctx context.Context, db *sql.DB, endpoint string, limit int) error {
 	if endpoint == "" {
 		return nil
 	}
-	return fetchDocument(ctx, endpoint, []string{"text/html"}, func(data []byte) error {
-		feed, err := parseListing(data, endpoint == publisherReleases)
+	var feed []byte
+	err := fetchDocument(ctx, endpoint, []string{"text/html"}, func(data []byte) error {
+		var err error
+		feed, err = parseListing(data, endpoint == publisherReleases)
 		if err != nil {
 			return err
 		}
@@ -30,6 +36,15 @@ func discoverListing(ctx context.Context, db *sql.DB, endpoint string) error {
 		// 列表中的评分缺少已核实的投票数，此处不得据此判定来源合格。
 		return importFeed(db, feed)
 	})
+	if err == nil && limit > 0 && endpoint == publisherReleases {
+		if e := enrichPublisher(ctx, db, feed, limit); e != nil {
+			if e == discoveryIssue("unavailable") {
+				return discoveryIssue("details")
+			}
+			return e
+		}
+	}
+	return err
 }
 
 var listingScore = regexp.MustCompile(`^\(?([0-9](?:\.[0-9]{1,2})?|10(?:\.0{1,2})?)\)?$`)

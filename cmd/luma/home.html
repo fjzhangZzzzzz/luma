@@ -2201,7 +2201,7 @@ async function checkDiscovery(manual=false){
   const info=await response.json()
   if(ticket!==discoveryTicket)return
   const names={localCharts:'本地榜单目录',localFeed:'本地候选',localVersions:'本地版本',feed:'候选订阅',candidateNFO:'候选 NFO',listing:'网页榜单',syndication:'RSS / Atom',versions:'版本订阅'}
-  const issues={restricted:'访问受限',limited:'请求过于频繁',redirect:'来源要求跳转',unavailable:'暂不可用',response:'来源响应异常',format:'响应格式或大小异常',rejected:'导入未通过'}
+  const issues={restricted:'访问受限',limited:'请求过于频繁',redirect:'来源要求跳转',unavailable:'暂不可用',response:'来源响应异常',details:'已导入列表，详情暂不可用',mismatch:'已导入列表，部分详情未通过核对',format:'响应格式或大小异常',rejected:'导入未通过'}
   const failed=(info.failed||[]).map(value=>{
    const [source,reason]=value.split(':')
    const [key,index]=source.split('#')
