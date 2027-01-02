@@ -389,6 +389,12 @@ func scanMounted(root, origin, prefix, catalog string) ([]item, error) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "chart-preview" {
+		if len(os.Args) != 5 || chartPreview(os.Args[2], os.Args[3], os.Args[4]) != nil {
+			log.Fatal("榜单预览失败，请检查公开榜单、本机 JAVBus API 和新清单路径")
+		}
+		return
+	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "jellyfin-exporter":
@@ -416,6 +422,8 @@ func main() {
 		}
 	}
 	localRescan := flag.Bool("local-rescan", false, "enable loopback-only manual refresh of a dedicated local library")
+	javBin := flag.String("javinizer-bin", "", "入库前执行的 Javinizer-Go 绝对路径")
+	javConfig := flag.String("javinizer-config", "", "可选的独立刮削配置绝对路径，留空使用内置 STRM 配置")
 	importLimit := flag.Int64("staging-import-max-bytes", 0, "opt into confirmed local copies up to this many bytes per file")
 	stageBase := flag.String("staging-openlist", "", "read-only OpenList origin for loopback staging")
 	stageDir := flag.String("staging-dir", "", "isolated OpenList delivery directory")
@@ -443,6 +451,10 @@ func main() {
 	coverURL := flag.String("candidate-cover-url", "", "optional trusted JPEG base URL for pending candidate codes")
 	publisherCovers := flag.Bool("publisher-covers", false, "从公开发行页低频补齐本机私有封面")
 	covers := flag.String("candidate-covers", "", "private local review JPEG directory")
+	busModule := flag.String("javbus-module", "", "私有库使用的 JavBus API 编译模块绝对路径，读取公开新作和版本线索")
+	masterChart := flag.String("javmaster-chart", "", "JavMaster 公开高评价缓存 javlibrary_best_rated.json 的绝对路径")
+	bestRated := flag.Bool("best-rated", false, "私有库定期读取公开最高评价榜单")
+	busPreview := flag.String("javbus-preview", "", "本机 JAVBus API 地址，仅用于榜单版本预览")
 	charts := flag.String("listing-dir", "", "trusted folder of saved public HTML charts")
 	feeds := flag.String("feeds", "", "private candidate JSON directory imported at startup")
 	versionsURL := flag.String("versions-url", "", "trusted JSON version inventory subscription; alternative to -versions")
@@ -493,6 +505,12 @@ func main() {
 	var rules ratingRules
 	flag.Var(&rules, "rating-rule", "allow 720p for new feed ratings meeting SOURCE:SCORE:VOTES (repeat per source)")
 	flag.Parse()
+	if *masterChart != "" {
+		if *bestRated || !filepath.IsAbs(*masterChart) || filepath.Base(*masterChart) != "javlibrary_best_rated.json" {
+			log.Fatal("请选择一个高评榜来源，并指定 JavMaster 公开高评价缓存")
+		}
+		*bestRated = true
+	}
 	var privateTLS *tls.Config
 	var privateSource *previewSource
 	if *privateBase != "" {
@@ -589,6 +607,12 @@ func main() {
 		defer stage.Close()
 		previews = &previewSource{root: stage}
 	}
+	if *javBin != "" || *javConfig != "" {
+		if *importLimit <= 0 || !filepath.IsAbs(*javBin) || (*javConfig != "" && !filepath.IsAbs(*javConfig)) {
+			log.Fatal("刮削需要启用暂存入库并指定程序绝对路径，自定义配置也须为绝对路径")
+		}
+		previews.scraper = &javScraper{*javBin, *javConfig}
+	}
 	var downloads *receiver
 	if *receiverFile != "" || *receiverBudget != 0 {
 		if stage == nil || *dispatchURL != "" {
@@ -659,7 +683,7 @@ func main() {
 	if !listing.valid() || !xmlFeed.valid() || !feedURL.valid() {
 		log.Fatal("发现来源地址无效，请核对订阅配置")
 	}
-	if *every != 0 && ((*charts == "" && *candidateNFO == "" && len(listing) == 0 && len(xmlFeed) == 0 && len(feedURL) == 0 && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
+	if *every != 0 && ((*busModule == "" && !*bestRated && *charts == "" && *candidateNFO == "" && len(listing) == 0 && len(xmlFeed) == 0 && len(feedURL) == 0 && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
 		log.Fatal("Invalid subscription interval")
 	}
 	if *homeTranslations < 0 || *homeTranslations > 12 || (*homeTranslations > 0 && (!*privateLibrary || !*homeAdvisor || *advisorURL == "" || *candidateLimit == 0)) {
@@ -819,6 +843,15 @@ func main() {
 	if *feeds != "" && importFeeds(db, *feeds, rules...) != nil {
 		log.Fatal("Invalid candidate feed")
 	}
+	if *busModule != "" && (!*privateLibrary || *indexOnly || *containerHTTP || *busPreview != "" || !filepath.IsAbs(*busModule) || filepath.Base(*busModule) != "javbus-parser.js") {
+		log.Fatal("公开版本模块仅支持私有库、受信任绝对路径，与本机 API 二选一")
+	}
+	if *bestRated && (!*privateLibrary || *containerHTTP || *indexOnly) {
+		log.Fatal("最高评价榜单仅支持私有库")
+	}
+	if *busPreview != "" && (!*bestRated || !localBus(*busPreview) || downloads != nil || *dispatchURL != "" || *versions != "" || *versionsURL != "" || *offlinePreview != "") {
+		log.Fatal("榜单版本预览需要本机接口和独立只读清单")
+	}
 	if *offlinePreview != "" {
 		if downloads != nil || *dispatchURL != "" || *versions != "" || *versionsURL != "" || *containerHTTP || *indexOnly || previewOfflineInventory(db, *offlinePreview) != nil {
 			log.Fatal("Offline preview requires a valid versioned manifest and no other inventory or dispatch endpoint")
@@ -849,7 +882,8 @@ func main() {
 	}
 	var artwork publisherArtwork
 	var discovery *discoveryMonitor
-	if *charts != "" || *candidateNFO != "" || len(listing) != 0 || len(xmlFeed) != 0 || len(feedURL) != 0 || *versionsURL != "" || *feeds != "" || *versions != "" {
+	var nextChart, nextBus time.Time
+	if *busModule != "" || *bestRated || *charts != "" || *candidateNFO != "" || len(listing) != 0 || len(xmlFeed) != 0 || len(feedURL) != 0 || *versionsURL != "" || *feeds != "" || *versions != "" {
 		var nextHints time.Time
 		if *publicHints {
 			var latest int64
@@ -876,6 +910,18 @@ func main() {
 				failed = append(failed, "localCharts")
 			}
 			var codes []string
+			if *busModule != "" && !time.Now().Before(nextBus) {
+				nextBus = time.Now().Add(12 * time.Hour)
+				if err := refreshBusModule(context.Background(), db, *busModule); err != nil {
+					failed = append(failed, discoveryFailure("javbus", err))
+				}
+			}
+			if *bestRated && !time.Now().Before(nextChart) {
+				nextChart = time.Now().Add(12 * time.Hour)
+				if err := refreshChart(context.Background(), db, *busPreview, *masterChart); err != nil {
+					failed = append(failed, discoveryFailure("bestRated", err))
+				}
+			}
 			var groups [][]string
 			var collect func([]feedCandidate)
 			if *publicHints && !time.Now().Before(nextHints) {

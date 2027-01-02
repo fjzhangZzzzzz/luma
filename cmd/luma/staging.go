@@ -14,6 +14,7 @@ import (
 )
 
 type previewSource struct {
+	scraper          *javScraper
 	root             *os.Root
 	base, dir, token string
 }
