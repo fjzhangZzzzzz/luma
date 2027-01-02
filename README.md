@@ -360,7 +360,10 @@ retains its ID.
 
 In the loopback review dialog, expand a candidate to inspect its cast, genres,
 synopsis and individual ratings. Feed records can carry up to eight unique
-sources on a 0–10 scale. An absent vote count is unknown. Zero means a known
+sources. Scores default to 0–10. Set `"max":5` for a five-point source
+or `"max":10` for ten points. Luma normalizes once to 0–10 for storage,
+display, ranking and rules. It never guesses the scale from a low score.
+An absent vote count is unknown. Zero means a known
 count of zero. By default, ratings alone do not grant a quality exception.
 
 For existing pending items, choose one trusted rating source and enter both
@@ -384,8 +387,10 @@ remain available. The 720p floor still applies.
 Both directory imports and HTTPS discovery record the first matching rule
 with the evidence in the local review queue. A match leaves the candidate
 pending. It never approves or dispatches a request. Adding ratings to a
-pending item without ratings can qualify it. Changing flags or reimporting
-does not rewrite existing ratings, matches or reviewed items.
+pending item without ratings can qualify it. A later import can supply a
+missing count if the source and normalized score match. This new evidence
+can trigger an enabled rule. Existing counts (including zero), scores,
+matches and reviewed items are preserved.
 
 ```json
 [{"code":"TEST-123","height":1080,"actors":["Example"],"genres":["Mystery"],"plot":"A pilot flies.","ratings":[{"source":"Survey","score":8.3,"votes":120},{"source":"Panel","score":7.1}]}]
