@@ -718,8 +718,9 @@ let homeTranslations=0
 const plotRequests=new Map()
 function homePlot(id){
  const panel=el('div','homePlot'),path='/api/v1/candidate-details/'+id
- function show(text){
+ function show(text,translated=false){
   const details=el('details'),summary=el('summary','',Array.from(text).slice(0,48).join('')+(Array.from(text).length>48?'…':''))
+  summary.prepend(translated?'译文 · ':'原文 · ')
   details.append(summary,el('p','',text))
   panel.replaceChildren(details)
  }
@@ -727,7 +728,8 @@ function homePlot(id){
  async function translate(){
   if(!panel.isConnected)return
   attempted=true
-  panel.textContent='正在翻译…'
+  const action=panel.querySelector('button')
+  if(action){action.disabled=true;action.textContent='正在翻译…'}
   try{
    if(!plotRequests.has(id)){
     plotRequests.set(id,fetch(path+'/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})})
@@ -736,18 +738,26 @@ function homePlot(id){
    }
    const text=await plotRequests.get(id)
    if(!text)throw Error()
-   show(text)
-  }catch(e){panel.replaceChildren(btn(e.message==='429'?'翻译繁忙或已达限额，稍后重试':'重试翻译',translate));return false}
+   show(text,true)
+  }catch(e){
+   if(action){
+    action.disabled=false
+    action.textContent=e.message==='429'?'翻译繁忙或已达限额，稍后重试':'重试翻译'
+   }
+   return false
+  }
   return true
  }
  panel.loadPlot=async()=>{
   try{
    const r=await fetch(path,{cache:'no-store'})
-   if(!r.ok||!panel.isConnected)return
+   if(!panel.isConnected)return
+   if(!r.ok)throw Error()
    const data=await r.json()
-   if(data.translatedPlot)show(data.translatedPlot)
+   if(data.translatedPlot)show(data.translatedPlot,true)
    else if(data.canTranslate&&data.plot){
-    panel.replaceChildren(btn('翻译简介',translate))
+    show(data.plot)
+    panel.append(btn('翻译简介',translate))
     return ()=>attempted||!panel.isConnected?undefined:translate()
    }else if(data.plot)show(data.plot)
    else panel.textContent='暂无简介'
@@ -755,10 +765,10 @@ function homePlot(id){
  }
  return panel
 }
-async function fillHomePlots(box){
+async function fillHomePlots(box,limit=homeTranslations){
  const panels=[...box.querySelectorAll('.homePlot')]
  const tasks=await Promise.all(panels.map(p=>p.loadPlot()))
- let remaining=homeTranslations
+ let remaining=limit
  for(const run of tasks){
   if(!box.isConnected||document.hidden||remaining<=0)return
   if(!run)continue
@@ -881,10 +891,11 @@ async function loadDiscoveryHome(root,change=null){
    const section=el('section','recentImports')
    shelf(section,'最近发现',recent,null,x=>{
     const card=discoveryCard(x)
-    card.append(el('small','muted','首次导入 · '+new Date(x.summary.firstImportedAt).toLocaleDateString('zh-CN')))
+    card.append(homePlot(x.id),el('small','muted','首次导入 · '+new Date(x.summary.firstImportedAt).toLocaleDateString('zh-CN')))
     return card
    })
    root.append(section)
+   fillHomePlots(section,0)
   }
   showHomeAdvice(root,pending,ticket)
   if(prefs?.actors.length){
