@@ -457,6 +457,7 @@ func main() {
 	coverURL := flag.String("candidate-cover-url", "", "optional trusted JPEG base URL for pending candidate codes")
 	publisherCovers := flag.Bool("publisher-covers", false, "从公开发行页低频补齐本机私有封面")
 	covers := flag.String("candidate-covers", "", "private local review JPEG directory")
+	weeklyJav := flag.String("weekly-javinizer", "", "只为本期公开周榜按需补全资料的 Javinizer-Go 绝对路径")
 	weekly := flag.String("javdb-weekly", "", "私有库只读周榜所用的 javdbapi 程序绝对路径")
 	busModule := flag.String("javbus-module", "", "私有库使用的 JavBus API 编译模块绝对路径，读取公开新作和版本线索")
 	masterChart := flag.String("javmaster-chart", "", "JavMaster 公开高评价缓存 javlibrary_best_rated.json 的绝对路径")
@@ -850,6 +851,9 @@ func main() {
 	if *feeds != "" && importFeeds(db, *feeds, rules...) != nil {
 		log.Fatal("Invalid candidate feed")
 	}
+	if *weeklyJav != "" && (*weekly == "" || !filepath.IsAbs(*weeklyJav)) {
+		log.Fatal("周榜刮削需要启用周榜并指定绝对路径")
+	}
 	if *weekly != "" && (!*privateLibrary || *indexOnly || *containerHTTP || !filepath.IsAbs(*weekly)) {
 		log.Fatal("周榜只允许私有库通过可信程序读取")
 	}
@@ -925,7 +929,7 @@ func main() {
 				var top string
 				if *weekly != "" {
 					var e error
-					top, e = refreshWeekly(context.Background(), db, *weekly, *busModule != "")
+					top, e = refreshWeekly(context.Background(), db, *weekly, *busModule != "", *weeklyJav != "")
 					if e != nil {
 						failed = append(failed, discoveryFailure("javdb", e))
 					}
@@ -1162,8 +1166,12 @@ func main() {
 		if discovery != nil {
 			handler = discovery.wrap(handler)
 		}
-		if *weekly != "" && *busModule != "" {
-			handler = weeklyVersions(handler, db, *busModule, *publicHints)
+		if *weekly != "" && (*busModule != "" || *weeklyJav != "") {
+			var scrape weeklyScrape
+			if *weeklyJav != "" {
+				scrape = javScraper{bin: *weeklyJav}.run
+			}
+			handler = weeklyVersions(handler, db, *busModule, *publicHints, scrape)
 		}
 		handler = localInsights(handler)
 		if *localRescan {

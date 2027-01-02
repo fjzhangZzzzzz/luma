@@ -897,6 +897,25 @@ async function showHomeAdvice(root,pending,ticket,budget){
 function attachVersions(root,x,summary){
  let evidence=indexEvidence(summary)
  if(evidence)root.append(evidence)
+ if(summary.weekly?.enrich){
+  const message=el('small','muted','')
+  const enrich=btn('补全资料',async()=>{
+   enrich.disabled=true
+   message.textContent='正在用 Javinizer 核对资料…'
+   try{
+    const r=await fetch('/api/v1/review/public-metadata',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(x.id),cache:'no-store',redirect:'error'})
+    if(r.status!==204){
+     message.textContent=r.status===429?'请稍后再试，查询间隔至少 5 秒':[404,409].includes(r.status)?'候选状态已变化，请刷新':'未取得可核对的资料，已有内容保留'
+     return
+    }
+    message.textContent='资料已核对'
+    if(root.closest('.ratedDiscovery'))await loadDiscoveryHome($('discoveryHome'))
+    else await queueUpdate(null,x.id)
+   }catch{message.textContent='连接中断，请刷新查看资料'}
+   finally{enrich.disabled=false}
+  },'weeklyMetadata')
+  root.append(enrich,message)
+ }
  if(!summary.weekly?.lookup)return
  const status=el('small','muted','')
  const lookup=btn('查找版本',async()=>{
@@ -1133,6 +1152,15 @@ async function loadDiscoveryHome(root,change=null){
     const rating=ranked.find(v=>v.x.id===x.id).r
     const card=discoveryCard(x)
     card.append(el('small','muted',rating.score.toFixed(2)+' / 10 · '+rating.votes.toLocaleString('zh-CN')+' 人评价'))
+    if(x.summary.weekly?.enrich){
+     const info=el('details','weeklyInfo')
+     info.append(el('summary','','演员、题材与简介'))
+     for(const values of [x.summary.actors,x.summary.genres])if(values?.length)info.append(el('p','muted',values.join('、')))
+     const plot=homePlot(x.id)
+     info.append(plot)
+     info.addEventListener('toggle',()=>{if(info.open&&!plot.started){plot.started=true;plot.loadPlot()}})
+     card.append(info)
+    }
     attachVersions(card,x,x.summary)
     return card
    })
