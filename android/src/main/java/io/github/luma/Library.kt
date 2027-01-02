@@ -263,7 +263,7 @@ class Library : Activity() {
             isSaveEnabled = false
             id = R.id.server_address
             contentDescription = "HTTPS 服务器地址"
-            hint = "https://luma.example.org"
+            hint = "HTTPS 地址或粘贴 LUMA1 连接信息"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine()
             setText(prefs.getString("server", ""))
@@ -274,13 +274,22 @@ class Library : Activity() {
             contentDescription = "服务器证书 SHA-256 指纹"
             hint = "可选 · 64 位十六进制 SHA-256"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            setSingleLine()
+            setHorizontallyScrolling(false)
             isSaveEnabled = false
         }
+        address.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable) {
+                val setup = parseDeviceSetup(s.toString()) ?: return
+                s.replace(0, s.length, setup.origin)
+                fingerprint.setText(setup.pin)
+            }
+        })
         list.addView(address)
         list.addView(fingerprint)
         list.addView(TextView(this).apply {
-            text = "留空使用系统信任。自签证书请从可信渠道核对并粘贴指纹。最多可配对 8 台设备。"
+            text = "获取配对码前请核对地址和指纹。指纹留空使用系统信任。自签证书请从可信渠道核对并粘贴指纹。最多可配对 8 台设备。"
         })
         list.addView(button("获取配对码") {
             val endpoint = serverOrigin(address.text.toString())

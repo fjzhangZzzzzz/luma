@@ -865,6 +865,7 @@ func main() {
 			if err != nil {
 				log.Fatal("Invalid device HTTPS configuration")
 			}
+			handler = deviceSetup(handler, secure)
 			listener, err := net.Listen("tcp", secure.Addr)
 			if err != nil {
 				log.Fatal("Cannot bind device HTTPS listener")
