@@ -451,6 +451,8 @@ func main() {
 	coverURL := flag.String("candidate-cover-url", "", "optional trusted JPEG base URL for pending candidate codes")
 	publisherCovers := flag.Bool("publisher-covers", false, "从公开发行页低频补齐本机私有封面")
 	covers := flag.String("candidate-covers", "", "private local review JPEG directory")
+	bestRated := flag.Bool("best-rated", false, "私有库定期读取公开最高评价榜单")
+	busPreview := flag.String("javbus-preview", "", "本机 JAVBus API 地址，仅用于榜单版本预览")
 	charts := flag.String("listing-dir", "", "trusted folder of saved public HTML charts")
 	feeds := flag.String("feeds", "", "private candidate JSON directory imported at startup")
 	versionsURL := flag.String("versions-url", "", "trusted JSON version inventory subscription; alternative to -versions")
@@ -673,7 +675,7 @@ func main() {
 	if !listing.valid() || !xmlFeed.valid() || !feedURL.valid() {
 		log.Fatal("发现来源地址无效，请核对订阅配置")
 	}
-	if *every != 0 && ((*charts == "" && *candidateNFO == "" && len(listing) == 0 && len(xmlFeed) == 0 && len(feedURL) == 0 && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
+	if *every != 0 && ((!*bestRated && *charts == "" && *candidateNFO == "" && len(listing) == 0 && len(xmlFeed) == 0 && len(feedURL) == 0 && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
 		log.Fatal("Invalid subscription interval")
 	}
 	if *homeTranslations < 0 || *homeTranslations > 12 || (*homeTranslations > 0 && (!*privateLibrary || !*homeAdvisor || *advisorURL == "" || *candidateLimit == 0)) {
@@ -833,6 +835,12 @@ func main() {
 	if *feeds != "" && importFeeds(db, *feeds, rules...) != nil {
 		log.Fatal("Invalid candidate feed")
 	}
+	if *bestRated && (!*privateLibrary || *containerHTTP || *indexOnly) {
+		log.Fatal("最高评价榜单仅支持私有库")
+	}
+	if *busPreview != "" && (!*bestRated || !localBus(*busPreview) || downloads != nil || *dispatchURL != "" || *versions != "" || *versionsURL != "" || *offlinePreview != "") {
+		log.Fatal("榜单版本预览需要本机接口和独立只读清单")
+	}
 	if *offlinePreview != "" {
 		if downloads != nil || *dispatchURL != "" || *versions != "" || *versionsURL != "" || *containerHTTP || *indexOnly || previewOfflineInventory(db, *offlinePreview) != nil {
 			log.Fatal("Offline preview requires a valid versioned manifest and no other inventory or dispatch endpoint")
@@ -863,7 +871,8 @@ func main() {
 	}
 	var artwork publisherArtwork
 	var discovery *discoveryMonitor
-	if *charts != "" || *candidateNFO != "" || len(listing) != 0 || len(xmlFeed) != 0 || len(feedURL) != 0 || *versionsURL != "" || *feeds != "" || *versions != "" {
+	var nextChart time.Time
+	if *bestRated || *charts != "" || *candidateNFO != "" || len(listing) != 0 || len(xmlFeed) != 0 || len(feedURL) != 0 || *versionsURL != "" || *feeds != "" || *versions != "" {
 		var nextHints time.Time
 		if *publicHints {
 			var latest int64
@@ -890,6 +899,12 @@ func main() {
 				failed = append(failed, "localCharts")
 			}
 			var codes []string
+			if *bestRated && !time.Now().Before(nextChart) {
+				nextChart = time.Now().Add(12 * time.Hour)
+				if err := refreshChart(context.Background(), db, *busPreview); err != nil {
+					failed = append(failed, discoveryFailure("bestRated", err))
+				}
+			}
 			var groups [][]string
 			var collect func([]feedCandidate)
 			if *publicHints && !time.Now().Before(nextHints) {

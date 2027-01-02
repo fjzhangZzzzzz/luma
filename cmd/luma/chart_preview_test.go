@@ -39,6 +39,13 @@ func TestChartBridge(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	if initQueue(db) != nil || applyChart(db, server.URL, []byte(listingCardFixture)) != nil {
+		t.Fatal("在线榜单预览")
+	}
+	var count int
+	if db.QueryRow("SELECT count(*) FROM temp.plan_versions JOIN candidates USING(code) WHERE plan_versions.height=0").Scan(&count) != nil || count != 1 {
+		t.Fatal("版本未关联")
+	}
 	data, err := listingJSON([]byte(listingCardFixture))
 	if err != nil || initQueue(db) != nil || importFeed(db, data) != nil || previewOfflineInventory(db, dest) != nil {
 		t.Fatal("预览失败")
@@ -54,5 +61,27 @@ func TestJavScrapeIdentity(t *testing.T) {
 		if _, e := scrapedNFO(d, "TEST-123"); (e == nil) != (id == "TEST-123") {
 			t.Fatal("作品核验", e)
 		}
+	}
+}
+
+func TestSavedBusPage(t *testing.T) {
+	dir := t.TempDir()
+	chart, page, dest := filepath.Join(dir, "chart"), filepath.Join(dir, "page"), filepath.Join(dir, "draft")
+	if os.WriteFile(chart, []byte(listingCardFixture), 0600) != nil {
+		t.Fatal("榜单")
+	}
+	html := `<script>ignored()</script><a href="magnet:?xt=urn:btih:` + strings.Repeat("bc", 20) + `&amp;dn=discard">TEST-123.mp4</a>`
+	if os.WriteFile(page, []byte(html), 0600) != nil || chartPreview(chart, "html:"+page, dest) != nil {
+		t.Fatal("页面")
+	}
+	b, e := os.ReadFile(dest)
+	if e != nil || strings.Contains(string(b), "discard") || strings.Contains(string(b), "ignored") {
+		t.Fatal("额外字段")
+	}
+	if chartPreview(chart, "html:"+page, dest) == nil {
+		t.Fatal("覆盖")
+	}
+	if os.WriteFile(page, []byte(strings.ReplaceAll(html, "TEST-123", "TEST-789")), 0600) != nil || chartPreview(chart, "html:"+page, dest+"2") == nil {
+		t.Fatal("榜外编号")
 	}
 }

@@ -1,6 +1,10 @@
 package main
 
 import (
+	"golang.org/x/net/html"
+
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -21,12 +25,42 @@ type chartVersion struct {
 	Magnet    string "json:\"magnet\""
 }
 
-// 只查询保存的公开榜单首个有评分条目，不读取私人收藏或数据库。
-func chartPreview(file, base, dest string) error {
-	u, e := url.Parse(base)
-	if e != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || base != "http://"+u.Host {
+const bestRatedPage = "https://www.javlibrary.com/cn/vl_bestrated.php"
+
+// 从同一响应导入候选和查询版本，不向版本源提交库内其他作品。
+func refreshChart(ctx context.Context, db *sql.DB, base string) error {
+	return fetchValidatedDocument(ctx, bestRatedPage, []string{"text/html"}, func(raw []byte) error {
+		return applyChart(db, base, raw)
+	}, true)
+}
+func applyChart(db *sql.DB, base string, raw []byte) error {
+	data, err := listingJSON(raw)
+	if err != nil {
+		return err
+	}
+	if initQueue(db) != nil || importFeed(db, data) != nil {
 		return errCandidate
 	}
+	if base == "" {
+		return nil
+	}
+	dir, err := os.MkdirTemp("", "luma-chart-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	dest := filepath.Join(dir, "versions.json")
+	if queryChart(data, base, dest) != nil {
+		return discoveryIssue("versions")
+	}
+	return previewOfflineInventory(db, dest)
+}
+func localBus(base string) bool {
+	u, e := url.Parse(base)
+	return e == nil && u.Scheme == "http" && u.Hostname() == "127.0.0.1" && u.Port() != "" && base == "http://"+u.Host
+}
+
+func chartPreview(file, base, dest string) error {
 	f, e := os.Open(file)
 	if e != nil {
 		return e
@@ -39,6 +73,15 @@ func chartPreview(file, base, dest string) error {
 	data, e := listingJSON(b)
 	if e != nil {
 		return e
+	}
+	if strings.HasPrefix(base, "html:") {
+		return savedVersions(data, strings.TrimPrefix(base, "html:"), dest)
+	}
+	return queryChart(data, base, dest)
+}
+func queryChart(data []byte, base, dest string) error {
+	if !localBus(base) {
+		return errCandidate
 	}
 	var cards []feedCandidate
 	if json.Unmarshal(data, &cards) != nil {
@@ -74,10 +117,16 @@ func chartPreview(file, base, dest string) error {
 	if get("movies/"+code, &movie) != nil || !strings.EqualFold(movie.ID, code) || !regexp.MustCompile("^[0-9]{1,20}$").MatchString(movie.Gid.String()) || (movie.Uc != "0" && movie.Uc != "1") {
 		return errCandidate
 	}
-	var rows []struct{ Title, Link string }
+	var rows []busRow
 	if get("magnets/"+code+"?gid="+movie.Gid.String()+"&uc="+movie.Uc.String(), &rows) != nil {
 		return errCandidate
 	}
+	return writeChartVersions(code, len(cards), rows, dest)
+}
+
+type busRow struct{ Title, Link string }
+
+func writeChartVersions(code string, total int, rows []busRow, dest string) error {
 	var versions []chartVersion
 	seen := map[string]bool{}
 	for _, v := range rows {
@@ -91,7 +140,7 @@ func chartPreview(file, base, dest string) error {
 		seen[strings.ToLower(name)] = true
 		versions = append(versions, chartVersion{Target: code + ext, Name: name, Magnet: "magnet:?xt=urn:btih:" + h})
 	}
-	fmt.Printf("榜单 %d 条，查询 1 条，返回 %d 个版本，文件名可核对 %d 个\n", len(cards), len(rows), len(versions))
+	fmt.Printf("榜单 %d 条，查询 1 条，返回 %d 个版本，文件名可核对 %d 个\n", total, len(rows), len(versions))
 	if len(versions) == 0 {
 		return errCandidate
 	}
@@ -104,4 +153,80 @@ func chartPreview(file, base, dest string) error {
 		return errCandidate
 	}
 	return e
+}
+
+// 只读取浏览器已渲染的链接文本和磁力标识，不运行脚本或跟随网页地址。
+func savedVersions(data []byte, file, dest string) error {
+	var cards []feedCandidate
+	if json.Unmarshal(data, &cards) != nil {
+		return errCandidate
+	}
+	rated := map[string]bool{}
+	for _, v := range cards {
+		if len(v.Ratings) > 0 && v.Ratings[0].Score > 0 {
+			rated[v.Code] = true
+		}
+	}
+	f, e := os.Open(file)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	stat, e := f.Stat()
+	if e != nil || !stat.Mode().IsRegular() || stat.Size() > 4<<20 {
+		return errCandidate
+	}
+	z := html.NewTokenizer(io.LimitReader(f, 4<<20))
+	z.SetMaxBuf(128 << 10)
+	var link, code string
+	var title strings.Builder
+	var rows []busRow
+	for {
+		kind := z.Next()
+		if kind == html.ErrorToken {
+			if z.Err() != io.EOF {
+				return errCandidate
+			}
+			break
+		}
+		if kind == html.TextToken && link != "" {
+			if title.Len() < 1024 {
+				title.Write(z.Text())
+			}
+			continue
+		}
+		if kind != html.StartTagToken && kind != html.EndTagToken {
+			continue
+		}
+		tag, more := z.TagName()
+		if string(tag) != "a" {
+			continue
+		}
+		if kind == html.StartTagToken {
+			title.Reset()
+			link = ""
+			for more {
+				k, v, next := z.TagAttr()
+				more = next
+				if string(k) == "href" && strings.HasPrefix(string(v), "magnet:?") {
+					link = string(v)
+				}
+			}
+		} else if link != "" {
+			name := strings.TrimSpace(title.String())
+			id := planCode(strings.TrimSuffix(name, filepath.Ext(name)))
+			if rated[id] && video(name) && magnetHash(link) != "" {
+				if code != "" && code != id {
+					return errCandidate
+				}
+				code = id
+				rows = append(rows, busRow{name, link})
+			}
+			link = ""
+		}
+	}
+	if code == "" {
+		return errCandidate
+	}
+	return writeChartVersions(code, len(cards), rows, dest)
 }
