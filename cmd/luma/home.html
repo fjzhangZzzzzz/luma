@@ -2291,6 +2291,10 @@ function offlineProgress(record){
     status.textContent='任务报错，但上次刷新已匹配暂存文件。请核对内容，勿重复提交。'
     return
    }
+   if(value.state==='failed'&&value.reason==='status_unavailable'&&!record.imported){
+    status.textContent='OpenList 未能确认 115 任务状态，云端仍可能在下载。请稍后刷新文件，勿重复提交。'
+    return
+   }
    if(value.state==='failed'&&value.reason==='duplicate'&&!record.imported){
     status.textContent='115 已有相同任务，当前目录尚未确认交付。请刷新核对文件，勿重复提交。'
     return

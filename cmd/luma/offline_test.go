@@ -23,6 +23,7 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 	}{
 		{"accepted", 204, 1},
 		{"duplicate-task", 204, 1},
+		{"poll-failed", 204, 1}, {"not-visible", 204, 1}, {"other-id", 204, 1},
 		{"package", 204, 1},
 		{"https", 204, 1},
 		{"business-error", 502, 1},
@@ -49,6 +50,10 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 				if r.URL.Path == "/api/task/offline_download/info" {
 					if r.Method != "POST" || r.URL.RawQuery != "tid=task-1" || r.Header.Get("Authorization") != writeToken {
 						t.Error("unsafe status request")
+					}
+					if message := map[string]string{"poll-failed": "failed to get status of task-1, retried 6 times", "not-visible": "failed to download task-1, error: the task has been deleted", "other-id": "failed to get status of private, retried 6 times"}[tc.name]; message != "" {
+						fmt.Fprintf(w, `{"code":200,"data":{"id":"task-1","state":7,"progress":3.5,"error":%q}}`, message)
+						return
 					}
 					if tc.name == "duplicate-task" {
 						fmt.Fprint(w, `{"code":200,"data":{"id":"task-1","state":7,"progress":0,"error":"private 10008 任务已存在，请勿输入重复的链接地址"}}`)
@@ -187,6 +192,12 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 					expectedState := `{"progress":37.2,"state":"running"}`
 					if tc.name == "duplicate-task" {
 						expectedState = `{"progress":0,"reason":"duplicate","state":"failed"}`
+					}
+					if tc.name == "poll-failed" || tc.name == "not-visible" {
+						expectedState = `{"progress":3.5,"reason":"status_unavailable","state":"failed"}`
+					}
+					if tc.name == "other-id" {
+						expectedState = `{"progress":3.5,"state":"failed"}`
 					}
 					if id == "1" && (w.Code != 200 || strings.TrimSpace(w.Body.String()) != expectedState) {
 						t.Fatal("unexpected task status", w.Code)
