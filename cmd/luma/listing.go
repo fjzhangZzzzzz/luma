@@ -16,10 +16,10 @@ import (
 )
 
 func discoverListing(ctx context.Context, db *sql.DB, endpoint string) error {
-	return discoverListingDetails(ctx, db, endpoint, 0)
+	return discoverListingDetails(ctx, db, endpoint, 0, nil)
 }
 
-func discoverListingDetails(ctx context.Context, db *sql.DB, endpoint string, limit int) error {
+func discoverListingDetails(ctx context.Context, db *sql.DB, endpoint string, limit int, collect func([]feedCandidate)) error {
 	if endpoint == "" {
 		return nil
 	}
@@ -36,6 +36,12 @@ func discoverListingDetails(ctx context.Context, db *sql.DB, endpoint string, li
 		// 列表中的评分缺少已核实的投票数，此处不得据此判定来源合格。
 		return importFeed(db, feed)
 	})
+	if err == nil && collect != nil && isPublisher(endpoint) {
+		var cards []feedCandidate
+		if json.Unmarshal(feed, &cards) == nil && len(cards) > 0 {
+			collect(cards)
+		}
+	}
 	if err == nil && limit > 0 && isPublisher(endpoint) {
 		if e := enrichPublisher(ctx, db, feed, limit, endpoint); e != nil {
 			if e == discoveryIssue("unavailable") {

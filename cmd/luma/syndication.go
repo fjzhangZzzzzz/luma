@@ -47,7 +47,7 @@ func syndicationJSON(data []byte) ([]byte, error) {
 	return parseSyndication(data, nil)
 }
 
-func parseSyndication(data []byte, index func(feedCandidate, int64)) ([]byte, error) {
+func parseSyndication(data []byte, index func(feedCandidate, int64, string)) ([]byte, error) {
 	if len(data) > maxDiscoveryBytes || !utf8.Valid(data) {
 		return nil, errDiscovery
 	}
@@ -57,6 +57,7 @@ func parseSyndication(data []byte, index func(feedCandidate, int64)) ([]byte, er
 	var root, channel, atom, skip bool
 	var count, entry int
 	var size int64
+	var approx string
 	var seenSize bool
 	recordSize := func(s string) {
 		n, e := strconv.ParseInt(s, 10, 64)
@@ -116,6 +117,7 @@ func parseSyndication(data []byte, index func(feedCandidate, int64)) ([]byte, er
 				entry = depth + 1
 				title = ""
 				size, seenSize = 0, false
+				approx = ""
 				features = candidateFeatures{}
 				continue
 			}
@@ -143,10 +145,19 @@ func parseSyndication(data []byte, index func(feedCandidate, int64)) ([]byte, er
 					recordSize(value)
 				}
 			}
+			if index != nil && n.Space == "https://sukebei.nyaa.si/xmlns/nyaa" && n.Local == "size" {
+				field = "approximatePackage"
+				skip = false
+				text.Reset()
+				continue
+			}
 			if n.Space != stack[0].Space {
 				continue
 			}
 			field = n.Local
+			if field == "approximatePackage" {
+				field = ""
+			}
 			skip = false
 			text.Reset()
 			for _, attr := range t.Attr {
@@ -174,6 +185,9 @@ func parseSyndication(data []byte, index func(feedCandidate, int64)) ([]byte, er
 		case xml.EndElement:
 			if entry > 0 && depth == entry+1 && field != "" {
 				s := strings.Join(strings.Fields(text.String()), " ")
+				if field == "approximatePackage" && !skip && packageLabel.MatchString(s) {
+					approx = s
+				}
 				if index != nil && field == "size" {
 					if skip {
 						s = ""
@@ -202,7 +216,7 @@ func parseSyndication(data []byte, index func(feedCandidate, int64)) ([]byte, er
 			if entry > 0 && depth == entry {
 				if v, ok := syndicationCandidate(title, features); ok {
 					if index != nil {
-						index(v, size)
+						index(v, size, approx)
 					} else {
 						out = append(out, v)
 					}

@@ -126,10 +126,13 @@ func fetchDocument(ctx context.Context, endpoint string, types []string, apply f
 	if !validDiscoveryURL(endpoint) {
 		return errDiscovery
 	}
+	return fetchValidatedDocument(ctx, endpoint, types, apply, publicPublisherPage(endpoint))
+}
+func fetchValidatedDocument(ctx context.Context, endpoint string, types []string, apply func([]byte) error, useProxy bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	transport := &http.Transport{DisableCompression: true, DisableKeepAlives: true, MaxResponseHeaderBytes: 32 << 10}
-	if publicPublisherPage(endpoint) {
+	if useProxy {
 		transport.Proxy = http.ProxyFromEnvironment
 	}
 	c := &http.Client{
