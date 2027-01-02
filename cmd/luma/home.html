@@ -724,6 +724,8 @@ function homePlot(id){
   details.append(summary,el('p','',text))
   panel.replaceChildren(details)
  }
+ panel.plotId=id
+ panel.applyTranslation=text=>{attempted=true;show(text,true)}
  let attempted=false
  async function translate(){
   if(!panel.isConnected)return
@@ -738,7 +740,9 @@ function homePlot(id){
    }
    const text=await plotRequests.get(id)
    if(!text)throw Error()
-   show(text,true)
+   for(const other of document.querySelectorAll('.homePlot')){
+    if(other.plotId===id)other.applyTranslation(text)
+   }
   }catch(e){
    if(action){
     action.disabled=false
@@ -754,6 +758,7 @@ function homePlot(id){
    if(!panel.isConnected)return
    if(!r.ok)throw Error()
    const data=await r.json()
+   if(attempted)return
    if(data.translatedPlot)show(data.translatedPlot,true)
    else if(data.canTranslate&&data.plot){
     show(data.plot)
@@ -766,16 +771,21 @@ function homePlot(id){
  return panel
 }
 async function fillHomePlots(box,limit=homeTranslations){
- const panels=[...box.querySelectorAll('.homePlot')]
- const tasks=await Promise.all(panels.map(p=>p.loadPlot()))
- let remaining=limit
- for(const run of tasks){
-  if(!box.isConnected||document.hidden||remaining<=0)return
-  if(!run)continue
-  const result=await run()
-  if(result===false)return
-  if(result===true)remaining--
- }
+ // 两栏并行展示缓存，自动翻译按登记顺序共享本轮额度。
+ const budget=typeof limit==='number'?{remaining:limit}:limit
+ const tasks=Promise.all([...box.querySelectorAll('.homePlot')].map(p=>p.loadPlot()))
+ const previous=budget.tail
+ budget.tail=(async()=>{
+  await previous
+  for(const run of await tasks){
+   if(!box.isConnected||document.hidden||budget.remaining<=0)return
+   if(!run)continue
+   const result=await run()
+   if(result===false){budget.remaining=0;return}
+   if(result===true)budget.remaining--
+  }
+ })()
+ return budget.tail
 }
 function discoveryCard(x){
  const c=el('div','card'),b=btn('',()=>openReview(x.id),'open')
@@ -823,7 +833,7 @@ function homeAdvicePicks(pending){
  }
  return picks
 }
-async function showHomeAdvice(root,pending,ticket){
+async function showHomeAdvice(root,pending,ticket,budget){
  const picks=homeAdvicePicks(pending)
  if(!homeAdvisor||!picks.length)return
  const ids=picks.map(x=>x.id)
@@ -853,7 +863,7 @@ async function showHomeAdvice(root,pending,ticket){
    .sort((a,b)=>Number(b.interest?.choice==='want')-Number(a.interest?.choice==='want')||b.weight-a.weight)
   box.replaceChildren()
   shelf(box,'为你精选',ordered,null,discoveryCard)
-  fillHomePlots(box)
+  fillHomePlots(box,budget)
  }catch(e){
   if(homeBatch?.key===key)homeBatch=null
   note.textContent=e.message==='429'?'本小时模型额度已用完，仍可查看本地推荐。':'模型建议暂不可用，仍可查看本地推荐。'
@@ -1036,6 +1046,7 @@ async function loadDiscoveryHome(root,change=null){
   root.append(notice)
  }
  if(pending.length){
+  const budget={remaining:homeTranslations}
   const recent=recentImports(pending)
   if(recent.length){
    const section=el('section','recentImports')
@@ -1045,9 +1056,9 @@ async function loadDiscoveryHome(root,change=null){
     return card
    })
    root.append(section)
-   fillHomePlots(section,0)
+   fillHomePlots(section,budget)
   }
-  showHomeAdvice(root,pending,ticket)
+  showHomeAdvice(root,pending,ticket,budget)
   if(prefs?.actors.length){
    const names=new Set(prefs.actors.map(a=>a.toLowerCase()))
    const followed=pending.filter(x=>x.summary.actors?.some(a=>names.has(a.toLowerCase())))

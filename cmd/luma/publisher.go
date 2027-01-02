@@ -150,7 +150,10 @@ func enrichPublisher(ctx context.Context, db *sql.DB, feed []byte, limit int, re
 	}
 	var last error
 	calls := 0
-	for _, item := range cards {
+	// 同一来源已经发现的标题冲突放到末尾复查，避免占满后续新作的请求额度。
+	firstPass := len(cards)
+	for i := 0; i < len(cards); i++ {
+		item := cards[i]
 		if calls >= limit {
 			break
 		}
@@ -166,10 +169,19 @@ func enrichPublisher(ctx context.Context, db *sql.DB, feed []byte, limit int, re
 		if err != nil || json.Unmarshal([]byte(raw), &current) != nil {
 			return errDiscovery
 		}
-		if current.Plot != "" && len(current.Actors) > 0 && len(current.Genres) > 0 {
+		source := current.PublisherSource
+		if source == "" {
+			source = "Attackers"
+		}
+		recheck := current.PublisherTitle != "" && source == publisherNames[release]
+		if recheck && i < firstPass {
+			cards = append(cards, item)
 			continue
 		}
-		if slices.ContainsFunc(current.Evidence, func(e featureEvidence) bool { return e.Source == publisherNames[release] }) {
+		if !recheck && current.Plot != "" && len(current.Actors) > 0 && len(current.Genres) > 0 {
+			continue
+		}
+		if !recheck && slices.ContainsFunc(current.Evidence, func(e featureEvidence) bool { return e.Source == publisherNames[release] }) {
 			continue
 		}
 		endpoint := publisherOrigin(release) + "/works/detail/" + strings.ReplaceAll(item.Code, "-", "")
