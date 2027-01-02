@@ -430,9 +430,9 @@ previous qualifications. Version matching still checks the actual source.
 
 To allow 720p when a trusted feed first supplies qualifying ratings, pass
 `-rating-rule Survey:8.2:50 -rating-rule Panel:9:100` (example thresholds).
-Each rule requires a source, a minimum score and a minimum vote count.
+Each rule requires a source, a minimum score and a vote policy. Use `Survey:8.2:any` to explicitly accept scores without vote counts, or leave the Web minimum votes field blank.
 One source must meet both inclusive thresholds. Source names ignore case.
-Missing counts never qualify. A feed supplies its own source labels, so
+Missing counts never qualify under a numeric minimum, even zero. A feed supplies its own source labels, so
 configure only trusted inputs. While rules are enabled, the feed's
 `qualified` flag is ignored. Explicit manual entries and classic status
 remain available. The 720p floor still applies.

@@ -178,3 +178,29 @@ func TestRatingRuleZeroVotes(t *testing.T) {
 		t.Fatal("missing votes treated as zero", code, err)
 	}
 }
+
+func TestScoreOnlyRule(t *testing.T) {
+	db, err := openStore(":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = initQueue(db); err != nil {
+		t.Fatal(err)
+	}
+	var rules ratingRules
+	if rules.Set("Survey:8.5:any") != nil || rules.Set("Panel:8.5:0") != nil {
+		t.Fatal("rules")
+	}
+	if importFeed(db, []byte(`[
+ {"code":"RR-1","height":720,"ratings":[{"source":"Survey","score":8.5}]},
+ {"code":"RR-2","height":720,"ratings":[{"source":"Survey","score":8.4}]},
+ {"code":"RR-3","height":720,"ratings":[{"source":"Panel","score":9}]}
+ ]`), rules...) != nil {
+		t.Fatal("import")
+	}
+	var codes string
+	if err = db.QueryRow("SELECT group_concat(code) FROM candidates WHERE qualified=1").Scan(&codes); err != nil || codes != "RR-1" {
+		t.Fatal("incorrect matches")
+	}
+}

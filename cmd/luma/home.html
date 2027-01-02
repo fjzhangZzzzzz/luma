@@ -1599,8 +1599,8 @@ $('recheckRatings').onclick=async()=>{
  if(checkingRatings)return
  filterReviews()
  if($('recheckRatings').disabled)return
- const ids=visibleRechecks(),source=$('reviewSource').value,score=$('reviewScore').valueAsNumber,votes=$('reviewVotes').valueAsNumber
- if(!confirm('将当前筛选中 '+ids.length+' 部待审核作品标记为评分达标？来源 '+source+'，至少 '+score+' 分、'+votes+' 人评价。标记将保留，允许 720p，不会直接入库或下载。'))return
+ const ids=visibleRechecks(),source=$('reviewSource').value,score=$('reviewScore').valueAsNumber,votes=$('reviewVotes').value===''?'any':$('reviewVotes').valueAsNumber
+ if(!confirm('将当前筛选中 '+ids.length+' 部待审核作品标记为评分达标？来源 '+source+'，至少 '+score+' 分，'+(votes==='any'?'不限人数，包含评价人数未知的作品':votes+' 人评价')+'。标记将保留，允许 720p，不会直接入库或下载。'))return
  checkingRatings=true
  const ticket=reviewEpoch
  filterReviews()
@@ -1632,9 +1632,9 @@ function filterReviews(){
  }
  if(!$('advise').hidden)updateAdvisorScope()
  const count=visibleRechecks().length
- const ready=byRating&&!invalid&&source&&score.value&&votes.value&&votes.valueAsNumber<=2147483647
+ const ready=byRating&&!invalid&&source&&score.value&&(!votes.value||votes.valueAsNumber<=2147483647)
  $('recheckRatings').disabled=checkingRatings||!ready||!count||count>200
- $('recheckNote').textContent=checkingRatings?'正在复核…':!ready?'指定评分来源、最低分和人数可复核 720p':count>200?'请缩小范围至 200 部以内':'可标记评分达标 '+count+' 部'
+ $('recheckNote').textContent=checkingRatings?'正在复核…':!ready?'指定评分来源和最低分可复核 720p，人数可选':count>200?'请缩小范围至 200 部以内':'可标记评分达标 '+count+' 部'+(votes.value?'':' · 不限评价人数')
  $('reviewCount').textContent=byRating&&invalid?'请填写有效分数和人数':n+' 部'
 }
 $('reviewInterest').onchange=$('reviewLane').onchange=$('matchedOnly').onchange=$('reviewStage').onchange=filterReviews
