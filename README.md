@@ -304,7 +304,12 @@ dispatch a candidate. Qualification requires an explicit rule or manual choice.
 
 For newly confirmed imports, private shortlist ranking can use the original
 candidate's cast, genres and plot to fill missing fields when learning from
-ratings. This leaves library metadata unchanged. The link requires the same
+ratings. Only the dedicated private library also displays these fields on
+startup and rescan. Existing sidecar fields win. With translation configured,
+the private catalog reuses an exact cached translation for the same plot,
+endpoint and model. A cache miss displays the original without sending
+candidate text for translation. Family catalog metadata stays unchanged.
+The link requires the same
 local ID, byte length and modification time. These checks cannot distinguish
 a replacement that preserves all three. Earlier imports are never inferred
 from filenames alone.

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -63,6 +65,32 @@ func checkLibraryScope(tx *sql.Tx, private bool) error {
 	}
 	_, err := tx.Exec("CREATE TABLE private_library(id INTEGER PRIMARY KEY)")
 	return err
+}
+
+// Enrich only the dedicated catalog, after normal catalog translation.
+// Candidate text never consumes a network translation budget.
+func privateImportDetails(db *sql.DB, items []item, endpoint, model string) error {
+	if err := initQueue(db); err != nil {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = checkLibraryScope(tx, true); err != nil {
+		return err
+	}
+	if err = fillImportEvidence(tx, items); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if err := translateCatalog(context.Background(), db, items, endpoint, model, "", 0); err != nil {
+		log.Print("Private translation cache unavailable; keeping original plots")
+	}
+	return nil
 }
 
 func privateLibraryUI(next http.Handler) http.Handler {
