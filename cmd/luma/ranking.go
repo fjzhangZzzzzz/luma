@@ -267,6 +267,9 @@ func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
 			w.WriteHeader(500)
 			return
 		}
+		if privateReview(r) && r.URL.Query().Get("view") == "home" {
+			orderDiscoveryHome(rows)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(rows)
 	})
@@ -364,6 +367,30 @@ type shortlistEntry struct {
 	Score      float64            `json:"score"`
 	Why        []string           `json:"why"`
 	Suggestion string             `json:"suggestion"`
+}
+
+// 首页保留跳过项供撤销和统计，展示时再过滤。审核分组不参与比较。
+func orderDiscoveryHome(rows []shortlistEntry) {
+	want := func(x shortlistEntry) bool { return x.Interest != nil && x.Interest.Choice == "want" }
+	tie := func(x shortlistEntry) float64 {
+		if x.Summary == nil {
+			return 0
+		}
+		return ratingTieBreak(x.Summary.Ratings)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if want(a) != want(b) {
+			return want(a)
+		}
+		if a.Score != b.Score {
+			return a.Score > b.Score
+		}
+		if ar, br := tie(a), tie(b); ar != br {
+			return ar > br
+		}
+		return a.ID > b.ID
+	})
 }
 
 func candidateShortlist(db *sql.DB, items []item) ([]shortlistEntry, error) {

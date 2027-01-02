@@ -140,3 +140,22 @@ func TestPrivateFirstImport(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoveryHomeIndependentOfReview(t *testing.T) {
+	rows := []shortlistEntry{
+		{ID: 1, Suggestion: "approve", Score: 0},
+		{ID: 2, Suggestion: "archive", Score: 3},
+		{ID: 3, Suggestion: "review", Interest: &candidateInterest{Choice: "want"}, Score: -1},
+		{ID: 4, Suggestion: "review", Score: 0},
+	}
+	for n := 0; n < 2; n++ {
+		orderDiscoveryHome(rows)
+		for i, id := range []int64{3, 2, 4, 1} {
+			if rows[i].ID != id {
+				t.Fatal("首页受审核分组影响")
+			}
+		}
+		rows[1].Suggestion = "approve"
+		rows[3].Suggestion = "archive"
+	}
+}
