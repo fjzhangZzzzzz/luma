@@ -18,6 +18,10 @@ transcodes. Enter an absolute position (minutes:seconds or hours:minutes:seconds
 to jump outside that window on a seekable source. The player starts another
 transcode at the requested time and saves progress on the original timeline.
 
+The local Web player can inspect audio tracks on demand when FFmpeg is enabled. Pick a numbered track to restart compatibility playback at the current time. The selector shows the codec and channel layout where available. Returning to native playback restores browser track selection. Speed stays in effect for the current page.
+
+Android and TV can attach a local UTF-8 SRT or WebVTT file up to 2 MiB from the player subtitle menu when the device has a document picker. Subtitle data stays in memory for this playback only. Switching on a seekable stream retains position. A non-seekable stream already in progress keeps its existing subtitles.
+
 Under the player, open the subtitle controls to select a UTF-8 SRT or WebVTT
 file up to 2 MiB. The browser reads the file locally and discards the cues
 when you leave the title. Positive delay shows subtitles later. Formatting and

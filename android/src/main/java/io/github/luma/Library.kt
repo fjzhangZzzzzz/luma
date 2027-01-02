@@ -19,6 +19,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
+private const val SUBTITLE_REQUEST = 4102
 private const val PAGE_SIZE = 24
 private val MEDIA_ID = Regex("[a-f0-9]{64}")
 
@@ -831,6 +832,85 @@ class Library : Activity() {
         }
     }
 
+    private class SubtitlePick(val owner: ExoPlayer, val resume: Boolean) {
+        var awaitingDocument = true
+    }
+    private var resumeAfterPick = false
+    private var picking: SubtitlePick? = null
+    private var localSubtitle = false
+    private var selectLocal = false
+    private var videoSource: (() -> androidx.media3.exoplayer.source.MediaSource)? = null
+    private val subtitleReader = Executors.newSingleThreadExecutor()
+
+    @Suppress("DEPRECATION")
+    private fun pickSubtitle(p: ExoPlayer) {
+        if (picking != null) return
+        val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            .putExtra(android.content.Intent.EXTRA_LOCAL_ONLY, true)
+            .setType("*/*") // Providers often report SRT as application/octet-stream.
+        // Some TV images resolve OPEN_DOCUMENT to a system placeholder.
+        if (intent.resolveActivity(packageManager)?.packageName == "com.android.tv.frameworkpackagestubs") {
+            Toast.makeText(this, "此电视没有可用的文件选择器，请选择内嵌字幕", Toast.LENGTH_LONG).show()
+            return
+        }
+        val pick = SubtitlePick(p, p.playWhenReady)
+        picking = pick
+        p.pause()
+        try {
+            startActivityForResult(intent, SUBTITLE_REQUEST)
+        } catch (_: RuntimeException) {
+            finishPick(pick, null, "此设备没有可用的文件选择器")
+        }
+    }
+
+    @Deprecated("Activity result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != SUBTITLE_REQUEST) return
+        val pick = picking ?: return
+        pick.awaitingDocument = false
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri?.scheme != "content") {
+            finishPick(pick, null, if (resultCode == RESULT_OK) "无法打开此文件" else null)
+            return
+        }
+        subtitleReader.execute {
+            val subtitle = try {
+                checkNotNull(contentResolver.openInputStream(uri)).use { readSubtitle(it) }
+                    .also { it.validate() }
+            } catch (_: Exception) { null }
+            runOnUiThread {
+                finishPick(pick, subtitle, if (subtitle == null) "请选用可读取的 UTF-8 SRT 或 VTT 字幕（最多 2 MiB）" else null)
+            }
+        }
+    }
+
+    private fun finishPick(pick: SubtitlePick, subtitle: LocalSubtitle?, error: String?) {
+        if (isDestroyed || picking !== pick || player !== pick.owner) return
+        picking = null
+        if (error != null) Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+        if (subtitle != null) changeSubtitle(pick.owner, subtitle)
+        if (pick.resume) {
+            if (foreground) pick.owner.play() else resumeAfterPick = true
+        }
+    }
+
+    private fun changeSubtitle(p: ExoPlayer, subtitle: LocalSubtitle?) {
+        val position = p.currentPosition
+        if (!p.isCurrentMediaItemSeekable && position > 0) {
+            Toast.makeText(this, "当前媒体无法跳转，已保留原字幕和进度", Toast.LENGTH_LONG).show()
+            return
+        }
+        val video = videoSource?.invoke() ?: return
+        localSubtitle = subtitle != null
+        selectLocal = localSubtitle
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+        p.setMediaSource(subtitle?.merge(video) ?: video, position)
+        p.prepare()
+    }
+
     private fun chooseTrack(type: Int) {
         val p = player ?: return
         val text = type == C.TRACK_TYPE_TEXT
@@ -854,8 +934,13 @@ class Library : Activity() {
                 choices.add(TrackSelectionOverride(group.mediaTrackGroup, index))
             }
         }
-        val title = if (text) "内嵌字幕" else "音轨"
-        if (choices.none { it != null }) {
+        val title = if (text) "字幕" else "音轨"
+        val load = labels.size
+        if (text) {
+            labels.add(if (localSubtitle) "更换本地字幕 · SRT / VTT" else "加载本地字幕 · SRT / VTT")
+            if (localSubtitle) labels.add("移除本地字幕")
+        }
+        if (!text && choices.none { it != null }) {
             val message = if (found) "设备不支持此片的$title" else "未检测到$title"
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
             return
@@ -863,7 +948,10 @@ class Library : Activity() {
         trackDialog = android.app.AlertDialog.Builder(this)
             .setTitle(title)
             .setSingleChoiceItems(labels.toTypedArray(), selected) { dialog, position ->
-                if (player === p) {
+                if (player === p && position >= load) {
+                    if (position == load) pickSubtitle(p) else changeSubtitle(p, null)
+                } else if (player === p) {
+                    if (text) selectLocal = false
                     val params = p.trackSelectionParameters.buildUpon()
                         .clearOverridesOfType(type)
                         .setTrackTypeDisabled(type, text && position == 1)
@@ -949,6 +1037,7 @@ class Library : Activity() {
         val timings = StreamTimings()
         val http = DataSource.Factory { MediaStream(endpoint, mediaPath, bearer, timings) { unauthorized(bearer) } }
         val sources = DefaultMediaSourceFactory(http).experimentalParseSubtitlesDuringExtraction(false)
+        videoSource = { sources.createMediaSource(MediaItem.fromUri(mediaUrl)) }
         val p = ExoPlayer.Builder(this, playbackRenderers()).setMediaSourceFactory(sources).build()
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .setPreferredTextLanguages("zh", "zho", "chi").build()
@@ -956,6 +1045,15 @@ class Library : Activity() {
         screen.player = p
         screen.requestFocus()
         p.addListener(object : Player.Listener {
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                if (player !== p || !selectLocal) return
+                val group = tracks.groups.firstOrNull {
+                    it.type == C.TRACK_TYPE_TEXT && it.getTrackFormat(0).id?.endsWith(LOCAL_TRACK) == true
+                } ?: return
+                selectLocal = false
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0)).build()
+            }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 if (player !== p) return
                 checkpoints.stop()
@@ -1031,6 +1129,11 @@ class Library : Activity() {
         save()
         val previous = player
         player = null
+        picking = null
+        resumeAfterPick = false
+        localSubtitle = false
+        selectLocal = false
+        videoSource = null
         versionDialog?.dismiss()
         versionDialog = null
         trackDialog?.dismiss()
@@ -1058,6 +1161,10 @@ class Library : Activity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        if (resumeAfterPick) {
+            resumeAfterPick = false
+            player?.play()
+        }
         checkpoints.update()
         if (player != null) {
             playbackLink.start()
@@ -1078,6 +1185,10 @@ class Library : Activity() {
     }
 
     override fun onStop() {
+        if (picking?.awaitingDocument == true) {
+            super.onStop()
+            return
+        }
         if (player != null) {
             closePlayer()
             reloadOnResume = true
@@ -1089,6 +1200,8 @@ class Library : Activity() {
         epoch++
         disconnectDialog?.dismiss()
         playbackLink.stop()
+        if (player != null) closePlayer()
+        subtitleReader.shutdownNow()
         linkWorker.shutdownNow()
         handler.removeCallbacksAndMessages(null)
         reasonDialog?.dismiss()

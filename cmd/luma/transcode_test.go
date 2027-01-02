@@ -39,7 +39,7 @@ func TestTranscode(t *testing.T) {
 	started := make(chan struct{})
 	canceled := make(chan struct{})
 	mux := http.NewServeMux()
-	registerCompatible(mux, []item{
+	registerCompatible(mux, transcodeSources([]item{
 		{ID: "meta"},
 		{ID: "ok", open: func(w http.ResponseWriter, r *http.Request) {
 			if len(r.Header) != 1 || r.Header.Get("Range") != "bytes=1-3" {
@@ -52,7 +52,7 @@ func TestTranscode(t *testing.T) {
 			<-r.Context().Done()
 			close(canceled)
 		}},
-	}, func(ctx context.Context, source string, ms int64) *exec.Cmd {
+	}), func(ctx context.Context, source string, ms int64, audio string) *exec.Cmd {
 		return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTranscodeChild$", "--", source)
 	})
 	do := func(ctx context.Context, id string) *httptest.ResponseRecorder {
@@ -121,7 +121,7 @@ func TestTranscodeSource(t *testing.T) {
 			t.Fatal("unsafe response")
 		}
 	}
-	cmd := compatibleCommand(context.Background(), "ffmpeg", source, 12345)
+	cmd := compatibleCommand(context.Background(), "ffmpeg", source, 12345, "")
 	args := strings.Join(cmd.Args, " ")
 	if !strings.Contains(args, "-ss 12345ms -i "+source) || cmd.Env == nil || len(cmd.Env) != 0 || !strings.Contains(args, "-protocol_whitelist http,tcp -format_whitelist ") || strings.Contains(args, "hls") || strings.Contains(args, "concat") {
 		t.Fatal("unsafe child")
@@ -160,6 +160,23 @@ func TestTranscodeReal(t *testing.T) {
 			registerTranscode(mux, []item{{ID: "test", open: func(w http.ResponseWriter, r *http.Request) {
 				http.ServeContent(w, r, "test.mkv", time.Time{}, bytes.NewReader(data))
 			}}}, binary)
+			if tc.input == "160x90" {
+				local := localInsights(mux)
+				for _, check := range []struct {
+					path   string
+					status int
+				}{
+					{"audio-tracks/test", 200}, {"compatible/test?audio=0", 200}, {"compatible/test?audio=1", 502},
+				} {
+					r := httptest.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:18096/api/v1/"+check.path, nil)
+					r.RemoteAddr = "127.0.0.1:1234"
+					result := httptest.NewRecorder()
+					local.ServeHTTP(result, r)
+					if result.Code != check.status || (check.path == "audio-tracks/test" && !strings.Contains(result.Body.String(), `"index":0,"codec":"aac"`)) {
+						t.Fatalf("audio %s: %d", check.path, result.Code)
+					}
+				}
+			}
 			w := &firstFragmentWriter{ResponseRecorder: httptest.NewRecorder(), start: time.Now()}
 			mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/api/v1/compatible/test", nil))
 			if timing := w.Header().Get("Server-Timing"); !strings.Contains(timing, "source;dur=") || !strings.Contains(timing, "mux;dur=") || strings.Contains(timing, "http") {
@@ -293,5 +310,84 @@ func TestTranscodeGate(t *testing.T) {
 			t.Fatal("slot leaked")
 		}
 		g.release()
+	}
+}
+
+func TestAudioProbeChild(t *testing.T) {
+	if os.Getenv("LUMA_TEST_AUDIO_CHILD") != "1" {
+		return
+	}
+	fmt.Println("#media_type 0: audio\n#codec_id 0: aac\n#channel_layout_name 0: stereo\n#media_type 1: audio\n#codec_id 1: ac3\n#channel_layout_name 1: 5.1(side)\n#media_type 32: audio\n#codec_id 32: mp3\n#media_type 2: audio\n#codec_id 2: http://example.invalid\n#other 1: private")
+	fmt.Fprintln(os.Stderr, "private")
+	os.Exit(0)
+}
+
+func TestTranscodeAudio(t *testing.T) {
+	mux := http.NewServeMux()
+	sources := map[string]http.HandlerFunc{"ok": func(http.ResponseWriter, *http.Request) { t.Error("unexpected source request") }}
+	registerAudioTracks(mux, sources, func(ctx context.Context, source string) *exec.Cmd {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > 12*time.Second || !strings.HasPrefix(source, "http://127.0.0.1:") {
+			t.Fatal("unsafe probe")
+		}
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAudioProbeChild$")
+		cmd.Env = []string{"LUMA_TEST_AUDIO_CHILD=1"}
+		return cmd
+	})
+	registerCompatible(mux, sources, func(ctx context.Context, source string, ms int64, audio string) *exec.Cmd {
+		if audio != "31" || ms != 450 {
+			t.Fatal("wrong track or offset")
+		}
+		return exec.CommandContext(ctx, os.Args[0], "-test.run=^$")
+	})
+	local := localInsights(mux)
+	request := func(h http.Handler, path, remote string, guest bool, status int) string {
+		t.Helper()
+		r := httptest.NewRequest("GET", "http://127.0.0.1:18096/api/v1/"+path, nil)
+		r.RemoteAddr = remote
+		if guest {
+			r = r.WithContext(context.WithValue(r.Context(), guestKey{}, guestAccess{Device: 1}))
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status || deviceRoute(r) {
+			t.Fatalf("%s status %d", path, w.Code)
+		}
+		return strings.TrimSpace(w.Body.String())
+	}
+	const loop = "127.0.0.1:9999"
+	const probe = "audio-tracks/ok"
+	const selectTrack = "compatible/ok?audio=31&startMs=450"
+	for _, path := range []string{probe, selectTrack} {
+		denied := 404
+		if path == selectTrack {
+			denied = 403
+		}
+		request(mux, path, loop, false, denied)
+		request(local, path, "192.0.2.1:99", false, denied)
+		request(local, path, loop, true, denied)
+	}
+	request(local, probe+"?url=x", loop, false, 404)
+	request(local, "audio-tracks/missing", loop, false, 404)
+	for _, v := range []string{"", "-1", "32", "00", "01", "1.0", "1&audio=1", "1?", "%ZZ", "1;audio=2"} {
+		request(local, "compatible/ok?audio="+v, loop, false, 400)
+	}
+	request(local, selectTrack, loop, false, 200)
+	for _, a := range []string{"", "0", "31"} {
+		cmd := compatibleCommand(t.Context(), "ffmpeg", "source", 0, a)
+		want := "0:a:" + a
+		if a == "" {
+			want = "0:a:0?"
+		}
+		if !strings.Contains(strings.Join(cmd.Args, " "), " -map "+want+" -map_metadata ") {
+			t.Fatal("unexpected track mapping")
+		}
+	}
+	if !compatibilityGate.acquire(t.Context()) {
+		t.Fatal("playback busy")
+	}
+	defer compatibilityGate.release()
+	if got := request(local, probe, loop, false, 200); got != `[{"index":0,"codec":"aac","layout":"stereo"},{"index":1,"codec":"ac3","layout":"5.1(side)"}]` {
+		t.Fatal("unexpected audio metadata")
 	}
 }

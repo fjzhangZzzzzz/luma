@@ -272,6 +272,10 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <button type="button" id="ahead90">进 90 秒</button>
 <input id="jumpTime" aria-label="跳转至影片时间" placeholder="分:秒 或 时:分:秒" maxlength="10" required>
 <button>跳转</button>
+<label>倍速 <select id="playRate" aria-label="播放倍速"><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>1.75</option><option>2</option></select></label>
+<button type="button" hidden id="findTracks">选择音轨</button>
+<select hidden id="audioTracks" aria-label="选择音轨"></select>
+<span id="audioStatus" class="muted" role="status"></span>
 </form>
 <details id="captionControls">
 <summary>外挂字幕</summary>
@@ -972,6 +976,52 @@ $('captionFile').onchange=async e=>{
   if(revision===captionRevision)$('captionState').textContent='无法读取字幕，请选择 2 MiB 以内的 UTF-8 SRT 或 WebVTT。'
  }
 }
+let canProbeAudio=false,audioIndex=null,audioRequest=null
+function resetAudio(){
+ audioRequest?.abort();audioRequest=null;audioIndex=null
+ $('audioTracks').hidden=true;$('audioTracks').replaceChildren()
+ $('findTracks').hidden=true;$('findTracks').disabled=false;$('audioStatus').textContent=''
+}
+$('playRate').onchange=()=>{
+ const rate=Number($('playRate').value)
+ video.defaultPlaybackRate=rate;video.playbackRate=rate
+}
+$('findTracks').onclick=async()=>{
+ if(!canProbeAudio||!current||audioRequest)return
+ const x=current,ctrl=new AbortController(),select=$('audioTracks')
+ audioRequest=ctrl
+ const timeout=setTimeout(()=>ctrl.abort(),15000)
+ $('findTracks').disabled=true;$('audioStatus').textContent='正在读取音轨…'
+ try{
+  const r=await fetch('/api/v1/audio-tracks/'+encodeURIComponent(x.id),{cache:'no-store',signal:ctrl.signal,redirect:'error'})
+  if(!r.ok)throw Error(String(r.status))
+  const tracks=await r.json()
+  if(ctrl!==audioRequest||x!==current)return
+  if(!Array.isArray(tracks)||!tracks.length||tracks.length>32||tracks.some((t,i)=>t.index!==i))throw Error()
+  select.replaceChildren(new Option('原始播放','native'))
+  for(const t of tracks)select.add(new Option(['音轨 '+(t.index+1),t.codec?.toUpperCase(),t.layout].filter(Boolean).join(' · '),String(t.index)))
+  select.value=compatOffset===null?'native':String(audioIndex??0)
+  select.hidden=false;$('findTracks').hidden=true
+  $('audioStatus').textContent='切换音轨会从当前位置启动兼容播放。'
+ }catch(e){
+  if(ctrl===audioRequest)$('audioStatus').textContent=e.message==='429'?'正在读取其他音轨，请稍后重试。':'未能读取音轨，可继续当前播放。'
+ }finally{
+  clearTimeout(timeout)
+  if(ctrl===audioRequest){audioRequest=null;$('findTracks').disabled=false}
+ }
+}
+$('audioTracks').onchange=()=>{
+ const select=$('audioTracks')
+ if(!current||(!ready&&!video.error)||video.seeking){
+  select.value=compatOffset===null?'native':String(audioIndex??0)
+  $('audioStatus').textContent='请等待影片加载完成再切换。';return
+ }
+ const next=select.value==='native'?null:Number(select.value)
+ const time=video.error?(current.p.t||0):absoluteTime(),resume=!!video.error||!video.paused
+ audioIndex=next
+ $('audioStatus').textContent=next===null?'原始播放':'兼容播放 · 音轨 '+(next+1)
+ play(current,next!==null,time,resume)
+}
 const absoluteTime=()=>(compatOffset??0)+video.currentTime
 function jumpTo(t){
  const note=$('jumpState')
@@ -987,7 +1037,7 @@ function jumpTo(t){
   for(let i=0;i<video.buffered.length;i++){
    if(relative>=video.buffered.start(i)&&relative<video.buffered.end(i))buffered=true
   }
-  if(!buffered){play(current,true,t);return}
+  if(!buffered){play(current,true,t,!video.paused);return}
  }
  video.currentTime=t-(compatOffset??0)
 }
@@ -1003,7 +1053,7 @@ $('jumpForm').onsubmit=e=>{
 }
 
 function leave(){
- clearCaptions();$('playerTools').hidden=true;$('captionControls').open=false
+ resetAudio();clearCaptions();$('playerTools').hidden=true;$('captionControls').open=false
  $('jumpTime').value='';$('jumpState').textContent=''
  stopStream()
  playbackEpoch++;video.onloadedmetadata=null;save();ready=false;current=null;video.removeAttribute('src');video.load();video.hidden=true
@@ -1155,7 +1205,7 @@ async function syncShelf(){
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncShelf()})
 window.addEventListener('focus',syncShelf)
 let stopStream=()=>{}
-function compatibleSource(url){
+function compatibleSource(url,resume){
  const mime='video/mp4; codecs="avc1.42C01F,mp4a.40.2"'
  if(!window.MediaSource?.isTypeSupported?.(mime)||!window.ReadableStream){video.src=url;return}
  const media=new MediaSource(),blob=URL.createObjectURL(media)
@@ -1230,12 +1280,12 @@ function compatibleSource(url){
    await new Promise(resolve=>setTimeout(resolve,400))
    if(video.src!==blob)return
    video.src=url
-   video.play().catch(e=>{if(e.name!=='AbortError')msg('兼容播放失败')})
+   if(resume)video.play().catch(e=>{if(e.name!=='AbortError')msg('兼容播放失败')})
   }
  },{once:true,signal})
  video.src=blob
 }
-async function play(x,convert=false,start){
+async function play(x,convert=false,start,resume=true){
  const epoch=++playbackEpoch
  if(ready)save()
  if(start===undefined){
@@ -1252,8 +1302,19 @@ async function play(x,convert=false,start){
  compatOffset=convert?ms/1000:null
  stopStream();video.hidden=false
  $('playerTools').hidden=false;$('absoluteTime').textContent=seconds(ms/1000);$('jumpState').textContent=""
- if(convert)compatibleSource('/api/v1/compatible/'+x.id+(ms?'?startMs='+ms:''))
- else video.src=x.stream
+ if(!convert)audioIndex=null
+ $('findTracks').hidden=!canProbeAudio||!$('audioTracks').hidden
+ if(!$('audioTracks').hidden){
+  $('audioTracks').value=convert?String(audioIndex??0):'native'
+  $('audioStatus').textContent=convert?'兼容播放 · 音轨 '+((audioIndex??0)+1):'原始播放'
+ }
+ if(convert){
+  const params=new URLSearchParams()
+  if(ms)params.set('startMs',String(ms))
+  if(audioIndex!==null)params.set('audio',String(audioIndex))
+  compatibleSource('/api/v1/compatible/'+x.id+(params.size?'?'+params:''),resume)
+ }else video.src=x.stream
+ video.playbackRate=Number($('playRate').value)
  lastWrite=Date.now()
  video.onloadedmetadata=()=>{
   if(epoch!==playbackEpoch||current!==x)return
@@ -1265,7 +1326,7 @@ async function play(x,convert=false,start){
    })
   }
  }
- video.play().catch(e=>{if(e.name!=='AbortError'&&current===x)msg('播放失败，请检查来源和格式')})
+ if(resume)video.play().catch(e=>{if(e.name!=='AbortError'&&current===x)msg('播放失败，请检查来源和格式')})
  video.focus();scrollTo(0,0)
 }
 video.onpause=video.onended=()=>save()
@@ -2501,6 +2562,7 @@ async function load(){
    libraryReceiver=r.headers.get('X-Luma-Receiver')
   }
   if(url==='/api/v1/library')stagingImportEnabled=r.headers.get('X-Luma-Staging-Import')==='1'
+  if(url==='/api/v1/library')canProbeAudio=r.headers.get('X-Luma-Audio-Tracks')==='1'
   if(url==='/api/v1/library')compatible=r.headers.get('X-Luma-Compatible')==='1'
   return r.json()
  }))
