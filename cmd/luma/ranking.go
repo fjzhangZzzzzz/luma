@@ -101,8 +101,16 @@ func rankLibrary(items []item) func(map[string]state) []recommendation {
 	return scoreLibrary(items, nil)
 }
 
-// 审核评分会考虑中性和负面反馈，
-// 播放客户端的推荐仍只采用正面反馈。
+// 格式和发行标签保留在原资料中，不作为题材偏好。
+func contentGenre(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "hd", "full hd", "4k", "8k", "720p", "1080p", "2160p", "高清", "ハイビジョン", "dvd", "blu-ray", "中文字幕", "独占配信", "配信専用", "先行配信", "独家发行", "独家配信", "単体作品", "单体作品", "單體作品":
+		return false
+	}
+	return true
+}
+
+// 审核评分考虑中性和负面反馈，播放客户端只展示正面推荐。
 func scoreLibrary(items []item, review map[string]int64) func(map[string]state) []recommendation {
 	vectors := sync.OnceValue(func() [][]storyTerm { return storyVectors(items) })
 	features := make([][]rankFeature, len(items))
@@ -112,6 +120,9 @@ func scoreLibrary(items []item, review map[string]int64) func(map[string]state) 
 		add := func(kind string, names []string) {
 			for _, s := range names {
 				k := rankFeature{kind, strings.TrimSpace(s)}
+				if kind == "theme" && !contentGenre(k.name) {
+					continue
+				}
 				if k.name != "" && !seen[k] {
 					features[i] = append(features[i], k)
 					seen[k] = true
@@ -135,7 +146,12 @@ func scoreLibrary(items []item, review map[string]int64) func(map[string]state) 
 				vote = -1
 			}
 			for _, k := range features[i] {
-				if p.Favorite {
+				// 私有作品未指定题材原因时，沿用想看清单的常见标签阈值。
+				common := x.details.PrivateCode != "" && k.kind == "theme" && len(items) >= 20 && freq[k]*10 > len(items)
+				if common && p.Reason != "theme" {
+					continue
+				}
+				if p.Favorite && !common {
 					weights[k] += 2
 				}
 				if p.Reason == "" || p.Reason == k.kind {

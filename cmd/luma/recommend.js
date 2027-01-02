@@ -5,7 +5,15 @@ function recommend(items){
  const story=items.some(storyVote)?storyProfile(items,storyVote):null
  const weights=new Map(),frequency=new Map()
  const clean=xs=>new Set((xs||[]).map(x=>x.trim()).filter(Boolean))
- const fields=x=>[['cast',clean(x.actors)],['theme',clean(x.genres)]]
+ // 与服务端一致，仅用于推荐，不修改展示和搜索资料。
+ const formatLabels=new Set('hd|full hd|4k|8k|720p|1080p|2160p|高清|ハイビジョン|dvd|blu-ray|中文字幕|独占配信|配信専用|先行配信|独家发行|独家配信|単体作品|单体作品|單體作品'.split('|'))
+ const fields=x=>[['cast',clean(x.actors)],['theme',[...clean(x.genres)].filter(s=>!formatLabels.has(s.toLowerCase()))]]
+ for(const x of items){
+  for(const [kind,names] of fields(x))for(const name of names){
+   const k=kind+'|'+name
+   frequency.set(k,(frequency.get(k)||0)+1)
+  }
+ }
  for(const x of items){
   const p=x.p
   for(const [kind,names] of fields(x)){
@@ -13,8 +21,8 @@ function recommend(items){
    const signal=(p.favorite?2:0)+(p.reason===kind||!p.reason?vote:0)
    for(const name of names){
     const k=kind+'|'+name
-    frequency.set(k,(frequency.get(k)||0)+1)
-    weights.set(k,(weights.get(k)||0)+signal)
+    const common=x.privateCode&&kind==='theme'&&items.length>=20&&frequency.get(k)*10>items.length
+    weights.set(k,(weights.get(k)||0)+(common?(p.reason==='theme'?vote:0):signal))
    }
   }
  }

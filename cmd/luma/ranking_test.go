@@ -299,3 +299,42 @@ func TestPrivateReviewSummary(t *testing.T) {
 		}
 	}
 }
+
+func TestIgnoreFormatLabels(t *testing.T) {
+	labels := []string{"HD", " 4K ", "単体作品", "中文字幕", "独占配信"}
+	items := []item{{ID: "seed", details: metadata{Genres: append(labels, "故事")}}, {ID: "other", details: metadata{Genres: labels}}, {ID: "match", details: metadata{Genres: []string{"故事"}}}}
+	got := rankLibrary(items)(map[string]state{"seed": {Rating: "like"}, "other": {}, "match": {}})
+	if len(got) != 1 || got[0].ID != "match" || got[0].Score != 1 {
+		t.Fatal(got)
+	}
+	rows := []shortlistEntry{{ID: 1, Summary: &reviewSummary{Genres: labels}}, {ID: 2, Summary: &reviewSummary{Genres: labels}}}
+	applyCandidateInterests(rows, map[int64]candidateInterest{1: {Choice: "want"}})
+	if rows[1].Score != 0 {
+		t.Fatal("格式标签影响想看推荐")
+	}
+}
+
+func TestPrivateCommonThemeNeedsReason(t *testing.T) {
+	items := make([]item, 20)
+	states := map[string]state{}
+	for i := range items {
+		id := string(rune('a' + i))
+		items[i] = item{ID: id, details: metadata{PrivateCode: id, Genres: []string{"常见题材"}}}
+		states[id] = state{}
+	}
+	rank := rankLibrary(items)
+	states["a"] = state{Rating: "like"}
+	if len(rank(states)) != 0 {
+		t.Fatal("泛化到全库")
+	}
+	states["a"] = state{Rating: "like", Reason: "theme"}
+	got := rank(states)
+	for _, v := range got {
+		if v.Score <= 0 || len(v.Why) != 1 || v.Why[0] != "题材 · 常见题材" {
+			t.Fatal(v)
+		}
+	}
+	if len(got) != 12 {
+		t.Fatal("明确题材评价未生效")
+	}
+}
