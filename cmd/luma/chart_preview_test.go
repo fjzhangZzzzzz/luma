@@ -147,3 +147,17 @@ func TestBusPackageHints(t *testing.T) {
 		t.Fatal("把索引标签当成交付依据")
 	}
 }
+
+func TestJavBuiltinConfig(t *testing.T) {
+	if !strings.Contains(javDefaults, "config_version: 3") || !strings.Contains(javDefaults, "javbus:\n    enabled: true") {
+		t.Fatal("刮削配置不完整")
+	}
+	for _, s := range []string{"http://example.invalid:80", "http://user:secret@localhost:1234", "http://127.0.0.1:80/path", ""} {
+		if javConfigFor(s) != javDefaults {
+			t.Fatal("意外传递代理配置")
+		}
+	}
+	if !strings.Contains(javConfigFor("http://127.0.0.1:1234"), "default_profile: main") {
+		t.Fatal("本机配置")
+	}
+}
