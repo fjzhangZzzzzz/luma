@@ -15,14 +15,14 @@ import (
 )
 
 type pastePlan struct {
-	Preview    string       `json:"preview"`
-	Items      []queueInput `json:"items"`
-	Duplicates int          `json:"duplicates"`
-	Skipped    int          `json:"skipped"`
+	Preview    string          `json:"preview"`
+	Items      []feedCandidate `json:"items"`
+	Duplicates int             `json:"duplicates"`
+	Skipped    int             `json:"skipped"`
 }
 
 func planPaste(tx *sql.Tx, text string) (pastePlan, error) {
-	plan := pastePlan{Items: []queueInput{}}
+	plan := pastePlan{Items: []feedCandidate{}}
 	seen := map[string]bool{}
 	n := 0
 	for _, raw := range strings.Split(strings.ReplaceAll(text, "\r", "\n"), "\n") {
@@ -52,11 +52,36 @@ func planPaste(tx *sql.Tx, text string) (pastePlan, error) {
 			plan.Duplicates++
 			continue
 		}
-		plan.Items = append(plan.Items, v.queueInput)
+		plan.Items = append(plan.Items, v)
 	}
 	if n == 0 {
 		return plan, errCandidate
 	}
+	return bindPreview(text, plan)
+}
+
+func planListing(tx *sql.Tx, text string) (pastePlan, error) {
+	plan := pastePlan{Items: []feedCandidate{}}
+	data, err := listingJSON([]byte(text))
+	var items []feedCandidate
+	if err != nil || json.Unmarshal(data, &items) != nil {
+		return plan, errCandidate
+	}
+	for _, item := range items {
+		var exists bool
+		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM candidates WHERE code=?)", item.Code).Scan(&exists); err != nil {
+			return plan, err
+		}
+		if exists {
+			plan.Duplicates++
+			continue
+		}
+		plan.Items = append(plan.Items, item)
+	}
+	return bindPreview("listing:"+text, plan)
+}
+
+func bindPreview(text string, plan pastePlan) (pastePlan, error) {
 	// Bind the review to the exact input and currently eligible rows, without
 	// saving pasted text or allocating server-side preview sessions.
 	payload, err := json.Marshal([]any{text, plan})
@@ -68,14 +93,19 @@ func planPaste(tx *sql.Tx, text string) (pastePlan, error) {
 }
 
 func registerPaste(mux *http.ServeMux, db *sql.DB) {
-	mux.HandleFunc("/api/v1/review/paste", func(w http.ResponseWriter, r *http.Request) {
+	handle := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !privateReview(r) || !localJSONPost(r) {
 			w.WriteHeader(403)
 			return
 		}
+		listing := r.URL.Path == "/api/v1/review/listing"
+		limit := int64(256 << 10)
+		if listing {
+			limit = 6 << 20
+		}
 		var text, preview string
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil || !utf8.Valid(raw) {
 			w.WriteHeader(400)
 			return
@@ -92,7 +122,11 @@ func registerPaste(mux *http.ServeMux, db *sql.DB) {
 			return
 		}
 		defer tx.Rollback()
-		plan, err := planPaste(tx, text)
+		planner := planPaste
+		if listing {
+			planner = planListing
+		}
+		plan, err := planner(tx, text)
 		if err == errCandidate {
 			w.WriteHeader(400)
 			return
@@ -112,8 +146,12 @@ func registerPaste(mux *http.ServeMux, db *sql.DB) {
 			return
 		}
 		for _, item := range plan.Items {
-			id, err := insertCandidate(tx, item)
+			id, err := insertCandidate(tx, item.queueInput)
 			if err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			if err = saveCandidateFeatures(tx, item.Code, item.candidateFeatures); err != nil {
 				w.WriteHeader(500)
 				return
 			}
@@ -127,5 +165,7 @@ func registerPaste(mux *http.ServeMux, db *sql.DB) {
 			return
 		}
 		w.WriteHeader(204)
-	})
+	}
+	mux.HandleFunc("/api/v1/review/paste", handle)
+	mux.HandleFunc("/api/v1/review/listing", handle)
 }
