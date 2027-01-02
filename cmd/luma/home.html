@@ -799,9 +799,18 @@ function discoveryCard(x){
 }
 let homeAdvisor=false,homeBatch
 function recentImports(pending){
- return pending.filter(x=>x.summary.firstImportedAt>0)
+ const rows=pending.filter(x=>x.summary.firstImportedAt>0)
   .sort((a,b)=>b.summary.firstImportedAt-a.summary.firstImportedAt||b.id-a.id)
-  .slice(0,12)
+ // 连续抓取的不同来源可能相隔数秒。每组以最新时间为准，避免跨组重排。
+ const result=[]
+ for(let i=0;i<rows.length&&result.length<12;){
+  let end=i+1
+  while(end<rows.length&&rows[i].summary.firstImportedAt-rows[end].summary.firstImportedAt<60)end++
+  const batch=rows.slice(i,end)
+  result.push(...batch.filter(x=>x.summary.hasPlot),...batch.filter(x=>!x.summary.hasPlot))
+  i=end
+ }
+ return result.slice(0,12)
 }
 function homeAdvicePicks(pending){
  const eligible=pending.filter(x=>!x.version?.blocked)
