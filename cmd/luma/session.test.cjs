@@ -82,3 +82,23 @@ test('browser history restoration reloads instead of revealing cached content',a
     assert.ok(p.hidden())
     assert.deepEqual(p.routes,['reload'])
 })
+
+test('compatible resume points render without a known duration', () => {
+    const cardCode = html.slice(html.indexOf('function card('),html.indexOf('function select(k)'))
+    const bars = []
+    const element = tag => {
+        const node = {dataset:{}, append() {}}
+        if (tag === 'progress') bars.push(node)
+        return node
+    }
+    const context = {el:element, btn:element, art:element, controls:element, active:()=>false,
+        privateLibrary:false, title:()=>'', source:()=>'', seconds:String}
+    const card = vm.runInNewContext(cardCode+';card',context)
+    const item = {id:'a',p:{t:95,d:0}}
+    card(item)
+    assert.equal(bars.length,0)
+    assert.equal(item.p.t,95)
+    item.p.d=190
+    card(item)
+    assert.equal(bars[0].value,0.5)
+})
