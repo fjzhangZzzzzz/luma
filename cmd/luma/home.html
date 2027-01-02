@@ -788,8 +788,19 @@ function discoveryCard(x){
  return c
 }
 let homeAdvisor=false,homeBatch
+function homeAdvicePicks(pending){
+ const eligible=pending.filter(x=>!x.version?.blocked)
+ const ready=eligible.filter(x=>x.playable)
+ const discover=eligible.filter(x=>!x.playable)
+ const picks=[]
+ for(let i=0;picks.length<12&&(i<ready.length||i<discover.length);i++){
+  if(ready[i])picks.push(ready[i])
+  if(discover[i]&&picks.length<12)picks.push(discover[i])
+ }
+ return picks
+}
 async function showHomeAdvice(root,pending,ticket){
- const picks=pending.filter(x=>!x.version?.blocked).slice(0,12)
+ const picks=homeAdvicePicks(pending)
  if(!homeAdvisor||!picks.length)return
  const ids=picks.map(x=>x.id)
  const key=ids.join()

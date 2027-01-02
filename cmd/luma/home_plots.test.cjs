@@ -27,3 +27,20 @@ test('首次请求失败后停止，隐藏页面或禁用时不请求', async()=
 test('等待期间已由用户处理的卡片不消耗自动额度', async()=>{
   assert.deepEqual(await exercise([undefined,true,true],1),[0,1])
 })
+
+const select = vm.runInNewContext(html.slice(html.indexOf('function homeAdvicePicks('),html.indexOf('async function showHomeAdvice('))+';homeAdvicePicks')
+test('精选交替展示可播作品和新发现，保留组内排序并排除受限项',()=>{
+  const rows = Array.from({length:24},(_,id)=>({id,playable:id>=12}))
+  const picks = select([{id:-1,version:{blocked:true}},...rows])
+  assert.deepEqual(Array.from(picks,x=>x.id),[12,0,13,1,14,2,15,3,16,4,17,5])
+})
+test('任一类不足时用另一类补足，不重复或超过十二项',()=>{
+  for(let ready=0;ready<=13;ready++)for(let fresh=0;fresh<=13;fresh++){
+    const rows=Array.from({length:ready+fresh},(_,i)=>({playable:i<ready}))
+    const result=select(rows)
+    assert.equal(result.length,Math.min(rows.length,12))
+    assert.equal(new Set(result).size,result.length)
+    assert.ok(result.filter(x=>x.playable).length>=Math.min(6,ready))
+    assert.ok(result.filter(x=>!x.playable).length>=Math.min(6,fresh))
+  }
+})
