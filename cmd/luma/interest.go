@@ -13,7 +13,61 @@ type candidateInterest struct {
 	Version int64  `json:"version"`
 }
 
+// 额度仅用于只读测算，与派发、授权目录和任务回执隔离。
+type previewLimits struct {
+	Tasks    int64 `json:"tasks"`
+	Bytes    int64 `json:"bytes"`
+	Parallel int64 `json:"parallel"`
+	Version  int64 `json:"version"`
+}
+
 func registerInterest(mux *http.ServeMux, db *sql.DB) {
+	mux.HandleFunc("/api/v1/review/preview-limits", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !privateReview(r) {
+			w.WriteHeader(403)
+			return
+		}
+		var private bool
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='private_library')").Scan(&private); err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		if !private {
+			w.WriteHeader(404)
+			return
+		}
+		var v previewLimits
+		if r.Method == "GET" {
+			if err := db.QueryRow("SELECT tasks,bytes,parallel,version FROM preview_limits WHERE id=1").Scan(&v.Tasks, &v.Bytes, &v.Parallel, &v.Version); err != nil {
+				w.WriteHeader(500)
+				return
+			}
+		} else {
+			if !localJSONPost(r) {
+				w.WriteHeader(403)
+				return
+			}
+			fields := map[string]any{"tasks": &v.Tasks, "bytes": &v.Bytes, "parallel": &v.Parallel, "version": &v.Version}
+			d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
+			if !advisorObject(d, fields) || len(fields) != 0 || d.Decode(new(any)) != io.EOF || v.Version < 0 || v.Tasks < 0 || v.Bytes < 0 || v.Parallel < 0 || max(v.Tasks, v.Bytes, v.Parallel) > (1<<53)-1 {
+				w.WriteHeader(400)
+				return
+			}
+			res, err := db.Exec("UPDATE preview_limits SET tasks=?,bytes=?,parallel=?,version=version+1 WHERE id=1 AND version=?", v.Tasks, v.Bytes, v.Parallel, v.Version)
+			if err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			if n, err := res.RowsAffected(); err != nil || n != 1 {
+				w.WriteHeader(409)
+				return
+			}
+			v.Version++
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(v)
+	})
 	mux.HandleFunc("/api/v1/review/interest", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !privateReview(r) || !localJSONPost(r) {
