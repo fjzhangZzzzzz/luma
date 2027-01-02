@@ -259,3 +259,46 @@ func TestArchiveOnlyUniquePending(t *testing.T) {
 		t.Fatal("归档关联失败", err)
 	}
 }
+
+func TestOrganizedCloudRatings(t *testing.T) {
+	db, err := openStore(":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if initQueue(db) != nil || importFeed(db, []byte(`[{"code":"TEST-111","plot":"补充简介","ratings":[{"source":"Panel","score":8,"votes":55},{"source":"Other","score":6}]}]`)) != nil {
+		t.Fatal("feed")
+	}
+	_, err = db.Exec(`UPDATE candidates SET status='approved';
+ INSERT INTO dispatch_outbox VALUES(1,'source','TEST-111.mp4','openlist115:demo','accepted',1);
+ INSERT INTO offline_receipts VALUES(1,'scope','job','media.mp4')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	check := func(source, name string, want int) {
+		t.Helper()
+		items := []item{{Source: source, Name: name, details: metadata{Title: "NFO", PrivateRatings: []candidateRating{{Source: "other", Score: 9}}}}}
+		if err := matchPrivateCloud(tx, items); err != nil {
+			t.Fatal(err)
+		}
+		m := items[0].details
+		if len(m.PrivateRatings) != want || m.Title != "NFO" || m.PrivateRatings[0].Score != 9 {
+			t.Fatal(m)
+		}
+		if want == 2 && (m.Plot != "补充简介" || m.PrivateRatings[1].Votes == nil || *m.PrivateRatings[1].Votes != 55) {
+			t.Fatal(m)
+		}
+	}
+	check("OpenList", "TEST-111.mp4", 1)
+	if _, err = tx.Exec("INSERT INTO candidate_events(candidate,action,status,at) VALUES(1,'staged-import','approved',2)"); err != nil {
+		t.Fatal(err)
+	}
+	check("OpenList", "TEST-111.mp4", 2)
+	check(archivePreview, "TEST-111.mp4", 1)
+	check("OpenList", "TEST-111.mkv", 1)
+}

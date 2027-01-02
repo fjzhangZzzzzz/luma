@@ -215,14 +215,19 @@ func matchPrivateCloud(tx *sql.Tx, items []item) error {
 			x.details.PrivateFilenameRatings = privateFilenameRatings(x.Name, code)
 		}
 	}
-	rows, err := tx.Query(`SELECT c.code,c.title,coalesce(f.features,'{}') FROM candidates c LEFT JOIN candidate_features f ON f.candidate=c.id WHERE c.status='pending'`)
+	rows, err := tx.Query(`SELECT c.code,c.title,coalesce(f.features,'{}'),coalesce(d.target,'')
+ FROM candidates c LEFT JOIN candidate_features f ON f.candidate=c.id
+ LEFT JOIN dispatch_outbox d ON d.candidate=c.id AND d.status='accepted'
+ WHERE c.status='pending' OR (c.status='approved' AND d.target IS NOT NULL
+ AND EXISTS(SELECT 1 FROM offline_receipts o WHERE o.candidate=c.id)
+ AND EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=c.id AND e.action='staged-import'))`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var code, title, raw string
-		if err := rows.Scan(&code, &title, &raw); err != nil {
+		var code, title, raw, target string
+		if err := rows.Scan(&code, &title, &raw, &target); err != nil {
 			return err
 		}
 		x := byCode[code]
@@ -232,6 +237,39 @@ func matchPrivateCloud(tx *sql.Tx, items []item) error {
 		var f candidateFeatures
 		if err := json.Unmarshal([]byte(raw), &f); err != nil {
 			return err
+		}
+		// 已入库的作品沿用刮削资料，只按确认过的正式文件补齐缺失来源。
+		if target != "" {
+			if x.Source != "OpenList" || x.Name != target {
+				continue
+			}
+			m := &x.details
+			m.PrivateCode = code
+			for _, rating := range f.Ratings {
+				found := false
+				for _, old := range m.PrivateRatings {
+					if strings.EqualFold(old.Source, rating.Source) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					m.PrivateRatings = append(m.PrivateRatings, rating)
+				}
+			}
+			if m.Plot == "" {
+				m.Plot = f.Plot
+			}
+			if len(m.Genres) == 0 {
+				m.Genres = f.Genres
+			}
+			if len(m.Actors) == 0 {
+				m.Actors = f.Actors
+			}
+			if m.Title == "" {
+				m.Title = title
+			}
+			continue
 		}
 		x.details.PrivateCode = code
 		if len(f.Ratings) > 0 {
