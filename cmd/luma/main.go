@@ -456,6 +456,7 @@ func main() {
 	allowedDevices := flag.String("device-allow", "", "comma-separated permitted device IPs")
 	mobileCert := flag.String("device-cert", "", "device TLS server certificate")
 	mobileKey := flag.String("device-key", "", "device TLS server private key")
+	offlinePreview := flag.String("offline-preview", "", "read a versioned offline manifest without registering a receiver")
 	offlineFile := flag.String("offline-manifest", "", "private allowlist for explicitly confirmed OpenList 115 Open tasks")
 	offlineLimit := flag.Int64("offline-max-tasks", 0, "maximum entries in the offline allowlist")
 	receiverFile := flag.String("receiver-manifest", "", "private allowlist of verified downloads for loopback review")
@@ -753,6 +754,11 @@ func main() {
 	}
 	if *feeds != "" && importFeeds(db, *feeds, rules...) != nil {
 		log.Fatal("Invalid candidate feed")
+	}
+	if *offlinePreview != "" {
+		if downloads != nil || *dispatchURL != "" || *versions != "" || *versionsURL != "" || *containerHTTP || *indexOnly || previewOfflineInventory(db, *offlinePreview) != nil {
+			log.Fatal("Offline preview requires a valid versioned manifest and no other inventory or dispatch endpoint")
+		}
 	}
 	if downloads != nil && len(downloads.versions) > 0 {
 		if *versions != "" || *versionsURL != "" || receiverVersions(db, downloads) != nil {

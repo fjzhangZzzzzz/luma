@@ -63,11 +63,13 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 	names := map[string]bool{}
 	for d.More() {
 		var v delivery
+		var magnet string
 		var height int
 		var subtitles bool
 		fields := map[string]any{"sourceId": &v.SourceID, "target": &v.Target, "height": &height, "subtitles": &subtitles}
 		if x.cloud != nil {
 			fields["infoHash"] = &v.url
+			fields["magnet"] = &magnet
 			fields["deliveredName"] = &v.filename
 		} else {
 			fields["bytes"] = &v.Bytes
@@ -76,6 +78,22 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 		}
 		if !advisorObject(d, fields) {
 			return nil, os.ErrInvalid
+		}
+		if x.cloud != nil {
+			_, missingMagnet := fields["magnet"]
+			_, missingHash := fields["infoHash"]
+			if missingMagnet == missingHash {
+				return nil, os.ErrInvalid
+			}
+			delete(fields, "magnet")
+			delete(fields, "infoHash")
+			if !missingMagnet {
+				v.url = magnetHash(magnet)
+				if _, missing := fields["sourceId"]; missing {
+					v.SourceID = identify("offline-source", "", v.url)
+					delete(fields, "sourceId")
+				}
+			}
 		}
 		_, noHeight := fields["height"]
 		_, noSubs := fields["subtitles"]

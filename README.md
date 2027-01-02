@@ -301,6 +301,12 @@ from a permitted source.
 
     [{"sourceId":"source_1","target":"DEMO-123.mkv","infoHash":"<authorized info hash>","deliveredName":"Original.mkv"}]
 
+For a single inventory and allowlist, include both `height` and `subtitles` on every row. You may supply `magnet` instead of `infoHash`. A magnet must contain one hexadecimal v1 BTIH topic. Luma discards all other parameters and generates a stable source ID if omitted. Never commit manifests or links.
+
+    [{"target":"DEMO-123.mkv","height":1080,"subtitles":true,"magnet":"magnet:?xt=urn:btih:<authorized 40 hex digits>"}]
+
+Start with `-offline-preview /private/offline.json` to check the selections in local Web review without a receiver, storage credentials or task submission. It requires version fields and excludes other inventories and dispatch endpoints. To enable submission later, replace the preview flag with the offline manifest and budget options above and configure staging.
+
 Only the local operator can submit a matching approved plan. The server builds
 one magnet from the hash, without tracker parameters, and requests the 115 Open
 tool with `delete_never`. No retry is issued by Luma after reservation, including

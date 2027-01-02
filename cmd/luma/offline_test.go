@@ -173,3 +173,47 @@ func TestOfflineLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestMagnetManifestPreview(t *testing.T) {
+	hash := strings.Repeat("ab", 20)
+	uri := "magnet:?xt=urn:btih:" + strings.ToUpper(hash) + "&dn=title&tr=https%3A%2F%2Fexample.invalid"
+	if magnetHash(uri) != hash {
+		t.Fatal("canonical hash")
+	}
+	for _, bad := range []string{uri + "&xt=urn:btih:" + hash, uri + "&XT=x", uri + "#frag", "magnet:?xt=urn:btih:bad", "https://example.invalid"} {
+		if magnetHash(bad) != "" {
+			t.Fatal("accepted invalid magnet")
+		}
+	}
+	db, err := openStore(":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if initQueue(db) != nil || importFeed(db, []byte(`[{"code":"DEMO-123"}]`)) != nil {
+		t.Fatal("feed")
+	}
+	file := filepath.Join(t.TempDir(), "offline.json")
+	write := func(extra string) {
+		if os.WriteFile(file, []byte(fmt.Sprintf(`[{"target":"DEMO-123.mkv","height":1080,"subtitles":true,"magnet":%q%s}]`, uri, extra)), 0600) != nil {
+			t.Fatal("write")
+		}
+	}
+	write(`,"infoHash":"` + hash + `"`)
+	if previewOfflineInventory(db, file) == nil {
+		t.Fatal("ambiguous source")
+	}
+	write("")
+	if previewOfflineInventory(db, file) != nil {
+		t.Fatal("preview")
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	plans, err := plansForStatus(tx, "pending")
+	if err != nil || len(plans) != 1 || plans[0].Blocked || plans[0].SourceID != identify("offline-source", "", hash) || !plans[0].Subtitles {
+		t.Fatal("invalid preview")
+	}
+}

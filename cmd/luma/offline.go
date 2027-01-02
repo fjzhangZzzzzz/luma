@@ -15,9 +15,36 @@ import (
 	"time"
 )
 
-// The private manifest accepts only a v1 info hash, never tracker URLs,
-// arbitrary URI parameters or user-provided server destinations.
+// Only the canonical v1 hash survives parsing. Never visit tracker or display URLs.
 var infoHashPattern = regexp.MustCompile("^[0-9a-f]{40}$")
+
+func magnetHash(raw string) string {
+	if len(raw) > 8192 || !strings.HasPrefix(raw, "magnet:?") || strings.ContainsAny(raw, "#\r\n") {
+		return ""
+	}
+	q, err := url.ParseQuery(strings.TrimPrefix(raw, "magnet:?"))
+	if err != nil || len(q["xt"]) != 1 {
+		return ""
+	}
+	for k := range q {
+		if strings.EqualFold(k, "xt") && k != "xt" {
+			return ""
+		}
+	}
+	hash, ok := strings.CutPrefix(strings.ToLower(q.Get("xt")), "urn:btih:")
+	if !ok || !infoHashPattern.MatchString(hash) {
+		return ""
+	}
+	return hash
+}
+
+func previewOfflineInventory(db *sql.DB, file string) error {
+	manifest, err := loadReceiver(file, &receiver{cloud: &previewSource{}}, 10000)
+	if err != nil || len(manifest.versions) == 0 {
+		return os.ErrInvalid
+	}
+	return receiverVersions(db, manifest)
+}
 
 func newOfflineReceiver(file string, source *previewSource, writeToken string, limit int64) (*receiver, error) {
 	if source == nil || source.root != nil || !source.valid("", "") || limit <= 0 || strings.TrimSpace(writeToken) == "" || strings.TrimSpace(writeToken) != writeToken || strings.ContainsAny(writeToken, "\r\n") || writeToken == strings.TrimSpace(source.token) {
