@@ -165,3 +165,50 @@ func fetchCover(ctx context.Context, url string) []byte {
 	}
 	return cleanCover(raw)
 }
+
+// Each private catalog snapshot shares a decode limit across all posters.
+// Only use the local override, even when a remote review provider is enabled.
+func privatePoster(root *os.Root) func(*item, string, int64, int64) {
+	if root == nil {
+		return nil
+	}
+	gate := make(chan struct{}, 2)
+	return func(x *item, code string, size, modified int64) {
+		if x.poster != nil || x.details.Poster != "" || code == "" || planCode(code) != code {
+			return
+		}
+		name := code + ".jpg"
+		info, err := root.Lstat(name)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 4<<20 || info.Size() == 0 {
+			return
+		}
+		match := x.details.matchesImport
+		x.details.Poster = "/api/v1/poster/" + x.ID
+		x.poster = func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "private, no-store")
+			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			if !privateReview(r) || r.Header.Get("Sec-Fetch-Site") != "same-origin" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+				w.WriteHeader(403)
+				return
+			}
+			select {
+			case gate <- struct{}{}:
+				defer func() { <-gate }()
+			case <-r.Context().Done():
+				return
+			}
+			if !match(size, modified) {
+				w.WriteHeader(404)
+				return
+			}
+			data := cleanCover(sidecar(root, name, 4<<20))
+			if len(data) == 0 {
+				w.WriteHeader(404)
+				return
+			}
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Write(data)
+		}
+	}
+}

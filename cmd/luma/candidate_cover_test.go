@@ -174,3 +174,62 @@ func TestCoverCacheLimitsAndRedirect(t *testing.T) {
 		t.Fatal("wrong content type")
 	}
 }
+
+func TestPrivatePosterRequiresMatchingImport(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	var buf bytes.Buffer
+	if err = jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 12, 18)), nil); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "TEST-1.jpg")
+	if err = os.WriteFile(path, append(buf.Bytes(), []byte("PRIVATE-MARKER")...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	attach := privatePoster(root)
+	match := true
+	x := item{ID: "file", details: metadata{matchesImport: func(s, m int64) bool { return match && s == 2 && m == 3 }}}
+	attach(&x, "../TEST-1", 2, 3)
+	if x.poster != nil {
+		t.Fatal("unsafe name")
+	}
+	x.details.Poster = "/existing"
+	attach(&x, "TEST-1", 2, 3)
+	if x.poster != nil || x.details.Poster != "/existing" {
+		t.Fatal("overrode sidecar")
+	}
+	x.details.Poster = ""
+	attach(&x, "TEST-1", 2, 3)
+	if x.poster == nil || x.details.Poster != "/api/v1/poster/file" {
+		t.Fatal("missing poster")
+	}
+	get := func(admin bool, site string, want int) {
+		t.Helper()
+		var h http.Handler = x.poster
+		if admin {
+			h = localInsights(h)
+		}
+		r := httptest.NewRequest("GET", "http://127.0.0.1:18096"+x.details.Poster, nil)
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.Header.Set("Sec-Fetch-Site", site)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want || w.Header().Get("Cache-Control") != "private, no-store" || bytes.Contains(w.Body.Bytes(), []byte("PRIVATE-MARKER")) {
+			t.Fatalf("poster response %d", w.Code)
+		}
+	}
+	get(false, "same-origin", 403)
+	get(true, "cross-site", 403)
+	get(true, "same-origin", 200)
+	match = false
+	get(true, "same-origin", 404)
+	match = true
+	if err = os.WriteFile(path, []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	get(true, "same-origin", 404)
+}

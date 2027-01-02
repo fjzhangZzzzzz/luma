@@ -309,8 +309,10 @@ startup and rescan. Existing sidecar fields win. With translation configured,
 the private catalog reuses an exact cached translation for the same plot,
 endpoint and model. A cache miss displays the original without sending
 candidate text for translation. Family catalog metadata stays unchanged.
-The link requires the same
-local ID, byte length and modification time. These checks cannot distinguish
+When a private import has no sidecar poster, the private catalog can also
+display a local JPEG from `-candidate-covers`. The image is decoded and
+re-encoded on demand, with no remote fallback. Adding a missing cover
+requires a rescan. The link requires the same local ID, byte length and modification time. These checks cannot distinguish
 a replacement that preserves all three. Earlier imports are never inferred
 from filenames alone.
 

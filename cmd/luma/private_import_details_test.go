@@ -37,14 +37,14 @@ func TestPrivateImportDetails(t *testing.T) {
 		}
 		items := fresh()
 		if !private {
-			if privateImportDetails(db, items, svc.URL, "demo") != errPrivateScope || items[0].details.Plot != "" {
+			if privateImportDetails(db, items, svc.URL, "demo", nil) != errPrivateScope || items[0].details.Plot != "" {
 				t.Fatal("family scope")
 			}
 			continue
 		}
 		load := func(x []item, model string) metadata {
 			t.Helper()
-			if err := privateImportDetails(db, x, svc.URL, model); err != nil {
+			if err := privateImportDetails(db, x, svc.URL, model, nil); err != nil {
 				t.Fatal(err)
 			}
 			return x[0].details
