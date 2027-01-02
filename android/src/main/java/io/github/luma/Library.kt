@@ -192,6 +192,7 @@ class Library : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         if (android.os.Build.VERSION.SDK_INT >= 33) {
+            setRecentsScreenshotEnabled(false)
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
             ) {
@@ -251,6 +252,7 @@ class Library : Activity() {
     }
 
     private fun configure() {
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         syncProgress = null
         reloadOnResume = false
         ++epoch
@@ -258,6 +260,7 @@ class Library : Activity() {
         note.text = "Luma · 连接家庭影院"
         val prefs = getPreferences(MODE_PRIVATE)
         val address = EditText(this).apply {
+            isSaveEnabled = false
             id = R.id.server_address
             contentDescription = "HTTPS 服务器地址"
             hint = "https://luma.example.org"
@@ -297,6 +300,7 @@ class Library : Activity() {
     }
 
     private fun connect(endpoint: DeviceServer) {
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         val ticket = ++epoch
         list.removeAllViews()
         list.addView(button("重新连接") { connect(endpoint) })
@@ -369,6 +373,12 @@ class Library : Activity() {
         syncProgress = null
         val ticket = ++epoch
         note.text = "Luma · 媒体库"
+        // Keep the last pairing frame protected until the library has drawn.
+        note.postOnAnimation {
+            note.postOnAnimation {
+                if (ticket == epoch && !isDestroyed) window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
         list.removeAllViews()
         list.addView(button("刷新媒体库") { refresh() })
         list.addView(button("退出本机并更换服务器") { logout() }.apply { id = R.id.disconnect_device })
