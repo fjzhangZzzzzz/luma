@@ -872,7 +872,7 @@ async function showHomeAdvice(root,pending,ticket,budget){
 }
 function indexEvidence(summary){
  const hints=summary?.indexHints
- if(!hints?.length)return null
+ if(!hints?.length)return summary?.indexEmptyAt?el('small','muted','公开索引抽样未命中 · '+new Date(summary.indexEmptyAt*1000).toLocaleString('zh-CN')+' · 结果可能不完整'):null
  const box=el('details','indexEvidence')
  box.append(el('summary','','索引线索 · '+hints.length+' 种标注，待核实'))
  for(const hint of hints){
@@ -897,7 +897,8 @@ function wantedPreview(all,owned){
   const known=Number.isSafeInteger(v?.estimatedBytes)&&v.estimatedBytes>0
   if(known)bytes+=v.estimatedBytes
   else unknown++
-  const reason=!v?'缺少版本资料':v.blocked?(v.reason||'版本待核实'):v.height+'p · '+(v.subtitles?'中文字幕':'未标注中文字幕')
+  const missing=x.summary.indexHints?.length?'有索引线索，待核实交付版本':x.summary.indexEmptyAt?'本次抽样未命中，等待后续刷新':'缺少版本资料，暂无有效查询记录'
+  const reason=!v?missing:v.blocked?(v.reason||'版本待核实'):v.height+'p · '+(v.subtitles?'中文字幕':'未标注中文字幕')
   return {x,reason:reason+' · '+(known?previewSize(v.estimatedBytes):'大小未知')}
  })
  return {entries,bytes,existing,unknown}

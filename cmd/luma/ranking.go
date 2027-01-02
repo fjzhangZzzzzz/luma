@@ -317,6 +317,7 @@ type shortlistVersion struct {
 }
 
 type reviewSummary struct {
+	IndexEmptyAt    int64            `json:"indexEmptyAt,omitempty"`
 	IndexHints      []indexHint      `json:"indexHints,omitempty"`
 	HasPlot         bool             `json:"hasPlot,omitempty"`
 	FirstImportedAt int64            `json:"firstImportedAt,omitempty"`
@@ -433,7 +434,12 @@ func rankShortlist(db *sql.DB, items []item, favorites []string, private bool, c
 	}
 	all := append([]item(nil), items...)
 	var hints map[string][]indexHint
+	var emptyChecks map[string]int64
 	if private {
+		emptyChecks, e = emptySampleTimes(tx)
+		if e != nil {
+			return nil, e
+		}
 		hints, e = readHints(tx)
 		if e != nil {
 			return nil, e
@@ -483,7 +489,7 @@ func rankShortlist(db *sql.DB, items []item, favorites []string, private bool, c
 		}
 		if private {
 			lanes[q.ID] = reviewLane(q, matches[q.ID], features, cast[q.ID] != "")
-			summaries[q.ID] = &reviewSummary{IndexHints: hints[q.Code], HasPlot: features.Plot != "", FirstImportedAt: firstImportedAt, Code: q.Code, Title: q.Title, Height: q.Height, Actors: features.Actors, Genres: features.Genres, Ratings: features.Ratings}
+			summaries[q.ID] = &reviewSummary{IndexEmptyAt: emptyChecks[q.Code], IndexHints: hints[q.Code], HasPlot: features.Plot != "", FirstImportedAt: firstImportedAt, Code: q.Code, Title: q.Title, Height: q.Height, Actors: features.Actors, Genres: features.Genres, Ratings: features.Ratings}
 		}
 		ratings[q.ID] = ratingTieBreak(features.Ratings)
 		review[id] = q.ID

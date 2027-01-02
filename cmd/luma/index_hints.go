@@ -172,6 +172,7 @@ func refreshPublicHints(ctx context.Context, db *sql.DB, groups [][]string) erro
 func restorePublicSamples(db *sql.DB) error {
 	_, err := db.Exec(hintsDDL + `;
  CREATE TABLE IF NOT EXISTS public_samples(code TEXT PRIMARY KEY,checked INTEGER NOT NULL,hints TEXT NOT NULL);
+ CREATE TEMP VIEW IF NOT EXISTS empty_samples AS SELECT code,checked FROM main.public_samples WHERE checked>unixepoch()-604800 AND hints='[]';
  DELETE FROM public_samples WHERE checked<=unixepoch()-604800;
  INSERT OR IGNORE INTO temp.index_hints
  SELECT p.code,j.value->>0,j.value->>1,j.value->>2,j.value->>3,'Sukebei',p.checked,coalesce(j.value->>4,0),coalesce(j.value->>5,0),coalesce(j.value->>6,0)
@@ -237,6 +238,29 @@ func publicChecks(db *sql.DB) (map[string]int64, error) {
 			return nil, err
 		}
 		out[code] = at
+	}
+	return out, rows.Err()
+}
+
+// 只有本次运行启用了公开抽样才读取未命中记录。过期与未查均不推断为无资源。
+func emptySampleTimes(tx *sql.Tx) (map[string]int64, error) {
+	var enabled bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type='view' AND name='empty_samples')").Scan(&enabled); err != nil || !enabled {
+		return nil, err
+	}
+	rows, err := tx.Query("SELECT code,checked FROM temp.empty_samples")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var code string
+		var checked int64
+		if err = rows.Scan(&code, &checked); err != nil {
+			return nil, err
+		}
+		out[code] = checked
 	}
 	return out, rows.Err()
 }

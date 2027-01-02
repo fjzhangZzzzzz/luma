@@ -269,6 +269,24 @@ func TestPublicSampleHistory(t *testing.T) {
 	if len(read()) != 1 || len(read()["DEMO-456"]) != 1 {
 		t.Fatal("空结果影响其他作品")
 	}
+	empty := func() map[string]int64 {
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		result, err := emptySampleTimes(tx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if m := empty(); len(m) != 1 || m["DEMO-123"] <= 0 {
+		t.Fatal("未命中时间缺失或混入其他编号")
+	}
+	if _, err = db.Exec("UPDATE public_samples SET checked=unixepoch()-604801 WHERE code='DEMO-123'"); err != nil || len(empty()) != 0 {
+		t.Fatal("未命中提示没有过期", err)
+	}
 	checks, e := publicChecks(db)
 	var cards [3]feedCandidate
 	cards[0].Code = "DEMO-123"
