@@ -622,6 +622,11 @@ func main() {
 	if *versionsURL != "" && (*versions != "" || !validDiscoveryURL(*versionsURL)) {
 		log.Fatal("Use one valid version inventory source")
 	}
+	for _, endpoint := range listing {
+		if endpoint == publisherReleases && !*privateLibrary {
+			log.Fatal("该发行页仅支持独立私有库")
+		}
+	}
 	if !listing.valid() || !xmlFeed.valid() || !feedURL.valid() {
 		log.Fatal("发现来源地址无效，请核对订阅配置")
 	}

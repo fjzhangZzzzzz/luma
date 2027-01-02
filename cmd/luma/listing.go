@@ -20,7 +20,7 @@ func discoverListing(ctx context.Context, db *sql.DB, endpoint string) error {
 		return nil
 	}
 	return fetchDocument(ctx, endpoint, []string{"text/html"}, func(data []byte) error {
-		feed, err := listingJSON(data)
+		feed, err := parseListing(data, endpoint == publisherReleases)
 		if err != nil {
 			return err
 		}
@@ -75,7 +75,15 @@ func (c listingCard) candidate() (feedCandidate, bool) {
 
 // 只对页面做词法分析，不执行页面内容。仅读取卡片明确提供的字段，
 // 忽略含链接、图片 URL、事件处理器或嵌入文档数据的属性。
+const publisherReleases = "https://attackers.net/works/list/release"
+
+var publisherDetail = regexp.MustCompile(`^https://attackers[.]net/works/detail/([a-zA-Z]{2,12})([0-9]{3,5})$`)
+
 func listingJSON(data []byte) ([]byte, error) {
+	return parseListing(data, false)
+}
+
+func parseListing(data []byte, publisher bool) ([]byte, error) {
 	if len(data) > maxDiscoveryBytes || !utf8.Valid(data) {
 		return nil, errDiscovery
 	}
@@ -118,6 +126,27 @@ func listingJSON(data []byte) ([]byte, error) {
 			}
 			continue
 		}
+		// 仅在明确配置的发行页解析卡片内的同站详情标识，禁止跟随链接。
+		if publisher && ignored == 0 && card != nil && tag == "a" && kind == html.StartTagToken {
+			for attrs {
+				k, v, more := z.TagAttr()
+				attrs = more
+				if string(k) != "href" {
+					continue
+				}
+				m := publisherDetail.FindStringSubmatch(string(v))
+				if m == nil {
+					continue
+				}
+				id := strings.ToUpper(m[1]) + "-" + m[2]
+				if old := card.value("id"); old != "" && old != id {
+					card.invalid = true
+				}
+				b := new(strings.Builder)
+				b.WriteString(id)
+				card.fields["id"] = b
+			}
+		}
 		if ignored != 0 || tag != "div" {
 			continue
 		}
@@ -147,7 +176,7 @@ func listingJSON(data []byte) ([]byte, error) {
 				classes = strings.Fields(string(v))
 			}
 		}
-		if slices.Contains(classes, "video") {
+		if (publisher && slices.Contains(classes, "c-card")) || (!publisher && slices.Contains(classes, "video")) {
 			if card != nil {
 				return nil, errDiscovery
 			}
@@ -163,6 +192,9 @@ func listingJSON(data []byte) ([]byte, error) {
 		depth++
 		if depth > 48 {
 			return nil, errDiscovery
+		}
+		if publisher {
+			continue
 		}
 		for _, key := range []string{"id", "title", "score"} {
 			if !slices.Contains(classes, key) {

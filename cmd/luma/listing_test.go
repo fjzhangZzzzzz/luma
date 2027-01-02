@@ -165,3 +165,24 @@ func TestChartDirectoryRefresh(t *testing.T) {
 		t.Fatal("review changed")
 	}
 }
+
+func TestPublisherCards(t *testing.T) {
+	const link = `<a href="https://attackers.net/works/detail/test123">2160p</a>`
+	const card = `<div class="c-card">` + link + link + `</div>`
+	data, err := parseListing([]byte(card+card), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []feedCandidate
+	if json.Unmarshal(data, &rows) != nil || len(rows) != 1 || rows[0].Code != "TEST-123" || rows[0].Height != 0 || rows[0].Title != "TEST-123" {
+		t.Fatal("发行页只应提供去重后的编号")
+	}
+	if _, err := listingJSON([]byte(card)); err == nil {
+		t.Fatal("普通榜单不能套用发行方格式")
+	}
+	for _, bad := range []string{link, "<template>" + card + "</template>", `<div class="c-card">` + link + `<a href="https://attackers.net/works/detail/demo123"></a></div>`, `<div class="c-card"><a href="https://other.invalid/works/detail/test123"></a></div>`} {
+		if _, err := parseListing([]byte(bad), true); err == nil {
+			t.Fatal("接受了无效或冲突的卡片")
+		}
+	}
+}
