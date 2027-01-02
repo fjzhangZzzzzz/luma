@@ -788,6 +788,11 @@ function discoveryCard(x){
  return c
 }
 let homeAdvisor=false,homeBatch
+function recentImports(pending){
+ return pending.filter(x=>x.summary.firstImportedAt>0)
+  .sort((a,b)=>b.summary.firstImportedAt-a.summary.firstImportedAt||b.id-a.id)
+  .slice(0,12)
+}
 function homeAdvicePicks(pending){
  const eligible=pending.filter(x=>!x.version?.blocked)
  const ready=eligible.filter(x=>x.playable)
@@ -871,6 +876,16 @@ async function loadDiscoveryHome(root,change=null){
   root.append(notice)
  }
  if(pending.length){
+  const recent=recentImports(pending)
+  if(recent.length){
+   const section=el('section','recentImports')
+   shelf(section,'最近发现',recent,null,x=>{
+    const card=discoveryCard(x)
+    card.append(el('small','muted','首次导入 · '+new Date(x.summary.firstImportedAt).toLocaleDateString('zh-CN')))
+    return card
+   })
+   root.append(section)
+  }
   showHomeAdvice(root,pending,ticket)
   if(prefs?.actors.length){
    const names=new Set(prefs.actors.map(a=>a.toLowerCase()))
