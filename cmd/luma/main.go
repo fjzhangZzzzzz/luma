@@ -418,6 +418,7 @@ func main() {
 	stagePath := flag.String("staging", "", "dedicated read-only folder for loopback review of accepted deliveries")
 	privateLibrary := flag.Bool("private-library", false, "dedicated loopback library with separate database and .luma-private root")
 	folder := flag.String("local", "", "local media folder")
+	privateBase := flag.String("private-openlist", "", "read-only OpenList origin for a private loopback library")
 	base := flag.String("openlist", "", "OpenList origin without trailing slash")
 	dir := flag.String("dir", "", "OpenList folder")
 	dbPath := flag.String("db", "", "SQLite file (defaults to user config directory)")
@@ -479,6 +480,13 @@ func main() {
 	flag.Var(&rules, "rating-rule", "allow 720p for new feed ratings meeting SOURCE:SCORE:VOTES (repeat per source)")
 	flag.Parse()
 	var privateTLS *tls.Config
+	var privateSource *previewSource
+	if *privateBase != "" {
+		privateSource = &previewSource{base: *privateBase, dir: *dir, token: os.Getenv("LUMA_PRIVATE_OPENLIST_TOKEN")}
+		if !*privateLibrary || *base != "" || *remoteRecursive || !privateSource.valid(*stageBase, *stageDir) || *indexOnly || *limit != 0 {
+			log.Fatal("Private OpenList requires private mode, a dedicated read-only directory, and no startup translations")
+		}
+	}
 	if *privateLibrary && !*indexOnly {
 		identity, err := tls.LoadX509KeyPair(*cert, *keyFile)
 		if err != nil {
@@ -701,6 +709,13 @@ func main() {
 			log.Fatal("Cannot list folder")
 		}
 	}
+	if privateSource != nil {
+		more, e := privateSource.libraryItems()
+		if e != nil {
+			log.Fatal("Private cloud directory unavailable")
+		}
+		items = append(items, more...)
+	}
 	if *base != "" {
 		list := remote
 		if *remoteRecursive {
@@ -842,6 +857,13 @@ func main() {
 			var err error
 			if *localRescan {
 				next, err = local(localRoot, *recursive)
+				if err == nil && privateSource != nil {
+					more, e := privateSource.libraryItems()
+					if e != nil {
+						return false
+					}
+					next = append(next, more...)
+				}
 			} else {
 				next, err = scanMounted(*strmRoot, *strmOrigin, *strmPrefix, *catalogRoot)
 			}

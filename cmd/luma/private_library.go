@@ -127,6 +127,21 @@ func privateWeb(next http.Handler, addr, password string) (http.Handler, error) 
 			w.WriteHeader(403)
 			return
 		}
+		w.Header().Set("Permissions-Policy", "picture-in-picture=(), display-capture=()")
 		a.ServeHTTP(w, r)
 	}), nil
+}
+
+// Only the selected directory is indexed. Signed streams stay in memory.
+func (s *previewSource) libraryItems() ([]item, error) {
+	rows, err := remote(s.base, s.dir, s.token)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range rows {
+		if !validRemoteSegment(v.Name) {
+			return nil, unavailable
+		}
+	}
+	return rows, nil
 }
