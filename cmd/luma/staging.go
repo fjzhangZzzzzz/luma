@@ -176,60 +176,76 @@ func registerStaging(mux *http.ServeMux, db *sql.DB, source *previewSource) {
 			w.WriteHeader(403)
 			return
 		}
-		id, err := strconv.ParseInt(r.PathValue("candidate"), 10, 64)
-		if err != nil || id <= 0 {
-			w.WriteHeader(404)
-			return
-		}
-		var name string
-		err = db.QueryRowContext(r.Context(), `SELECT t.filename FROM dispatch_outbox d JOIN staged_targets t ON t.candidate=d.candidate JOIN candidates c ON c.id=d.candidate
- WHERE (t.scope='' OR t.scope=?) AND d.candidate=? AND c.status='approved' AND d.status='accepted' AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=d.candidate AND e.action='staged-import')`, source.scope(), id).Scan(&name)
-		if err != nil {
-			w.WriteHeader(404)
-			return
-		}
-		root := source.root
-		if root == nil {
-			files, e := source.snapshot(r.Context(), db, id)
-			if e != nil {
-				w.WriteHeader(502)
-				return
-			}
-			f, ok := files[name]
-			if !ok || f.ID != r.PathValue("media") {
-				w.WriteHeader(404)
-				return
-			}
-			f.open(w, r)
-			return
-		}
-		info, key := stagedInfo(root, name)
-		if info == nil || key != r.PathValue("media") {
-			w.WriteHeader(404)
-			return
-		}
-		f, err := root.Open(name)
-		if err != nil {
-			w.WriteHeader(404)
-			return
-		}
-		defer f.Close()
-		actual, err := f.Stat()
-		if err != nil || !os.SameFile(info, actual) || actual.Size() != info.Size() || !actual.ModTime().Equal(info.ModTime()) {
-			w.WriteHeader(409)
-			return
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		switch strings.ToLower(filepath.Ext(name)) {
-		case ".mp4", ".m4v":
-			w.Header().Set("Content-Type", "video/mp4")
-		case ".webm":
-			w.Header().Set("Content-Type", "video/webm")
-		case ".mkv":
-			w.Header().Set("Content-Type", "video/x-matroska")
-		case ".mov":
-			w.Header().Set("Content-Type", "video/quicktime")
-		}
-		http.ServeContent(w, r, name, info.ModTime(), f)
+		serveStagedFile(w, r, db, source)
 	})
+}
+
+func registerStagedFacts(mux *http.ServeMux, db *sql.DB, source *previewSource, ffmpeg string) {
+	mux.HandleFunc("GET /api/v1/staging-facts/{candidate}/{media}", func(w http.ResponseWriter, r *http.Request) {
+		id, media := r.PathValue("candidate"), r.PathValue("media")
+		probeFacts(w, r, func(dst http.ResponseWriter, clean *http.Request) {
+			clean.SetPathValue("candidate", id)
+			clean.SetPathValue("media", media)
+			serveStagedFile(dst, clean, db, source)
+		}, ffmpeg)
+	})
+}
+
+// 试看和核对使用同一份回执及文件身份检查。
+func serveStagedFile(w http.ResponseWriter, r *http.Request, db *sql.DB, source *previewSource) {
+	id, err := strconv.ParseInt(r.PathValue("candidate"), 10, 64)
+	if err != nil || id <= 0 {
+		w.WriteHeader(404)
+		return
+	}
+	var name string
+	err = db.QueryRowContext(r.Context(), `SELECT t.filename FROM dispatch_outbox d JOIN staged_targets t ON t.candidate=d.candidate JOIN candidates c ON c.id=d.candidate
+ WHERE (t.scope='' OR t.scope=?) AND d.candidate=? AND c.status='approved' AND d.status='accepted' AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=d.candidate AND e.action='staged-import')`, source.scope(), id).Scan(&name)
+	if err != nil {
+		w.WriteHeader(404)
+		return
+	}
+	root := source.root
+	if root == nil {
+		files, e := source.snapshot(r.Context(), db, id)
+		if e != nil {
+			w.WriteHeader(502)
+			return
+		}
+		f, ok := files[name]
+		if !ok || f.ID != r.PathValue("media") {
+			w.WriteHeader(404)
+			return
+		}
+		f.open(w, r)
+		return
+	}
+	info, key := stagedInfo(root, name)
+	if info == nil || key != r.PathValue("media") {
+		w.WriteHeader(404)
+		return
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		w.WriteHeader(404)
+		return
+	}
+	defer f.Close()
+	actual, err := f.Stat()
+	if err != nil || !os.SameFile(info, actual) || actual.Size() != info.Size() || !actual.ModTime().Equal(info.ModTime()) {
+		w.WriteHeader(409)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".mp4", ".m4v":
+		w.Header().Set("Content-Type", "video/mp4")
+	case ".webm":
+		w.Header().Set("Content-Type", "video/webm")
+	case ".mkv":
+		w.Header().Set("Content-Type", "video/x-matroska")
+	case ".mov":
+		w.Header().Set("Content-Type", "video/quicktime")
+	}
+	http.ServeContent(w, r, name, info.ModTime(), f)
 }

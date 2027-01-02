@@ -1329,6 +1329,7 @@ function detail(x,focus,candidateId){
  const tags=el('div','tags')
  for(const g of x.genres||[])tags.append(btn(g,()=>go('search',g)))
  copy.append(ribbon)
+ if(canProbeAudio&&x.stream)copy.append(mediaFactsButton('/api/v1/media-facts/'+encodeURIComponent(x.id)))
  const scores=libraryScores(x)
  if(scores.length){
   const box=el('div','chips libraryScores')
@@ -1971,6 +1972,24 @@ function privatePlayback(player){
  player.setAttribute('controlslist','noremoteplayback nodownload')
  player.setAttribute('x-webkit-airplay','deny')
 }
+function mediaFactsButton(path){
+ const box=el('div','flex'),note=el('small','muted')
+ note.setAttribute('role','status')
+ const check=btn('核对画质与字幕',async()=>{
+  check.disabled=true
+  note.textContent='正在读取原文件轨道…'
+  try{
+   const r=await fetch(path,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)})
+   if(!r.ok)throw Error()
+   const v=await r.json()
+   const sub=v.subtitles?v.subtitles+' 条内嵌字幕 · '+(v.chineseTag?'有中文语言标记':'中文待核'):'未发现内嵌字幕轨'
+   note.textContent=v.width+' × '+v.height+' · '+sub+' · 硬字幕和外挂字幕需另行确认'
+  }catch{note.textContent='未能核对原文件，请稍后重试。'}
+  finally{check.disabled=false}
+ })
+ box.append(check,note)
+ return box
+}
 function stagedPreview(record){
  const player=el('video')
  privatePlayback(player)
@@ -1985,7 +2004,9 @@ function stagedPreview(record){
   for(const other of $('decisions').querySelectorAll('video'))if(other!==player)other.pause()
  }
  const panel=el('div')
- panel.append(hint,player,decisionPanel(record,true))
+ panel.append(hint,player)
+ if(canProbeAudio)panel.append(mediaFactsButton('/api/v1/staging-facts/'+encodeURIComponent(record.id)+'/'+encodeURIComponent(record.staged.mediaId)))
+ panel.append(decisionPanel(record,true))
  return panel
 }
 function decisionPanel(record,staged=false){
