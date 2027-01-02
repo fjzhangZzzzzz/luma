@@ -3,7 +3,7 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <uses-feature android:name="android.software.leanback" android:required="false"/>
     <application android:icon="@mipmap/luma" android:banner="@drawable/luma_banner"
-        android:usesCleartextTraffic="false" android:label="Luma" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
+        android:usesCleartextTraffic="true" android:label="Luma" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
         <activity android:name=".Library" android:banner="@drawable/luma_banner" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

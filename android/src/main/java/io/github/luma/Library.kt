@@ -301,8 +301,8 @@ class Library : Activity() {
         val address = EditText(this).apply {
             isSaveEnabled = false
             id = R.id.server_address
-            contentDescription = "HTTPS 服务器地址"
-            hint = "HTTPS 地址或粘贴 LUMA1 连接信息"
+            contentDescription = "服务器地址"
+            hint = "服务器地址或粘贴 LUMA1 连接信息"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine()
             setText(prefs.getString("server", ""))
@@ -328,14 +328,17 @@ class Library : Activity() {
         list.addView(address)
         list.addView(fingerprint)
         list.addView(TextView(this).apply {
-            text = "获取配对码前请核对地址和指纹。指纹留空使用系统信任。自签证书请从可信渠道核对并粘贴指纹。最多可配对 8 台设备。"
+            text = "仅在可信家庭网络使用 http://私网IPv4:端口，配对、令牌和播放内容均为明文。HTTPS 默认使用系统信任，自签证书请从可信渠道核对并粘贴指纹。最多可配对 8 台设备。"
         })
         list.addView(button("获取配对码") {
             val endpoint = serverOrigin(address.text.toString())
             val pin = fingerprint.text.toString().trim()
             if (endpoint == null) {
-                address.error = "请输入 HTTPS 根地址，可带端口，不能含账号、路径或参数"
+                address.error = "请输入 HTTPS 根地址或 http://私网IPv4:端口"
                 address.requestFocus()
+            } else if (endpoint.startsWith("http://") && pin.isNotEmpty()) {
+                fingerprint.error = "HTTP 不支持证书指纹，请使用 HTTPS 或清空指纹"
+                fingerprint.requestFocus()
             } else if (!validPin(pin)) {
                 fingerprint.error = "请输入 64 位十六进制证书指纹，不含冒号或空格"
                 fingerprint.requestFocus()

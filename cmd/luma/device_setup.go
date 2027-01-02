@@ -9,18 +9,27 @@ import (
 	"strconv"
 )
 
-func deviceSetup(next http.Handler, secure *http.Server) http.Handler {
-	der := secure.TLSConfig.Certificates[0].Certificate[0]
-	leaf, err := x509.ParseCertificate(der)
-	if err != nil {
-		return next
+func deviceSetup(next http.Handler, mobile *http.Server) http.Handler {
+	scheme, profile := "http", "LUMA1 http://"+mobile.Addr+" -"
+	var expires int64
+	if mobile.TLSConfig != nil {
+		der := mobile.TLSConfig.Certificates[0].Certificate[0]
+		leaf, err := x509.ParseCertificate(der)
+		if err != nil {
+			return next
+		}
+		scheme = "https"
+		expires = leaf.NotAfter.Unix()
+		profile = fmt.Sprintf("LUMA1 https://%s %x", mobile.Addr, sha256.Sum256(der))
 	}
-	profile := fmt.Sprintf("LUMA1 https://%s %x", secure.Addr, sha256.Sum256(der))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/review/device-setup" {
 			if r.URL.Path == "/api/v1/library" && r.Method == "GET" && privateReview(r) {
 				w.Header().Set("X-Luma-Device-Setup", "1")
-				w.Header().Set("X-Luma-Device-Expires", strconv.FormatInt(leaf.NotAfter.Unix(), 10))
+				w.Header().Set("X-Luma-Device-Scheme", scheme)
+				if scheme == "https" {
+					w.Header().Set("X-Luma-Device-Expires", strconv.FormatInt(expires, 10))
+				}
 			}
 			next.ServeHTTP(w, r)
 			return
@@ -31,6 +40,6 @@ func deviceSetup(next http.Handler, secure *http.Server) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"profile": profile, "expires": leaf.NotAfter.Unix()})
+		json.NewEncoder(w).Encode(map[string]any{"profile": profile, "expires": expires})
 	})
 }
