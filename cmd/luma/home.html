@@ -333,7 +333,9 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <span role="status" id="actorStatus"></span>
 </details>
 <details id="pasteList" hidden>
-<summary>粘贴候选清单</summary>
+<summary>粘贴清单或导入榜单网页</summary>
+<label>本地榜单（UTF-8 HTML，最大 4 MiB）<input type="file" id="listingFile" accept=".html,.htm,text/html"></label>
+<p class="muted">仅选取已保存的公开榜单。文件送至本机 Luma 解析，不运行网页脚本，不跟随链接。确认后只添加新编号、标题和识别出的评分。同一文件内的重复编号只保留首条有效记录。</p>
 <p class="muted">每行一个编号，可附分辨率和片名，例如 TEST-123 1080p 片名。最多 200 个非空行。请移除私人备注，整行会作为标题保存。已配置远程封面时，显示候选可能按编号加载封面。</p>
 <textarea id="pasteText" rows="5" aria-label="候选清单" autocomplete="off" spellcheck="false"></textarea>
 <button type="button" id="pastePreview" disabled>预览清单</button>
@@ -1064,33 +1066,41 @@ actorPrefs.hidden=!['localhost','[::1]'].includes(location.hostname)&&!/^127\.\d
 const pasteList=$('pasteList'),pasteText=$('pasteText'),pasteStatus=$('pasteStatus')
 const pastePreview=$('pastePreview'),pasteConfirm=$('pasteConfirm'),pasteItems=$('pasteItems')
 pasteList.hidden=actorPrefs.hidden
+const listingFile=$('listingFile')
 let pasteEpoch=0,pasteToken=''
 function resetPaste(){
  pasteEpoch++
  pasteToken=''
  pasteText.disabled=false
- pastePreview.disabled=!pasteText.value.trim()
+ pastePreview.disabled=!pasteText.value.trim()&&!listingFile.files.length
  pasteConfirm.hidden=true
  pasteItems.replaceChildren()
  pasteStatus.textContent=''
 }
-pasteText.oninput=resetPaste
-pasteList.ontoggle=()=>{if(!pasteList.open){pasteText.value='';resetPaste()}}
+pasteText.oninput=()=>{listingFile.value='';resetPaste()}
+listingFile.onchange=()=>{if(listingFile.files.length)pasteText.value='';resetPaste()}
+pasteList.ontoggle=()=>{if(!pasteList.open){listingFile.value='';pasteText.value='';resetPaste()}}
 pastePreview.onclick=()=>submitPaste('')
 pasteConfirm.onclick=()=>submitPaste(pasteToken)
 async function submitPaste(preview){
- const text=pasteText.value
+ let text=pasteText.value
+ const file=listingFile.files[0]
  resetPaste()
  const ticket=pasteEpoch
  pastePreview.disabled=true
  pasteText.disabled=!!preview
  pasteStatus.textContent=preview?'正在添加…':'正在预览…'
  try{
-  const response=await fetch('/api/v1/review/paste',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
+  if(file){
+   if(file.size>4*1024*1024){pasteStatus.textContent='网页文件超过 4 MiB。';return}
+   text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer())
+   if(ticket!==pasteEpoch)return
+  }
+  const response=await fetch(file?'/api/v1/review/listing':'/api/v1/review/paste',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
    headers:{'Content-Type':'application/json'},body:JSON.stringify({text,preview})})
   if(preview&&response.status===204){
    if(ticket===pasteEpoch){
-    pasteText.value=''
+    listingFile.value='';pasteText.value=''
     resetPaste()
     pasteStatus.textContent='已添加到待审核。'
    }
@@ -1099,12 +1109,12 @@ async function submitPaste(preview){
   }
   if(ticket!==pasteEpoch)return
   if(response.status===409){pasteStatus.textContent='清单已变化，请重新预览。';return}
-  if(response.status===400){pasteStatus.textContent='请检查清单格式，最多 200 个非空行。';return}
+  if(response.status===400){pasteStatus.textContent=file?'没有识别到可用的榜单卡片，请核对文件。':'请检查清单格式，最多 200 个非空行。';return}
   if(preview||response.status!==200)throw Error()
   const data=await response.json()
   if(ticket!==pasteEpoch)return
   const items=data.items??[]
-  pasteItems.replaceChildren(...items.map(x=>el('li','',x.title||x.code)))
+  pasteItems.replaceChildren(...items.map(x=>el('li','',(x.title||x.code)+(x.ratings?.length?' · '+x.ratings[0].score+' / 10':''))))
   pasteStatus.textContent='可添加 '+items.length+' 条，重复 '+data.duplicates+' 条，跳过 '+data.skipped+' 条。'
   pasteToken=data.preview
   pasteConfirm.hidden=!items.length||!pasteToken
@@ -1742,7 +1752,7 @@ async function queueUpdate(change,focusId){
 $('candidates').onclose=()=>{
  if(privateLibrary&&$('discoveryHome'))loadDiscoveryHome($('discoveryHome'))
  discoveryTicket++;clearTimeout(discoveryTimer);$('discoveryStatus').textContent=''
- pasteList.open=false;pasteText.value='';resetPaste()
+ pasteList.open=false;listingFile.value='';pasteText.value='';resetPaste()
  actorPrefs.open=false;resetActors()
  clearAdvice();reviewEpoch++
  for(const player of $('decisions').querySelectorAll('video'))player.pause()
@@ -1770,7 +1780,7 @@ async function checkDiscovery(manual=false){
   if(!response.ok)throw Error()
   const info=await response.json()
   if(ticket!==discoveryTicket)return
-  const names={localFeed:'本地候选',localVersions:'本地版本',feed:'候选订阅',candidateNFO:'候选 NFO',syndication:'RSS / Atom',versions:'版本订阅'}
+  const names={localFeed:'本地候选',localVersions:'本地版本',feed:'候选订阅',candidateNFO:'候选 NFO',listing:'网页榜单',syndication:'RSS / Atom',versions:'版本订阅'}
   const issues={restricted:'访问受限',limited:'请求过于频繁',redirect:'来源要求跳转',unavailable:'暂不可用',format:'响应格式或大小异常',rejected:'导入未通过'}
   const failed=(info.failed||[]).map(value=>{
    const [key,reason]=value.split(':')

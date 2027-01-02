@@ -1,0 +1,120 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+const listingCardFixture = `<div class="video">
+	<a href="/detail/TEST-999"><img src="/cover.jpg">
+	<div class="id">TEST-123</div>
+	<div class="title">Sun &amp; Moon</div>
+	<div class="score">(8.4)</div></a></div>`
+
+func TestListingJSON(t *testing.T) {
+	page := `<div class="id">TEST-777</div>
+	<script>let card = '<div class="video"><div class="id">TEST-888</div><div class="title">Fake</div></div>'</script>` +
+		listingCardFixture + `<div class="video"><div class="id">TEST-456</div><div class="title">海岸</div></div>`
+	data, err := listingJSON([]byte(page))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, unwanted := range []string{"TEST-777", "TEST-888", "TEST-999", "cover.jpg"} {
+		if bytes.Contains(data, []byte(unwanted)) {
+			t.Fatalf("unexpected content %q in candidates", unwanted)
+		}
+	}
+	var got []feedCandidate
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d candidates, want 2", len(got))
+	}
+	if c := got[0]; c.Code != "TEST-123" || c.Title != "TEST-123 Sun & Moon" || len(c.Ratings) != 1 || c.Ratings[0].Score != 8.4 {
+		t.Fatalf("unexpected rated candidate: %+v", c)
+	}
+	if c := got[1]; c.Code != "TEST-456" || c.Title != "TEST-456 海岸" || len(c.Ratings) != 0 {
+		t.Fatalf("unexpected unrated candidate: %+v", c)
+	}
+}
+
+func TestListingRejectsInvalidPages(t *testing.T) {
+	for name, page := range map[string]string{
+		"missing ID":    `<div class="video"><a href="/TEST-123"><div class="title">Sun</div></a></div>`,
+		"invalid UTF-8": listingCardFixture + "\xff",
+		"gate":          `<title>Access denied</title><form><input type="password"></form>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := listingJSON([]byte(page)); err == nil {
+				t.Fatal("accepted invalid page")
+			}
+		})
+	}
+}
+
+func TestDiscoverListing(t *testing.T) {
+	db, err := openStore(":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch r.URL.Path {
+		case "/listing":
+			io.WriteString(w, listingCardFixture)
+		case "/restricted":
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			t.Errorf("unexpected secondary request to %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	err = discoverListing(t.Context(), db, srv.URL+"/restricted")
+	if !errors.Is(err, errDiscovery) || discoveryFailure("listing", err) != "listing:restricted" {
+		t.Fatalf("unexpected 403 classification: %v", err)
+	}
+	for range 2 {
+		if err := discoverListing(t.Context(), db, srv.URL+"/listing"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var code, status string
+	var count, events int
+	err = db.QueryRow(`SELECT min(code), min(status), count(*),
+		(SELECT count(*) FROM candidate_events) FROM candidates`).Scan(&code, &status, &count, &events)
+	if err != nil || code != "TEST-123" || status != "pending" || count != 1 || events != 1 {
+		t.Fatal(code, status, count, events, err)
+	}
+}
+
+func TestListingPreviewBoundToPageAndQueue(t *testing.T) {
+	db := advisorDB(t)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	plan, err := planListing(tx, listingCardFixture+listingCardFixture)
+	if err != nil || len(plan.Items) != 1 || plan.Items[0].Height != 0 || plan.Items[0].Qualified || len(plan.Items[0].Ratings) != 1 {
+		t.Fatal("unexpected preview", err)
+	}
+	changed, err := planListing(tx, listingCardFixture)
+	if err != nil || changed.Preview == plan.Preview {
+		t.Fatal("input change missed")
+	}
+	if _, err = insertCandidate(tx, plan.Items[0].queueInput); err != nil {
+		t.Fatal(err)
+	}
+	again, err := planListing(tx, listingCardFixture+listingCardFixture)
+	if err != nil || again.Preview == plan.Preview || len(again.Items) != 0 || again.Duplicates != 1 {
+		t.Fatal("queue change missed")
+	}
+}
