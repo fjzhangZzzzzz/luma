@@ -251,6 +251,13 @@ func (a *webAccess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
+	// Report a relative lifetime so the browser need not share the server clock.
+	// This check never refreshes a session or opens the media database.
+	if r.URL.Path == "/api/v1/session" && r.Method == "GET" {
+		w.Header().Set("X-Luma-Session-Millis", strconv.FormatInt(max(0, grant.expires.Sub(a.now()).Milliseconds()), 10))
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if !a.private && !familyWebRoute(r.Method, r.URL.Path) {
 		w.WriteHeader(403)
 		return
