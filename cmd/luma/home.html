@@ -718,8 +718,9 @@ let homeTranslations=0
 const plotRequests=new Map()
 function homePlot(id){
  const panel=el('div','homePlot'),path='/api/v1/candidate-details/'+id
- function show(text){
+ function show(text,translated=false){
   const details=el('details'),summary=el('summary','',Array.from(text).slice(0,48).join('')+(Array.from(text).length>48?'…':''))
+  summary.prepend(translated?'译文 · ':'原文 · ')
   details.append(summary,el('p','',text))
   panel.replaceChildren(details)
  }
@@ -727,7 +728,8 @@ function homePlot(id){
  async function translate(){
   if(!panel.isConnected)return
   attempted=true
-  panel.textContent='正在翻译…'
+  const action=panel.querySelector('button')
+  if(action){action.disabled=true;action.textContent='正在翻译…'}
   try{
    if(!plotRequests.has(id)){
     plotRequests.set(id,fetch(path+'/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})})
@@ -736,18 +738,26 @@ function homePlot(id){
    }
    const text=await plotRequests.get(id)
    if(!text)throw Error()
-   show(text)
-  }catch(e){panel.replaceChildren(btn(e.message==='429'?'翻译繁忙或已达限额，稍后重试':'重试翻译',translate));return false}
+   show(text,true)
+  }catch(e){
+   if(action){
+    action.disabled=false
+    action.textContent=e.message==='429'?'翻译繁忙或已达限额，稍后重试':'重试翻译'
+   }
+   return false
+  }
   return true
  }
  panel.loadPlot=async()=>{
   try{
    const r=await fetch(path,{cache:'no-store'})
-   if(!r.ok||!panel.isConnected)return
+   if(!panel.isConnected)return
+   if(!r.ok)throw Error()
    const data=await r.json()
-   if(data.translatedPlot)show(data.translatedPlot)
+   if(data.translatedPlot)show(data.translatedPlot,true)
    else if(data.canTranslate&&data.plot){
-    panel.replaceChildren(btn('翻译简介',translate))
+    show(data.plot)
+    panel.append(btn('翻译简介',translate))
     return ()=>attempted||!panel.isConnected?undefined:translate()
    }else if(data.plot)show(data.plot)
    else panel.textContent='暂无简介'
@@ -755,10 +765,10 @@ function homePlot(id){
  }
  return panel
 }
-async function fillHomePlots(box){
+async function fillHomePlots(box,limit=homeTranslations){
  const panels=[...box.querySelectorAll('.homePlot')]
  const tasks=await Promise.all(panels.map(p=>p.loadPlot()))
- let remaining=homeTranslations
+ let remaining=limit
  for(const run of tasks){
   if(!box.isConnected||document.hidden||remaining<=0)return
   if(!run)continue
@@ -771,7 +781,7 @@ function discoveryCard(x){
  const c=el('div','card'),b=btn('',()=>openReview(x.id),'open')
  const s=x.summary,name=s.title||s.code
  const a=art({id:(x.id*137%360).toString(16),title:s.code,poster:localCovers?'/api/v1/local-candidate-cover/'+x.id:''},'art')
- const info=[laneLabels[x.lane],s.height?s.height+'p':'',x.version?.subtitles?'中文字幕':''].filter(Boolean).join(' · ')
+ const info=[x.interest?.choice==='want'?'想看':'',x.playable?'可试看':'',s.height?s.height+'p':'',x.version?.subtitles?'中文字幕':''].filter(Boolean).join(' · ')
  b.title=[s.code,name,info,...x.why].join(' · ')
  b.setAttribute('aria-label','审核 '+name)
  b.append(a,el('b','',name),el('small','',info))
@@ -831,7 +841,7 @@ async function showHomeAdvice(root,pending,ticket){
   const scores=new Map(results.map(x=>[x.id,x]))
   if(scores.size!==picks.length||!ids.every(id=>scores.has(id)))throw Error()
   const ordered=picks.map((x,i)=>({...x,model:scores.get(x.id),weight:scores.get(x.id).score-3*i}))
-   .sort((a,b)=>b.weight-a.weight)
+   .sort((a,b)=>Number(b.interest?.choice==='want')-Number(a.interest?.choice==='want')||b.weight-a.weight)
   box.replaceChildren()
   shelf(box,'为你精选',ordered,null,discoveryCard)
   fillHomePlots(box)
@@ -842,7 +852,7 @@ async function showHomeAdvice(root,pending,ticket){
 }
 async function loadDiscoveryHome(root,change=null){
  const ticket=++discoveryHomeEpoch
- const [rows,prefs]=await Promise.all([shortlist(),readActorPrefs().catch(()=>null)])
+ const [rows,prefs]=await Promise.all([shortlist(true),readActorPrefs().catch(()=>null)])
  if(!root.isConnected||ticket!==discoveryHomeEpoch||!privateLibrary)return
  root.querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line))
  root.replaceChildren()
@@ -881,10 +891,11 @@ async function loadDiscoveryHome(root,change=null){
    const section=el('section','recentImports')
    shelf(section,'最近发现',recent,null,x=>{
     const card=discoveryCard(x)
-    card.append(el('small','muted','首次导入 · '+new Date(x.summary.firstImportedAt).toLocaleDateString('zh-CN')))
+    card.append(homePlot(x.id),el('small','muted','首次导入 · '+new Date(x.summary.firstImportedAt).toLocaleDateString('zh-CN')))
     return card
    })
    root.append(section)
+   fillHomePlots(section,0)
   }
   showHomeAdvice(root,pending,ticket)
   if(prefs?.actors.length){
@@ -1377,9 +1388,9 @@ for(const k of ['home','all','favorites'])$(k).onclick=()=>go(k)
 $('find').onclick=()=>go('search')
 let advice=new Map(),adviceEpoch=0,reviewEpoch=0
 const suggestionLabels={approve:'建议入库',review:'建议复核',archive:'建议归档'}
-async function shortlist(){
+async function shortlist(home=false){
  try{
-  const response=await fetch('/api/v1/shortlist',{cache:'no-store',signal:AbortSignal.timeout(4000)})
+  const response=await fetch('/api/v1/shortlist'+(home?'?view=home':''),{cache:'no-store',signal:AbortSignal.timeout(4000)})
   if(!response.ok)return null
   const rows=await response.json()
   if(!Array.isArray(rows)||!rows.every(x=>Number.isSafeInteger(x.id)&&Number.isFinite(x.score)&&

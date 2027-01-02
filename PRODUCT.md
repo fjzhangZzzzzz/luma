@@ -18,8 +18,8 @@ Luma 是 AI 驱动的个人家庭影院。用户每天打开一个入口，就�
 
 ## 已确定的目标行为
 
-- [发现与资料](docs/adr/0001-discovery-and-metadata.md)采用多来源去重，缺失字段优先从本地和 Javinizer 补齐，保留冲突依据。
-- [个性化](docs/adr/0002-offline-personalization.md)以明确反馈和内容相似度为主。没有模型连接时仍能获得本地推荐。
-- [获取与升级](docs/adr/0003-acquisition-and-upgrades.md)区分首次获取和已有版本升级。规则内的首次获取可自动完成验证与入库，例外待审。升级需确认并保留原版。
+- [发现与资料](docs/adr/0001-discovery-and-metadata.md)仅按可靠标识合并多来源记录，身份不明时分开待核，缺失字段优先从本地和 Javinizer 补齐，保留冲突依据。
+- [个性化](docs/adr/0002-offline-personalization.md)将首页与审核分开排序。首页排除已跳过作品，优先展示想看作品，再按个人匹配度和内容相似度排序，同时保留可播作品和新发现。没有模型连接时仍能获得本地推荐。
+- [获取与升级](docs/adr/0003-acquisition-and-upgrades.md)区分首次获取和已有版本升级。只有明确标记想看且符合规则的作品才有资格触发首次获取。高匹配作品仅供预览计划。无人值守须在验收后另行启用。升级需确认并保留原版。
 
 具体进度见[路线图](ROADMAP.md)，业务概念见[术语表](GLOSSARY.md)。
