@@ -52,3 +52,16 @@ test('最近发现按首次导入时间排序，忽略无依据的作品并保�
  assert.deepEqual(Array.from(recent(rows),x=>x.id),[0,14,13,12,11,10,9,8,7,6,5,4])
  assert.equal(rows[1].id,1)
 })
+
+test('想看预览排除已有作品和未选择项，未知用量单列',()=>{
+ const ctx={}
+ vm.runInNewContext(html.slice(html.indexOf('function wantedPreview('),html.indexOf('function showWantedPreview(')),ctx)
+ const row=(code,version,choice='want')=>({summary:{code},interest:{choice},version})
+ const v={height:1080,estimatedBytes:2097152}
+ const plan=ctx.wantedPreview([row('A',v),row('B',v),row('C'),row('D',v,'skip'),row('E',{blocked:true,reason:'版本冲突'}),row('F',v,'')],new Set(['A']))
+ assert.equal(plan.entries.length,4)
+ assert.equal(plan.bytes,2097152)
+ assert.equal(plan.unknown,2)
+ assert.equal(plan.existing,1)
+ assert.match(plan.entries[3].reason,/版本冲突/)
+})

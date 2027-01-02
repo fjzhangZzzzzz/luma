@@ -58,13 +58,14 @@ func (v planVersion) valid() bool {
 const versionsDDL = `CREATE TEMP TABLE IF NOT EXISTS plan_versions(
  code TEXT NOT NULL,source_id TEXT NOT NULL,ext TEXT NOT NULL,height INTEGER NOT NULL,subtitles INTEGER NOT NULL,
  PRIMARY KEY(code,source_id,ext,height,subtitles));
+ CREATE TEMP TABLE IF NOT EXISTS plan_sizes(source_id TEXT PRIMARY KEY, bytes INTEGER NOT NULL);
  CREATE TEMP TABLE IF NOT EXISTS plan_snapshot(revision TEXT NOT NULL)`
 
 // 联系服务商前先撤下旧清单。网络读写期间不保持事务开启。
 // 若数据缺失或格式错误，则没有可供派发的清单，
 // 已保存的候选决策仍然保留。
 func refreshVersions(ctx context.Context, db *sql.DB, endpoint string) error {
-	if _, err := db.Exec(versionsDDL + "; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot; INSERT INTO temp.plan_snapshot VALUES('')"); err != nil {
+	if _, err := db.Exec(versionsDDL + "; DELETE FROM temp.plan_sizes; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot; INSERT INTO temp.plan_snapshot VALUES('')"); err != nil {
 		return err
 	}
 	return fetchSubscription(ctx, endpoint, func(data []byte) error {
@@ -95,11 +96,18 @@ func receiverVersions(db *sql.DB, x *receiver) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(versionsDDL + "; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot"); err != nil {
+	if _, err = tx.Exec(versionsDDL + "; DELETE FROM temp.plan_sizes; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot"); err != nil {
 		return err
 	}
 	if err = readVersions(tx, data); err != nil {
 		return err
+	}
+	for id, file := range x.files {
+		if file.Bytes > 0 {
+			if _, err = tx.Exec("INSERT INTO temp.plan_sizes VALUES(?,?)", id, file.Bytes); err != nil {
+				return err
+			}
+		}
 	}
 	if _, err = tx.Exec("INSERT INTO temp.plan_snapshot VALUES(?)", rand.Text()); err != nil {
 		return err
@@ -110,7 +118,7 @@ func receiverVersions(db *sql.DB, x *receiver) error {
 // 读取替代清单前先撤下当前清单。
 // 更新格式错误时不得继续派发旧计划。
 func refreshLocalVersions(db *sql.DB, root string) error {
-	if _, err := db.Exec(versionsDDL + "; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot; INSERT INTO temp.plan_snapshot VALUES('')"); err != nil {
+	if _, err := db.Exec(versionsDDL + "; DELETE FROM temp.plan_sizes; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot; INSERT INTO temp.plan_snapshot VALUES('')"); err != nil {
 		return err
 	}
 	return importVersions(db, root)
@@ -138,7 +146,7 @@ func importVersions(db *sql.DB, root string) error {
 	if _, e = tx.Exec(versionsDDL); e != nil {
 		return e
 	}
-	if _, e = tx.Exec("DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot"); e != nil {
+	if _, e = tx.Exec("DELETE FROM temp.plan_sizes; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot"); e != nil {
 		return e
 	}
 	for _, f := range files {
