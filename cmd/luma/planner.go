@@ -253,17 +253,23 @@ func plansForStatus(tx *sql.Tx, status string) ([]planEntry, error) {
 		}
 	}
 	existing := map[string]bool{}
-	rows, e := tx.Query("SELECT name FROM media JOIN active USING(id)")
+	rows, e := tx.Query("SELECT name,source,EXISTS(SELECT 1 FROM sqlite_master WHERE name='private_library') FROM media JOIN active USING(id)")
 	if e != nil {
 		return nil, e
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var name string
-		if e = rows.Scan(&name); e != nil {
+		var name, source string
+		var private bool
+		if e = rows.Scan(&name, &source, &private); e != nil {
 			return nil, e
 		}
 		existing[planCode(strings.TrimSuffix(name, path.Ext(name)))] = true
+		if private {
+			if code := privateCloudCode(source, name); code != "" {
+				existing[code] = true
+			}
+		}
 	}
 	if e = rows.Err(); e != nil {
 		return nil, e
