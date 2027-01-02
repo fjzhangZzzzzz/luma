@@ -23,7 +23,7 @@ header{position:sticky;top:0;z-index:10;background:#101010f5;padding:0 var(--edg
 #search{padding:8px var(--edge);display:flex;gap:10px}
 main{padding:0 var(--edge) 6em}
 h2{font-size:clamp(19px,1.55vw,26px);font-weight:550;margin:0}
-.heading{margin:28px 0 14px;justify-content:space-between}
+.heading{margin:28px 0 14px;justify-content:space-between;flex-wrap:wrap}.heading>.flex{flex-wrap:wrap}
 .heading button{font-size:14px;color:#c3c9d2}
 .heading button:hover{color:white}
 small,footer,.muted{color:#a5aab5;font-size:14px}
@@ -638,20 +638,40 @@ function select(k){
 const rowObserver=new ResizeObserver(entries=>{
  for(const entry of entries)entry.target.onscroll?.()
 })
+const shelfOffsets=new Map()
 function shelf(root,label,list,key,custom){
  if(!list.length)return
  const h=el('div','heading'),line=el('div','shelf'),buttons=el('div','flex')
  line.dataset.label=label
  h.append(el('h2','',label),buttons)
- if(custom&&root.classList.contains('followedCast'))buttons.append(el('small','muted',list.length>20?'前 20 部 · 共 '+list.length+' 部':list.length+' 部'))
- else if(custom)buttons.append(btn('审核全部 '+list.length+' ›',()=>openReview()))
+ const paged=custom&&list.length>20
+ if(paged){
+  let start=Math.min(shelfOffsets.get(label)||0,Math.floor((list.length-1)/20)*20)
+  const range=el('small','muted')
+  range.setAttribute('aria-live','polite')
+  const back=btn('上一组',()=>paint(start-20))
+  const forward=btn('下一组',()=>paint(start+20))
+  function paint(offset){
+   start=offset
+   shelfOffsets.set(label,start)
+   const slice=list.slice(start,start+20)
+   line.replaceChildren(...slice.map(x=>custom(x)))
+   line.scrollLeft=0
+   range.textContent=(start+1)+'–'+(start+slice.length)+' / '+list.length
+   back.disabled=start===0
+   forward.disabled=start+slice.length>=list.length
+   requestAnimationFrame(()=>line.onscroll?.())
+  }
+  buttons.append(back,range,forward)
+  paint(start)
+ }else if(custom)buttons.append(el('small','muted',list.length+' 部'))
  else if(key)buttons.append(btn('全部 '+list.length+' ›',()=>go(key)))
  for(const [name,d] of [['prev',-1],['next',1]]){
   const b=btn('',()=>line.scrollBy({left:d*line.clientWidth*.85}),'round')
   b.innerHTML=icon(name);b.setAttribute('aria-label',d<0?'向左':'向右');buttons.append(b)
  }
  if(key==='resume')line.classList.add('wide')
- for(const x of list.slice(0,key==='suggest'?12:20))line.append(custom?custom(x):card(x,key==='suggest',key==='resume'))
+ if(!paged)for(const x of list.slice(0,key==='suggest'?12:20))line.append(custom?custom(x):card(x,key==='suggest',key==='resume'))
  const [prev,next]=buttons.querySelectorAll('.round')
  function bounds(){
   prev.disabled=line.scrollLeft<2
@@ -1091,7 +1111,7 @@ async function loadDiscoveryHome(root,change=null){
    }
   }
   shelf(root,'可直接试看',pending.filter(x=>x.playable),null,discoveryCard)
-  shelf(root,'候选推荐',pending,null,discoveryCard)
+  shelf(root,'待获取推荐',pending.filter(x=>!x.playable),null,discoveryCard)
   return
  }
  const h=el('div','heading')

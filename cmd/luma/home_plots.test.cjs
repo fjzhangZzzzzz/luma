@@ -139,3 +139,27 @@ test('索引线索仅展示整包标注，不计入单文件预算',()=>{
  assert.equal(plan.bytes,0)
  assert.equal(ctx.previewBudget(plan.entries,{tasks:1,parallel:1,bytes:8589934592}).tasks,0)
 })
+
+test('发现栏目翻页保留位置，候选减少时回到有效分组',()=>{
+ const el=(tag,cls,text)=>({cls,text,children:[],addEventListener(){},append(...xs){this.children.push(...xs)},replaceChildren(...xs){this.children=xs},setAttribute(){},dataset:{},querySelectorAll(){return this.children.filter(x=>x.cls==='round')}})
+ const ctx={el,btn:(text,click,cls)=>Object.assign(el('button',cls,text),{click}),icon:()=>'',rowObserver:{observe(){}},requestAnimationFrame:()=>{}}
+ vm.runInNewContext(html.slice(html.indexOf('const shelfOffsets='),html.indexOf('let localCovers=')),ctx)
+ function show(n){
+  const root=el()
+  ctx.shelf(root,'可直接试看',Array.from({length:n},(_,i)=>i),null,x=>x)
+  const [heading,line]=root.children
+  const [prev,range,next]=heading.children[1].children
+  return {prev,range,next,line}
+ }
+ const page=show(41)
+ assert.equal(page.line.children.length,20)
+ page.next.click()
+ assert.equal(page.line.children[0],20)
+ page.next.click()
+ assert.equal(page.next.disabled,true)
+ assert.equal(show(41).line.children[0],40)
+ const smaller=show(40)
+ assert.equal(smaller.line.children[0],20)
+ smaller.prev.click()
+ assert.equal(smaller.prev.disabled,true)
+})
