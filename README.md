@@ -77,6 +77,11 @@ Start Luma with a dedicated folder containing only the test video. Verify the fi
 
 Other apps on the same device may access the forwarded port during this test. Remove the mapping with `adb -s DEVICE reverse --remove tcp:18096` and stop the server when finished.
 
+Android and TV keep refresh and device actions above the scrolling list.
+Disconnecting asks for confirmation. Search matches all whitespace-separated
+terms across title, series, actor, genre and year in the current category.
+If there are no matches, expand the same query to the full library.
+
 ### Android TV decoder matrix
 
 Run `pwsh -File android/fixtures.ps1` with FFmpeg on PATH (libx264, libx265 and AAC required), then rebuild the debug APK. This regenerates four MP4 clips, one dual-audio MKV and SRT and ASS files in the debug assets folder. Keep the volume low. The first button runs the clips in sequence and seeks from roughly two seconds to five seconds.

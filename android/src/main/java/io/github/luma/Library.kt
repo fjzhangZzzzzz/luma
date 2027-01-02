@@ -45,6 +45,8 @@ class Library : Activity() {
     private var reportedPage = -1
     private var selectedSeries: String? = null
     private var selectedSeason: Int? = null
+    private lateinit var libraryActions: LinearLayout
+    private var disconnectDialog: android.app.AlertDialog? = null
     private var episodeDialog: android.app.AlertDialog? = null
     private var reasonDialog: android.app.AlertDialog? = null
     private val worker = Executors.newSingleThreadExecutor()
@@ -100,6 +102,19 @@ class Library : Activity() {
     private lateinit var screen: PlayerView
     private lateinit var scroll: ScrollView
     @Volatile private var epoch = 0
+
+    private fun confirmDisconnect() {
+        if (disconnectDialog?.isShowing == true || player != null) return
+        val ticket = epoch
+        disconnectDialog = android.app.AlertDialog.Builder(this)
+            .setTitle("退出本机并更换服务器？")
+            .setMessage("本机会清除配对信息。下次连接需要重新配对，服务器上的收藏和播放进度会保留。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("退出本机") { _, _ ->
+                if (ticket == epoch && player == null) logout()
+            }
+            .show().apply { getButton(android.app.AlertDialog.BUTTON_NEGATIVE).requestFocus() }
+    }
 
     private fun logout(expired: Boolean = false) {
         ++epoch
@@ -201,6 +216,17 @@ class Library : Activity() {
             }
         }
         note = TextView(this).apply { textSize = if (television) 20f else 16f; maxLines = 3 }
+        libraryActions = LinearLayout(this).apply {
+            visibility = View.GONE
+            addView(button(if (television) "刷新媒体库" else "刷新") { refresh() }.apply {
+                id = R.id.refresh_library
+                contentDescription = "刷新媒体库"
+            })
+            addView(button("设备") { confirmDisconnect() }.apply {
+                id = R.id.disconnect_device
+                contentDescription = "退出本机并更换服务器"
+            })
+        }
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll = ScrollView(this).apply { addView(list) }
         screen = PlayerView(this).apply { visibility = View.GONE }
@@ -220,7 +246,11 @@ class Library : Activity() {
             fitsSystemWindows = true
             val inset = ((if (television) 24 else 12) * resources.displayMetrics.density).toInt()
             setPadding(inset, inset, inset, inset)
-            addView(note)
+            addView(LinearLayout(this@Library).apply {
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                addView(note, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(libraryActions)
+            })
             addView(tracks)
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -252,6 +282,8 @@ class Library : Activity() {
     }
 
     private fun configure() {
+        disconnectDialog?.dismiss()
+        libraryActions.visibility = View.GONE
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         syncProgress = null
         reloadOnResume = false
@@ -389,8 +421,8 @@ class Library : Activity() {
             }
         }
         list.removeAllViews()
-        list.addView(button("刷新媒体库") { refresh() })
-        list.addView(button("退出本机并更换服务器") { logout() }.apply { id = R.id.disconnect_device })
+        libraryActions.visibility = View.VISIBLE
+        note.text = "正在刷新媒体库…"
         work {
             val rows = JSONArray(request("/api/v1/library"))
             val states = JSONObject(request("/api/v1/state"))
@@ -421,6 +453,9 @@ class Library : Activity() {
                     recommendationExcluded = item.opt("recommendationExcluded") == true,
                     plot = item.opt("plot") as? String ?: "")
             }.associateByTo(linkedMapOf()) { it.id }
+            val searchIndex = profile.mapValues { (_, item) ->
+                LibrarySearch(item.title, item.actors, item.genres, byId.getValue(item.id).optString("year"))
+            }
             fun rank() = recommendations(profile) { request("/api/v1/recommendations") }
             var ranked = rank()
             runOnUiThread {
@@ -436,7 +471,8 @@ class Library : Activity() {
                 val restore = playing
                 playing = ""
                 val search = EditText(this).apply {
-                    this.hint = "搜索片名或剧名"
+                    id = R.id.library_search
+                    this.hint = "片名、演员、题材、年份"
                     setSingleLine()
                     setText(query)
                     imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
@@ -448,6 +484,8 @@ class Library : Activity() {
                     isAllCaps = false
                 }
                 var visiblePage = 0
+                val tabs = LinearLayout(this)
+                val options = LibraryFilter.entries.filter { it != LibraryFilter.SERIES || shows.isNotEmpty() }
                 fun page(number: Int, focusId: String = "") {
                     imagePage++
                     results.removeAllViews()
@@ -475,14 +513,15 @@ class Library : Activity() {
                         })
                         results.addView(selectors)
                     }
+                    val terms = LibrarySearch.terms(query)
                     val matching = items.filter { item ->
                         val state = states.getJSONObject(item.getString("id"))
-                        titleOf(item).contains(query, ignoreCase = true) &&
+                        searchIndex.getValue(item.getString("id")).matches(terms) &&
                             filter.matches(state.optDouble("t", 0.0), state.optDouble("d", 0.0),
                                 state.optBoolean("favorite"), state.optString("rating"))
                     }
                     val picks = if (filter == LibraryFilter.SUGGEST)
-                        ranked.filter { it.title.contains(query, ignoreCase = true) }.take(12)
+                        ranked.filter { searchIndex[it.id]?.matches(terms) == true }.take(12)
                     else emptyList()
                     val filtered = when (filter) {
                         LibraryFilter.RESUME -> matching.sortedByDescending { states.getJSONObject(it.getString("id")).optLong("at") }
@@ -504,8 +543,13 @@ class Library : Activity() {
                         results.addView(TextView(this).apply {
                             text = if (filter == LibraryFilter.SUGGEST && query.isBlank())
                                 "暂无推荐。收藏或喜欢作品后，可在这里查看相同演员或题材的作品。"
-                            else "没有匹配的作品"
+                            else "当前分类没有匹配的作品"
                         })
+                        if (query.isNotBlank() && filter != LibraryFilter.ALL) {
+                            results.addView(button("在全部作品中搜索") {
+                                tabs.getChildAt(options.indexOf(LibraryFilter.ALL)).performClick()
+                            })
+                        }
                         return
                     }
                     if (pages > 1) results.addView(LinearLayout(this).apply {
@@ -727,8 +771,6 @@ class Library : Activity() {
                         .hideSoftInputFromWindow(search.windowToken, 0)
                 }
                 search.setOnEditorActionListener { _, _, _ -> find(); true }
-                val tabs = LinearLayout(this)
-                val options = LibraryFilter.entries.filter { it != LibraryFilter.SERIES || shows.isNotEmpty() }
                 fun markFilter() {
                     options.forEachIndexed { i, option ->
                         val control = tabs.getChildAt(i) as Button
@@ -750,14 +792,14 @@ class Library : Activity() {
                         if (option == LibraryFilter.RESUME) 1.6f else 1f))
                 }
                 markFilter()
-                list.addView(tabs, 0)
+                list.addView(tabs)
                 list.addView(LinearLayout(this).apply {
                     addView(search, LinearLayout.LayoutParams(0, -2, 1f))
                     addView(button("搜索") { find() })
                     addView(button("清空") { search.setText(""); find() })
-                }, 1)
-                list.addView(followUp, 2)
-                list.addView(results, 3)
+                })
+                list.addView(followUp)
+                list.addView(results)
                 page(0, restore)
                 if (television && restore.isEmpty()) tabs.getChildAt(filter.ordinal).requestFocus()
             }
@@ -870,6 +912,7 @@ class Library : Activity() {
         }
         tracks.visibility = View.VISIBLE
         screen.visibility = View.VISIBLE
+        libraryActions.visibility = View.GONE
         scroll.visibility = View.GONE
         val endpoint = checkNotNull(server)
         val mediaPath = "/api/v1/media/$id"
@@ -1013,6 +1056,7 @@ class Library : Activity() {
 
     override fun onDestroy() {
         epoch++
+        disconnectDialog?.dismiss()
         playbackLink.stop()
         linkWorker.shutdownNow()
         handler.removeCallbacksAndMessages(null)
