@@ -397,6 +397,7 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <button id="link" type="button">允许访问</button>
 </fieldset>
 <p id="result" role="status"></p>
+<p id="deviceNumberHint" class="muted" hidden>在 Android 或电视打开「设备」，核对配对编号再断开。重新配对会生成新编号。</p>
 <div id="linkedDevices"></div><button id="unlink" type="button">断开全部设备</button>
 </dialog>
 </main>
@@ -2059,6 +2060,7 @@ $('closeDevice').onclick=()=>$('device').close()
 $('device').onclose=()=>{resetGuestFiles();$('code').value=''}
 async function devices(){
  const root=$('linkedDevices');root.replaceChildren()
+ $('deviceNumberHint').hidden=true
  try{
   const response=await fetch('/api/v1/device')
   if(!response.ok)throw Error()
@@ -2073,6 +2075,8 @@ async function devices(){
     }catch{$('result').textContent='断开失败，请重试'}
    })
    disconnect.type='button'
+   disconnect.setAttribute('aria-label','断开设备 '+entry.id)
+   $('deviceNumberHint').hidden=false
    row.append(el('span','','设备 '+entry.id+' · '+scope+' · '+new Date(entry.expires).toLocaleDateString()+' 到期'),disconnect)
    root.append(row)
   }

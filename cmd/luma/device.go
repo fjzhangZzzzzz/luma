@@ -443,6 +443,9 @@ func (p *pairing) device(next http.Handler) http.Handler {
 			w.WriteHeader(403)
 			return
 		}
+		if endpoint == "library" && r.Method == http.MethodGet && id > 0 {
+			w.Header().Set("X-Luma-Device-ID", strconv.FormatInt(id, 10))
+		}
 		r.Host = "127.0.0.1:18096"
 		r.Header.Del("Authorization")
 		r.Header.Set("Origin", "http://127.0.0.1:18096")

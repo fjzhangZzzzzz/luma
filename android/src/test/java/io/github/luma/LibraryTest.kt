@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryTest {
+    @Test fun deviceIdIsOptionalAndOnlyPositiveDecimal() {
+        assertEquals(42L, parseDeviceId("42"))
+        assertEquals(Long.MAX_VALUE, parseDeviceId(Long.MAX_VALUE.toString()))
+        for (raw in listOf(null, "", "0", "-2", "+3", " 4", "5,6", "7\n", "9223372036854775808", "invalid"))
+            assertNull(parseDeviceId(raw))
+    }
+
     @Test fun playNextOnlyWithinAnUnambiguousSeason() {
         val rows = mapOf(
             "one" to Episode("Show", 1, 1, "First"),

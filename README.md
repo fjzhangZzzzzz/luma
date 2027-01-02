@@ -495,6 +495,8 @@ before transferring, then pair again with the intended selection.
 This does not move files, redirect old URLs or grant access. A second rename
 can use a fresh destination, but reusing an earlier ID is refused.
 
+On paired Android and TV clients, refresh the library and open the device dialog to find the matching number in the Web device list. Each pairing creates a new number. Signing out locally leaves the server grant in place until it expires or the host revokes it.
+
 ## Guest devices
 
 Open pairing on the loopback Web interface. Family pairing shares the entire owner library, history and feedback. For a guest, choose the restricted list **before confirming** the six-digit code. Select 1 to 100 playable files and review the count. Each version is a separate grant. Existing devices keep their current access. To change a grant, disconnect that device and pair it again.
