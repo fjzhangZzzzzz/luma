@@ -109,14 +109,31 @@ func discoverSyndication(ctx context.Context, db *sql.DB, endpoint string, rules
 	})
 }
 
+// 仅已登记的公开发行页和同站详情沿用环境代理。私有订阅保持直连。
+func publicPublisherPage(endpoint string) bool {
+	if isPublisher(endpoint) {
+		return true
+	}
+	for release := range publisherNames {
+		if suffix, ok := strings.CutPrefix(endpoint, publisherOrigin(release)); ok && publisherDetail.MatchString(suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 func fetchDocument(ctx context.Context, endpoint string, types []string, apply func([]byte) error) error {
 	if !validDiscoveryURL(endpoint) {
 		return errDiscovery
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	transport := &http.Transport{DisableCompression: true, DisableKeepAlives: true, MaxResponseHeaderBytes: 32 << 10}
+	if publicPublisherPage(endpoint) {
+		transport.Proxy = http.ProxyFromEnvironment
+	}
 	c := &http.Client{
-		Transport:     &http.Transport{DisableCompression: true, DisableKeepAlives: true, MaxResponseHeaderBytes: 32 << 10},
+		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	defer c.CloseIdleConnections()
@@ -151,7 +168,7 @@ func fetchDocument(ctx context.Context, endpoint string, types []string, apply f
 		case res.StatusCode >= 300 && res.StatusCode < 400:
 			return discoveryIssue("redirect")
 		case res.StatusCode != 200:
-			if endpoint == publisherReleases {
+			if isPublisher(endpoint) {
 				return discoveryIssue("response")
 			}
 			return discoveryIssue("unavailable")

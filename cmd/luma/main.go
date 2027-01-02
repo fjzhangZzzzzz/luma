@@ -624,11 +624,11 @@ func main() {
 	if *versionsURL != "" && (*versions != "" || !validDiscoveryURL(*versionsURL)) {
 		log.Fatal("Use one valid version inventory source")
 	}
-	if *publisherLimit < 0 || *publisherLimit > 4 || (*publisherLimit > 0 && (!*privateLibrary || !slices.Contains(listing, publisherReleases))) {
+	if *publisherLimit < 0 || *publisherLimit > 4 || (*publisherLimit > 0 && (!*privateLibrary || !slices.ContainsFunc(listing, isPublisher))) {
 		log.Fatal("发行方详情补全需配置私有库和发行页，每轮最多四条")
 	}
 	for _, endpoint := range listing {
-		if endpoint == publisherReleases && !*privateLibrary {
+		if isPublisher(endpoint) && !*privateLibrary {
 			log.Fatal("该发行页仅支持独立私有库")
 		}
 	}
@@ -834,7 +834,7 @@ func main() {
 				failed = append(failed, "localCharts")
 			}
 			failed = append(failed, listing.refresh("listing", func(endpoint string) error {
-				return discoverListingDetails(context.Background(), db, endpoint, *publisherLimit)
+				return discoverListingDetails(context.Background(), db, endpoint, publisherQuota(listing, endpoint, *publisherLimit))
 			})...)
 			failed = append(failed, xmlFeed.refresh("syndication", func(endpoint string) error { return discoverSyndication(context.Background(), db, endpoint, rules...) })...)
 			if *candidateNFO != "" && importCandidateNFO(db, *candidateNFO, rules...) != nil {
@@ -845,9 +845,9 @@ func main() {
 			}
 			return failed
 		}}
-		if len(listing) == 1 && listing[0] == publisherReleases {
+		if len(listing) == 1 && isPublisher(listing[0]) {
 			discovery.retryListing = func() error {
-				return discoverListingDetails(context.Background(), db, publisherReleases, *publisherLimit)
+				return discoverListingDetails(context.Background(), db, listing[0], *publisherLimit)
 			}
 		}
 		discovery.poll(false, false)

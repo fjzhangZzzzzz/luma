@@ -55,18 +55,18 @@ func publisherText(n *html.Node) string {
 }
 
 // 仅解析当前作品资料表。页脚和相关推荐中的演员不得混入。
-type titleMismatch struct{ title string }
+type titleMismatch struct{ title, source string }
 
 func (titleMismatch) Error() string { return "发行方标题不一致" }
 
 func recordTitleMismatch(db *sql.DB, item feedCandidate, conflict titleMismatch) error {
 	_, err := db.Exec(`INSERT INTO candidate_features(candidate,features)
- SELECT id,json_object('publisherTitle',?) FROM candidates WHERE code=? AND title=? AND status='pending'
- ON CONFLICT(candidate) DO UPDATE SET features=json_set(features,'$.publisherTitle',?)`, conflict.title, item.Code, item.Title, conflict.title)
+ SELECT id,json_object('publisherTitle',?,'publisherSource',?) FROM candidates WHERE code=? AND title=? AND status='pending'
+ ON CONFLICT(candidate) DO UPDATE SET features=json_set(features,'$.publisherTitle',?,'$.publisherSource',?) WHERE coalesce(json_extract(features,'$.publisherSource'),'Attackers')=? OR json_extract(features,'$.publisherTitle') IS NULL`, conflict.title, conflict.source, item.Code, item.Title, conflict.title, conflict.source, conflict.source)
 	return err
 }
 
-func publisherFeatures(data []byte, item feedCandidate) (candidateFeatures, error) {
+func publisherFeatures(data []byte, item feedCandidate, release string) (candidateFeatures, error) {
 	var v candidateFeatures
 	if len(data) > maxDiscoveryBytes || !utf8.Valid(data) {
 		return v, errDiscovery
@@ -108,7 +108,7 @@ func publisherFeatures(data []byte, item feedCandidate) (candidateFeatures, erro
 		return v, errDiscovery
 	}
 	if item.Code+" "+name != item.Title {
-		return v, titleMismatch{item.Code + " " + name}
+		return v, titleMismatch{item.Code + " " + name, publisherNames[release]}
 	}
 	v.Plot = publisherText(plot)
 	field := ""
@@ -125,9 +125,9 @@ func publisherFeatures(data []byte, item feedCandidate) (candidateFeatures, erro
 		href := publisherAttr(n, "href")
 		var names *[]string
 		switch {
-		case field == "女優" && strings.HasPrefix(href, "https://attackers.net/actress/detail/"):
+		case field == "女優" && strings.HasPrefix(href, publisherOrigin(release)+"/actress/detail/"):
 			names = &v.Actors
-		case field == "ジャンル" && strings.HasPrefix(href, "https://attackers.net/works/list/genre/"):
+		case field == "ジャンル" && strings.HasPrefix(href, publisherOrigin(release)+"/works/list/genre/"):
 			names = &v.Genres
 		default:
 			continue
@@ -143,7 +143,7 @@ func publisherFeatures(data []byte, item feedCandidate) (candidateFeatures, erro
 }
 
 // 只用刚取得的公开卡片编号构造固定同站地址，绝不枚举本地库发起外查。
-func enrichPublisher(ctx context.Context, db *sql.DB, feed []byte, limit int) error {
+func enrichPublisher(ctx context.Context, db *sql.DB, feed []byte, limit int, release string) error {
 	var cards []feedCandidate
 	if json.Unmarshal(feed, &cards) != nil {
 		return errDiscovery
@@ -169,11 +169,11 @@ func enrichPublisher(ctx context.Context, db *sql.DB, feed []byte, limit int) er
 		if current.Plot != "" && len(current.Actors) > 0 && len(current.Genres) > 0 {
 			continue
 		}
-		if slices.ContainsFunc(current.Evidence, func(e featureEvidence) bool { return e.Source == "Attackers" }) {
+		if slices.ContainsFunc(current.Evidence, func(e featureEvidence) bool { return e.Source == publisherNames[release] }) {
 			continue
 		}
-		endpoint := "https://attackers.net/works/detail/" + strings.ReplaceAll(item.Code, "-", "")
-		if !publisherDetail.MatchString(endpoint) {
+		endpoint := publisherOrigin(release) + "/works/detail/" + strings.ReplaceAll(item.Code, "-", "")
+		if !publisherDetail.MatchString(strings.TrimPrefix(endpoint, publisherOrigin(release))) {
 			continue
 		}
 		select {
@@ -183,7 +183,7 @@ func enrichPublisher(ctx context.Context, db *sql.DB, feed []byte, limit int) er
 		}
 		calls++
 		err = fetchDocument(ctx, endpoint, []string{"text/html"}, func(data []byte) error {
-			v, e := publisherFeatures(data, item)
+			v, e := publisherFeatures(data, item, release)
 			if mismatch, ok := e.(titleMismatch); ok {
 				return recordTitleMismatch(db, item, mismatch)
 			}
@@ -195,10 +195,10 @@ func enrichPublisher(ctx context.Context, db *sql.DB, feed []byte, limit int) er
 				return e
 			}
 			defer tx.Rollback()
-			if e = saveSourcedFeatures(tx, item.Code, v, "Attackers"); e != nil {
+			if e = saveSourcedFeatures(tx, item.Code, v, publisherNames[release]); e != nil {
 				return e
 			}
-			if _, e = tx.Exec(`UPDATE candidate_features SET features=json_remove(features,'$.publisherTitle') WHERE candidate IN (SELECT id FROM candidates WHERE code=? AND title=? AND status='pending') AND json_extract(features,'$.publisherTitle') IS NOT NULL`, item.Code, item.Title); e != nil {
+			if _, e = tx.Exec(`UPDATE candidate_features SET features=json_remove(features,'$.publisherTitle','$.publisherSource') WHERE candidate IN (SELECT id FROM candidates WHERE code=? AND title=? AND status='pending') AND json_extract(features,'$.publisherTitle') IS NOT NULL AND coalesce(json_extract(features,'$.publisherSource'),'Attackers')=?`, item.Code, item.Title, publisherNames[release]); e != nil {
 				return e
 			}
 			return tx.Commit()
