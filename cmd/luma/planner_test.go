@@ -135,3 +135,43 @@ func TestCloudOwnedPrivateOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestIndexHintsIsolation(t *testing.T) {
+	db, e := openStore(":memory:", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	if initQueue(db) != nil || importFeed(db, []byte(`[{"code":"DEMO-123"}]`)) != nil {
+		t.Fatal("候选")
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "sample.torznab.xml")
+	const item = `<item><title>DEMO-123 1080p 中文字幕</title><torznab:attr xmlns:torznab="http://torznab.com/schemas/2015/feed" name="size" value="4294967296"/><link>https://example.invalid/private</link></item>`
+	xml := `<rss><channel>` + item + item + `<item><title>DEMO-123 2160p</title><size>1</size><size>2</size></item><item><title>DEMO-123 DEMO-456</title></item></channel></rss>`
+	if os.WriteFile(file, []byte(xml), 0600) != nil || refreshLocalVersions(db, dir) != nil {
+		t.Fatal("导入")
+	}
+	rows, err := rankedShortlist(db, nil, nil, true)
+	if err != nil || len(rows) != 1 || rows[0].Version != nil || rows[0].Summary == nil {
+		t.Fatal("线索改变规划", err)
+	}
+	hints := rows[0].Summary.IndexHints
+	if len(hints) != 2 || hints[0].Height != 2160 || hints[0].Bytes != 0 || hints[1].Bytes != 4294967296 || !hints[1].Subtitles {
+		t.Fatal("线索解析", hints)
+	}
+	if _, err = db.Exec("UPDATE candidates SET status='approved'"); err != nil {
+		t.Fatal(err)
+	}
+	plans, err := readPlan(db)
+	if err != nil || len(plans) != 1 || !plans[0].Blocked || plans[0].SourceID != "" {
+		t.Fatal("索引不能派发")
+	}
+	if os.WriteFile(file, []byte("<rss>"), 0600) != nil || refreshLocalVersions(db, dir) == nil {
+		t.Fatal("损坏索引")
+	}
+	var n int
+	if db.QueryRow("SELECT count(*) FROM temp.index_hints").Scan(&n) != nil || n != 0 {
+		t.Fatal("残留的索引线索")
+	}
+}

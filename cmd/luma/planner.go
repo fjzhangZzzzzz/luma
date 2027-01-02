@@ -58,6 +58,7 @@ func (v planVersion) valid() bool {
 const versionsDDL = `CREATE TEMP TABLE IF NOT EXISTS plan_versions(
  code TEXT NOT NULL,source_id TEXT NOT NULL,ext TEXT NOT NULL,height INTEGER NOT NULL,subtitles INTEGER NOT NULL,
  PRIMARY KEY(code,source_id,ext,height,subtitles));
+ CREATE TEMP TABLE IF NOT EXISTS index_hints(code TEXT,height INTEGER,subtitles INTEGER,package_bytes INTEGER,PRIMARY KEY(code,height,subtitles,package_bytes));
  CREATE TEMP TABLE IF NOT EXISTS plan_sizes(source_id TEXT PRIMARY KEY, bytes INTEGER NOT NULL);
  CREATE TEMP TABLE IF NOT EXISTS plan_snapshot(revision TEXT NOT NULL)`
 
@@ -65,7 +66,7 @@ const versionsDDL = `CREATE TEMP TABLE IF NOT EXISTS plan_versions(
 // 若数据缺失或格式错误，则没有可供派发的清单，
 // 已保存的候选决策仍然保留。
 func refreshVersions(ctx context.Context, db *sql.DB, endpoint string) error {
-	if _, err := db.Exec(versionsDDL + "; DELETE FROM temp.plan_sizes; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot; INSERT INTO temp.plan_snapshot VALUES('')"); err != nil {
+	if _, err := db.Exec(versionsDDL + "; DELETE FROM temp.index_hints; DELETE FROM temp.plan_sizes; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot; INSERT INTO temp.plan_snapshot VALUES('')"); err != nil {
 		return err
 	}
 	return fetchSubscription(ctx, endpoint, func(data []byte) error {
@@ -96,7 +97,7 @@ func receiverVersions(db *sql.DB, x *receiver) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(versionsDDL + "; DELETE FROM temp.plan_sizes; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot"); err != nil {
+	if _, err = tx.Exec(versionsDDL + "; DELETE FROM temp.index_hints; DELETE FROM temp.plan_sizes; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot"); err != nil {
 		return err
 	}
 	if err = readVersions(tx, data); err != nil {
@@ -118,7 +119,7 @@ func receiverVersions(db *sql.DB, x *receiver) error {
 // 读取替代清单前先撤下当前清单。
 // 更新格式错误时不得继续派发旧计划。
 func refreshLocalVersions(db *sql.DB, root string) error {
-	if _, err := db.Exec(versionsDDL + "; DELETE FROM temp.plan_sizes; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot; INSERT INTO temp.plan_snapshot VALUES('')"); err != nil {
+	if _, err := db.Exec(versionsDDL + "; DELETE FROM temp.index_hints; DELETE FROM temp.plan_sizes; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot; INSERT INTO temp.plan_snapshot VALUES('')"); err != nil {
 		return err
 	}
 	return importVersions(db, root)
@@ -146,19 +147,38 @@ func importVersions(db *sql.DB, root string) error {
 	if _, e = tx.Exec(versionsDDL); e != nil {
 		return e
 	}
-	if _, e = tx.Exec("DELETE FROM temp.plan_sizes; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot"); e != nil {
+	if _, e = tx.Exec("DELETE FROM temp.index_hints; DELETE FROM temp.plan_sizes; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot"); e != nil {
 		return e
 	}
+	hasIndex, hasManifest := false, false
 	for _, f := range files {
+		if !strings.HasPrefix(f.Name(), ".") && strings.HasSuffix(strings.ToLower(f.Name()), ".torznab.xml") {
+			if !f.Type().IsRegular() {
+				return errFeed
+			}
+			hasIndex = true
+			if e = readIndexHints(tx, sidecar(dir, f.Name(), 4<<20)); e != nil {
+				return e
+			}
+			continue
+		}
 		if strings.HasPrefix(f.Name(), ".") || !strings.EqualFold(path.Ext(f.Name()), ".json") {
 			continue
 		}
 		if !f.Type().IsRegular() {
 			return errFeed
 		}
+		hasManifest = true
 		if e = readVersions(tx, sidecar(dir, f.Name(), 4<<20)); e != nil {
 			return e
 		}
+	}
+	if hasIndex && !hasManifest {
+		// 只有明确的索引目录才省略版本规划。空清单或缺失快照仍须阻断版本选择。
+		if _, e = tx.Exec("DROP TABLE temp.plan_versions"); e != nil {
+			return e
+		}
+		return tx.Commit()
 	}
 	if _, e = tx.Exec("INSERT INTO temp.plan_snapshot VALUES(?)", rand.Text()); e != nil {
 		return e
