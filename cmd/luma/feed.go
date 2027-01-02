@@ -66,6 +66,7 @@ func (ratings *candidateRatings) UnmarshalJSON(data []byte) error {
 		Source string          `json:"source"`
 		Score  *float64        `json:"score"`
 		Votes  json.RawMessage `json:"votes"`
+		Max    json.RawMessage `json:"max"`
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
@@ -83,6 +84,15 @@ func (ratings *candidateRatings) UnmarshalJSON(data []byte) error {
 			}
 		}
 		r := candidateRating{Source: e.Source, Score: *e.Score}
+		if e.Max != nil {
+			var scale int
+			if json.Unmarshal(e.Max, &scale) != nil || (scale != 5 && scale != 10) || r.Score > float64(scale) {
+				return errCandidate
+			}
+			if scale == 5 {
+				r.Score *= 2
+			}
+		}
 		if e.Votes != nil && (json.Unmarshal(e.Votes, &r.Votes) != nil || r.Votes == nil || *r.Votes < 0 || *r.Votes > 2147483647) {
 			return errCandidate
 		}
@@ -209,13 +219,18 @@ func saveCandidateFeatures(tx *sql.Tx, code string, v candidateFeatures, rules .
 	var added candidateRatings
 next:
 	for _, rating := range v.Ratings {
-		if len(current.Ratings) >= 8 {
-			break
-		}
-		for _, prev := range current.Ratings {
+		for i, prev := range current.Ratings {
 			if strings.EqualFold(prev.Source, rating.Source) {
+				// Only complete evidence for the exact stored score. Zero is known.
+				if prev.Score == rating.Score && prev.Votes == nil && rating.Votes != nil {
+					current.Ratings[i].Votes = rating.Votes
+					added = append(added, current.Ratings[i])
+				}
 				continue next
 			}
+		}
+		if len(current.Ratings) >= 8 {
+			continue
 		}
 		current.Ratings = append(current.Ratings, rating)
 		added = append(added, rating)
