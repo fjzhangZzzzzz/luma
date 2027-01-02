@@ -220,7 +220,7 @@ func TestCloudStagedCopy(t *testing.T) {
 	for _, scenario := range []string{"changed", "truncated", "ok"} {
 		t.Run(scenario, func(t *testing.T) {
 			db, _ := setupDispatch(t, filepath.Join(t.TempDir(), "db.sqlite"), "")
-			if _, err := db.Exec("UPDATE candidates SET status='approved'"); err != nil {
+			if _, err := db.Exec("UPDATE candidates SET status='approved', code='TEST-123'; UPDATE plan_versions SET code='TEST-123'"); err != nil {
 				t.Fatal(err)
 			}
 			var copied atomic.Bool
@@ -251,7 +251,7 @@ func TestCloudStagedCopy(t *testing.T) {
 			}))
 			defer srv.Close()
 			s := &previewSource{base: srv.URL, dir: "/incoming", token: "test"}
-			req := dispatchRequest{ID: 1, Confirm: true, dispatchPayload: dispatchPayload{SourceID: "opaque_1", Target: "TEST-1.mkv"}}
+			req := dispatchRequest{ID: 1, Confirm: true, dispatchPayload: dispatchPayload{SourceID: "opaque_1", Target: "TEST-123.mkv"}}
 			receipt := rand.Text()
 			if strings.HasPrefix(scenario, "digest") {
 				expected := "abcdef"
@@ -276,9 +276,16 @@ func TestCloudStagedCopy(t *testing.T) {
 				t.Fatal(e)
 			}
 			defer library.Close()
-			v := stagedCopy{1, 1, id, "TEST-1.mkv"}
+			v := stagedCopy{1, 1, id, "TEST-123.mkv"}
 			if v.publish(t.Context(), db, s, library, 5) != 413 || copied.Load() {
 				t.Fatal("quota")
+			}
+			if scenario == "ok" {
+				s.scraper = &javScraper{filepath.Join(library.Name(), "missing-javinizer"), ""}
+				if status := v.publish(t.Context(), db, s, library, 6); status != 424 || copied.Load() {
+					t.Fatal("刮削失败前不应读取视频", status)
+				}
+				s.scraper = nil
 			}
 			code := v.publish(t.Context(), db, s, library, 6)
 			if code != map[string]int{"ok": 204, "changed": 409, "truncated": 502}[scenario] {

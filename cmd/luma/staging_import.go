@@ -80,6 +80,27 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, source *previewSour
 	if _, err := library.Lstat(v.target); !errors.Is(err, os.ErrNotExist) {
 		return 409
 	}
+	// 先验证刮削结果，避免资料缺失时传输整部影片。
+	var sidecar, pending string
+	var raw []byte
+	prepare := func() int {
+		if source.scraper != nil {
+			var code string
+			if db.QueryRowContext(ctx, "SELECT code FROM candidates WHERE id=?", v.id).Scan(&code) != nil || code == "" || feedCode.FindString(code) != code || strings.TrimSuffix(v.target, filepath.Ext(v.target)) != code {
+				return 409
+			}
+			sidecar = code + ".nfo"
+			if _, err := library.Lstat(sidecar); !errors.Is(err, os.ErrNotExist) {
+				return 409
+			}
+			var err error
+			raw, err = source.scraper.run(ctx, code)
+			if err != nil {
+				return http.StatusFailedDependency
+			}
+		}
+		return 0
+	}
 	var src io.ReadCloser
 	var size int64
 	var unchanged func() bool
@@ -90,6 +111,9 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, source *previewSour
 		}
 		if info.Size() > maxBytes {
 			return 413
+		}
+		if status := prepare(); status != 0 {
+			return status
 		}
 		file, err := stage.Open(v.target)
 		if err != nil {
@@ -127,6 +151,9 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, source *previewSour
 		}
 		if size > maxBytes {
 			return 413
+		}
+		if status := prepare(); status != 0 {
+			return status
 		}
 		fetchCtx, cancel := context.WithTimeout(ctx, 4*time.Hour)
 		defer cancel()
@@ -190,20 +217,7 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, source *previewSour
 	if source.root == nil && !unchanged() {
 		return 409
 	}
-	var sidecar, pending string
 	if source.scraper != nil {
-		var code string
-		if db.QueryRowContext(ctx, "SELECT code FROM candidates WHERE id=?", v.id).Scan(&code) != nil || code == "" || feedCode.FindString(code) != code || strings.TrimSuffix(v.target, filepath.Ext(v.target)) != code {
-			return 409
-		}
-		sidecar = code + ".nfo"
-		if _, err := library.Lstat(sidecar); !errors.Is(err, os.ErrNotExist) {
-			return 409
-		}
-		raw, err := source.scraper.run(ctx, code)
-		if err != nil {
-			return 502
-		}
 		pending = tmp + ".nfo.part"
 		f, err := library.OpenFile(pending, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
