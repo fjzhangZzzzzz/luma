@@ -1,0 +1,46 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const {readFileSync} = require('node:fs')
+const {join} = require('node:path')
+const vm = require('node:vm')
+const html = readFileSync(join(__dirname, 'home.html'), 'utf8')
+const code = html.slice(html.indexOf('async function fillHomePlots'), html.indexOf('function discoveryCard'))
+
+async function exercise(results, limit=3, hidden=false) {
+  const calls = []
+  const panels = results.map((result,i)=>({
+    loadPlot: async()=>result===null ? undefined : async()=>{calls.push(i);return result}
+  }))
+  const fill = vm.runInNewContext(code+';fillHomePlots',{homeTranslations:limit,document:{hidden}})
+  await fill({isConnected:true,querySelectorAll:()=>panels})
+  return calls
+}
+
+test('跳过缓存和无简介卡片，按顺序补足本轮额度', async()=>{
+  assert.deepEqual(await exercise([null,null,null,true,true,null,true,true]),[3,4,6])
+})
+test('首次请求失败后停止，隐藏页面或禁用时不请求', async()=>{
+  assert.deepEqual(await exercise([true,false,true]),[0,1])
+  assert.deepEqual(await exercise([true],0),[])
+  assert.deepEqual(await exercise([true],3,true),[])
+})
+test('等待期间已由用户处理的卡片不消耗自动额度', async()=>{
+  assert.deepEqual(await exercise([undefined,true,true],1),[0,1])
+})
+
+const select = vm.runInNewContext(html.slice(html.indexOf('function homeAdvicePicks('),html.indexOf('async function showHomeAdvice('))+';homeAdvicePicks')
+test('精选交替展示可播作品和新发现，保留组内排序并排除受限项',()=>{
+  const rows = Array.from({length:24},(_,id)=>({id,playable:id>=12}))
+  const picks = select([{id:-1,version:{blocked:true}},...rows])
+  assert.deepEqual(Array.from(picks,x=>x.id),[12,0,13,1,14,2,15,3,16,4,17,5])
+})
+test('任一类不足时用另一类补足，不重复或超过十二项',()=>{
+  for(let ready=0;ready<=13;ready++)for(let fresh=0;fresh<=13;fresh++){
+    const rows=Array.from({length:ready+fresh},(_,i)=>({playable:i<ready}))
+    const result=select(rows)
+    assert.equal(result.length,Math.min(rows.length,12))
+    assert.equal(new Set(result).size,result.length)
+    assert.ok(result.filter(x=>x.playable).length>=Math.min(6,ready))
+    assert.ok(result.filter(x=>!x.playable).length>=Math.min(6,fresh))
+  }
+})
