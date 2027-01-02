@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryTest {
+    @Test fun playNextOnlyWithinAnUnambiguousSeason() {
+        val rows = mapOf(
+            "one" to Episode("Show", 1, 1, "First"),
+            "two" to Episode("Show", 1, 2, "Second"),
+            "four" to Episode("Show", 1, 4, "Fourth"),
+            "special" to Episode("Show", 0, 1, "Special"),
+            "other" to Episode("Other", 1, 3, "Third"),
+            "season" to Episode("Show", 2, 3, "Third")
+        )
+        assertEquals(mapOf("one" to "two"), nextEpisodes(rows))
+        assertTrue(nextEpisodes(rows + ("cut" to rows.getValue("two"))).isEmpty())
+        assertTrue(nextEpisodes(rows + ("cut" to rows.getValue("one"))).isEmpty())
+    }
+
     @Test fun deviceSetupRequiresCanonicalHttpsAndPin() {
         val origin = "https://10.0.0.1:18497"
         val pin = "0123456789aBcDeF".repeat(4)
