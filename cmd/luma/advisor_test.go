@@ -269,3 +269,16 @@ func TestAdvisorSelectedVersion(t *testing.T) {
 	}
 	check(0)
 }
+
+func TestAdvisorCompletionBudget(t *testing.T) {
+	for _, model := range []string{"gpt-5", "gpt-6-example", "gpt-10.1", "o3-mini"} {
+		if advisorBudgetField(model) != "max_completion_tokens" {
+			t.Fatal(model)
+		}
+	}
+	for _, model := range []string{"mock", "gpt-4o", "other-local"} {
+		if advisorBudgetField(model) != "max_tokens" {
+			t.Fatal(model)
+		}
+	}
+}
