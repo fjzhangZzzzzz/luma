@@ -195,6 +195,9 @@ func reserveDispatch(db *sql.DB, v dispatchRequest, requestID string) int {
 
 func acceptDispatch(db *sql.DB, id int64) bool { return acceptWithReceipt(db, id, "", "", "") }
 func acceptWithReceipt(db *sql.DB, id int64, scope, taskID, filename string) bool {
+	return acceptDelivery(db, id, scope, taskID, filename, 0)
+}
+func acceptDelivery(db *sql.DB, id int64, scope, taskID, filename string, expected int64) bool {
 	tx, e := db.Begin()
 	if e != nil {
 		return false
@@ -211,6 +214,11 @@ func acceptWithReceipt(db *sql.DB, id int64, scope, taskID, filename string) boo
 	if scope != "" {
 		if _, e = tx.Exec("INSERT INTO offline_receipts(candidate,scope,task_id,filename) VALUES(?,?,?,?)", id, scope, taskID, filename); e != nil {
 			return false
+		}
+		if expected > 0 {
+			if _, e = tx.Exec("INSERT INTO offline_sizes(candidate,expected) VALUES(?,?)", id, expected); e != nil {
+				return false
+			}
 		}
 	}
 	_, e = tx.Exec("INSERT INTO candidate_events(candidate,action,status,at) SELECT id,'dispatch-accepted',status,? FROM candidates WHERE id=?", now, id)
@@ -267,6 +275,7 @@ func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, sourc
 			acquisitionMatch
 			previewDecision
 			Taste        *previewTaste `json:"taste,omitempty"`
+			SizeMismatch bool          `json:"sizeMismatch,omitempty"`
 			Staged       *stagedMedia  `json:"staged,omitempty"`
 			CanReconcile bool          `json:"canReconcile,omitempty"`
 			Reconciled   bool          `json:"reconciled,omitempty"`
@@ -332,17 +341,19 @@ func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, sourc
 			}
 		}
 		var files map[string]item
+		mismatches := map[string]bool{}
 		var loaded bool
 		for i, v := range result {
 			if v.Status == "accepted" {
 				if source != nil && decisions != nil && v.approved && !v.Imported && (v.scope == "" || v.scope == source.scope()) {
 					if !loaded {
 						loaded = true
-						files, err = source.snapshot(r.Context(), db, 0)
+						files, err = source.checkedSnapshot(r.Context(), db, 0, mismatches)
 						if err != nil {
 							w.Header().Set("X-Luma-Staging-Unavailable", "1")
 						}
 					}
+					result[i].SizeMismatch = mismatches[v.filename]
 					if id, ok := source.identity(files, v.filename); ok {
 						d := decisions[previewKey{v.ID, id}]
 						d.CanDecide = true

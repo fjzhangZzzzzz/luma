@@ -68,6 +68,7 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 		var subtitles bool
 		fields := map[string]any{"sourceId": &v.SourceID, "target": &v.Target, "height": &height, "subtitles": &subtitles}
 		if x.cloud != nil {
+			fields["bytes"] = &v.Bytes
 			fields["infoHash"] = &v.url
 			fields["magnet"] = &magnet
 			fields["deliveredName"] = &v.filename
@@ -80,6 +81,10 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 			return nil, os.ErrInvalid
 		}
 		if x.cloud != nil {
+			if _, missing := fields["bytes"]; !missing && (v.Bytes <= 0 || v.Bytes > (1<<53)-1) {
+				return nil, os.ErrInvalid
+			}
+			delete(fields, "bytes")
 			_, missingMagnet := fields["magnet"]
 			_, missingHash := fields["infoHash"]
 			if missingMagnet == missingHash {
@@ -121,7 +126,7 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 				return nil, os.ErrInvalid
 			}
 			names[strings.ToLower(v.filename)] = true
-			v.SHA = identify("openlist115", x.cloud.base+x.cloud.dir, v.url+"/"+v.filename)
+			v.SHA = identify("openlist115", x.cloud.base+x.cloud.dir, fmt.Sprintf("%s/%s/%d", v.url, v.filename, v.Bytes))
 			budget--
 		} else {
 			if !validDiscoveryURL(v.url) || !deliveryHash.MatchString(v.SHA) || v.Bytes <= 0 || v.Bytes > budget {

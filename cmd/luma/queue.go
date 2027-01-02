@@ -103,6 +103,9 @@ func initQueue(db *sql.DB) error {
  candidate INTEGER PRIMARY KEY REFERENCES dispatch_outbox(candidate),
  scope TEXT NOT NULL,task_id TEXT NOT NULL,filename TEXT NOT NULL,
  UNIQUE(scope,task_id),UNIQUE(scope,filename));
+ CREATE TABLE IF NOT EXISTS offline_sizes(
+ candidate INTEGER PRIMARY KEY REFERENCES offline_receipts(candidate) ON DELETE CASCADE,
+ expected INTEGER NOT NULL CHECK(expected>0));
  CREATE VIEW IF NOT EXISTS staged_targets AS
  SELECT d.candidate,coalesce(o.filename,d.target) AS filename,coalesce(o.scope,'') AS scope
  FROM dispatch_outbox d LEFT JOIN offline_receipts o USING(candidate);`)

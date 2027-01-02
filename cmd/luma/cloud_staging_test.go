@@ -243,15 +243,27 @@ func TestCloudReceiptNestedDelivery(t *testing.T) {
 	}
 	check(0, 0)
 	req := dispatchRequest{ID: 1, Confirm: true, dispatchPayload: dispatchPayload{SourceID: "opaque_1", Target: "TEST-1.mkv"}}
-	if reserveDispatch(db, req, rand.Text()) != 0 || !acceptWithReceipt(db, 1, s.scope(), "job1", "Original.mkv") {
+	if reserveDispatch(db, req, rand.Text()) != 0 || !acceptDelivery(db, 1, s.scope(), "job1", "Original.mkv", 10) {
 		t.Fatal("receipt")
 	}
 	check(2, 0)
 	check(0, 1)
 	check(1, 1)
+	if _, err := db.Exec("UPDATE offline_sizes SET expected=11 WHERE candidate=1"); err != nil {
+		t.Fatal(err)
+	}
+	mismatch := map[string]bool{}
+	files, err := s.checkedSnapshot(t.Context(), db, 0, mismatch)
+	if err != nil || !mismatch["Original.mkv"] || len(files) != 0 {
+		t.Fatal("不能放行大小不符的交付", err)
+	}
+	check(1, 0)
+	if _, err := db.Exec("UPDATE offline_sizes SET expected=10 WHERE candidate=1"); err != nil {
+		t.Fatal(err)
+	}
 	extra.Store(true)
 	check(1, 0)
-	if childReads.Load() != 3 {
+	if childReads.Load() != 5 {
 		t.Fatal("unexpected child reads")
 	}
 }
