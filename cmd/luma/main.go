@@ -389,6 +389,12 @@ func scanMounted(root, origin, prefix, catalog string) ([]item, error) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "chart-preview" {
+		if len(os.Args) != 5 || chartPreview(os.Args[2], os.Args[3], os.Args[4]) != nil {
+			log.Fatal("榜单预览失败，请检查公开榜单、本机 JAVBus API 和新清单路径")
+		}
+		return
+	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "jellyfin-exporter":
@@ -416,6 +422,8 @@ func main() {
 		}
 	}
 	localRescan := flag.Bool("local-rescan", false, "enable loopback-only manual refresh of a dedicated local library")
+	javBin := flag.String("javinizer-bin", "", "入库前执行的 Javinizer-Go 绝对路径")
+	javConfig := flag.String("javinizer-config", "", "独立刮削配置的绝对路径")
 	importLimit := flag.Int64("staging-import-max-bytes", 0, "opt into confirmed local copies up to this many bytes per file")
 	stageBase := flag.String("staging-openlist", "", "read-only OpenList origin for loopback staging")
 	stageDir := flag.String("staging-dir", "", "isolated OpenList delivery directory")
@@ -588,6 +596,12 @@ func main() {
 		}
 		defer stage.Close()
 		previews = &previewSource{root: stage}
+	}
+	if *javBin != "" || *javConfig != "" {
+		if *importLimit <= 0 || !filepath.IsAbs(*javBin) || !filepath.IsAbs(*javConfig) {
+			log.Fatal("刮削需要启用暂存入库并指定程序和配置绝对路径")
+		}
+		previews.scraper = &javScraper{*javBin, *javConfig}
 	}
 	var downloads *receiver
 	if *receiverFile != "" || *receiverBudget != 0 {

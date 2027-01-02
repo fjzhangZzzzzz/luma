@@ -190,6 +190,32 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, source *previewSour
 	if source.root == nil && !unchanged() {
 		return 409
 	}
+	var sidecar, pending string
+	if source.scraper != nil {
+		var code string
+		if db.QueryRowContext(ctx, "SELECT code FROM candidates WHERE id=?", v.id).Scan(&code) != nil || code == "" || feedCode.FindString(code) != code || strings.TrimSuffix(v.target, filepath.Ext(v.target)) != code {
+			return 409
+		}
+		sidecar = code + ".nfo"
+		if _, err := library.Lstat(sidecar); !errors.Is(err, os.ErrNotExist) {
+			return 409
+		}
+		raw, err := source.scraper.run(ctx, code)
+		if err != nil {
+			return 502
+		}
+		pending = tmp + ".nfo.part"
+		f, err := library.OpenFile(pending, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return 500
+		}
+		defer library.Remove(pending)
+		_, err = f.Write(raw)
+		syncErr := f.Sync()
+		if f.Close() != nil || err != nil || syncErr != nil {
+			return 500
+		}
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return 500
@@ -215,7 +241,19 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, source *previewSour
 	if (source.root != nil && !unchanged()) || ctx.Err() != nil {
 		return 409
 	}
+	if pending != "" {
+		if status := publishCopy(library, pending, sidecar); status != 204 {
+			return status
+		}
+	}
 	if code := publishCopy(library, tmp, v.target); code != 204 {
+		if pending != "" {
+			a, e := library.Lstat(pending)
+			b, f := library.Lstat(sidecar)
+			if e == nil && f == nil && os.SameFile(a, b) {
+				library.Remove(sidecar)
+			}
+		}
 		return code
 	}
 	// 不得回滚已发布的文件。崩溃后可凭文件的存在防止重放。
