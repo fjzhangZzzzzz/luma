@@ -107,3 +107,31 @@ func TestPlanner(t *testing.T) {
 		t.Fatal("writable plan")
 	}
 }
+
+func TestCloudOwnedPrivateOnly(t *testing.T) {
+	for _, private := range []bool{true, false} {
+		items := []item{{ID: "cloud", Name: "[DEMO-123] description.mp4", Source: "OpenList"}, {ID: "local", Name: "[DEMO-234] description.mkv", Source: "Local"}, {ID: "ambiguous", Name: "DEMO-345 DEMO-456.mp4", Source: "OpenList"}}
+		db, e := openScopedStore(":memory:", items, private)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer db.Close()
+		if initQueue(db) != nil || importFeed(db, []byte(`[{"code":"DEMO-123"},{"code":"DEMO-234"},{"code":"DEMO-345"}]`)) != nil {
+			t.Fatal("feed")
+		}
+		if _, e = db.Exec("UPDATE candidates SET status='approved';" + versionsDDL + `; INSERT INTO plan_versions VALUES('DEMO-123','a','mp4',1080,0),('DEMO-234','b','mkv',1080,0),('DEMO-345','c','mp4',1080,0)`); e != nil {
+			t.Fatal(e)
+		}
+		plans, e := readPlan(db)
+		if e != nil || len(plans) != 3 || plans[0].Blocked != private || plans[1].Blocked || plans[2].Blocked {
+			t.Fatal("wrong duplicate filter", e)
+		}
+		if _, e = db.Exec("UPDATE candidates SET status='archived'"); e != nil {
+			t.Fatal(e)
+		}
+		hidden, e := recommendationExclusions(db, items)
+		if e != nil || hidden["cloud"] != private || hidden["local"] || hidden["ambiguous"] {
+			t.Fatal("wrong exclusion", e)
+		}
+	}
+}

@@ -754,7 +754,7 @@ async function loadDiscoveryHome(root,change=null){
  root.replaceChildren()
  const all=Array.from(rows?.values()||[]).filter(x=>x.summary?.code)
  const matches=new Map(items.filter(x=>x.privateCode&&x.stream).map(x=>[x.privateCode,x]))
- const pending=all.filter(x=>x.interest?.choice!=='skip').map(x=>({...x,playable:matches.get(x.summary.code)}))
+ const pending=all.filter(x=>x.interest?.choice!=='skip').map(x=>({...x,playable:matches.get(x.summary.code)})).filter(x=>!x.playable?.p?.rating&&!x.playable?.recommendationExcluded)
  if(all.some(x=>x.interest)){
   const tools=el('div','flex')
   for(const [key,label] of [['want','想看'],['skip','没兴趣'],['unmarked','未标记']]){

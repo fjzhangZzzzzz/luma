@@ -150,24 +150,32 @@ func (s *previewSource) libraryItems() ([]item, error) {
 	return rows, nil
 }
 
+func privateCloudCode(source, name string) string {
+	if source != "OpenList" {
+		return ""
+	}
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	v, ok := syndicationCandidate(stem, candidateFeatures{})
+	if !ok {
+		return ""
+	}
+	return v.Code
+}
+
 // A unique filename match offers playback only. It does not establish delivery,
 // change approval, or create import evidence.
 func matchPrivateCloud(tx *sql.Tx, items []item) error {
 	byCode := map[string]*item{}
 	for i := range items {
 		x := &items[i]
-		if x.Source != "OpenList" {
+		code := privateCloudCode(x.Source, x.Name)
+		if code == "" {
 			continue
 		}
-		stem := strings.TrimSuffix(x.Name, filepath.Ext(x.Name))
-		v, ok := syndicationCandidate(stem, candidateFeatures{})
-		if !ok {
-			continue
-		}
-		if _, exists := byCode[v.Code]; exists {
-			byCode[v.Code] = nil
+		if _, exists := byCode[code]; exists {
+			byCode[code] = nil
 		} else {
-			byCode[v.Code] = x
+			byCode[code] = x
 		}
 	}
 	if len(byCode) == 0 {

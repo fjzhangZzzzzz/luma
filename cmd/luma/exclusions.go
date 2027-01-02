@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Match the same complete filename stem used by the version planner. Keep
+// Use the same filename rules as the version planner. Keep
 // queue codes and decisions private, including on paired device responses.
 func recommendationExclusions(db *sql.DB, items []item) (map[string]bool, error) {
 	if db == nil {
@@ -36,10 +36,16 @@ func recommendationExclusions(db *sql.DB, items []item) (map[string]bool, error)
 	if len(codes)+len(archived) == 0 {
 		return nil, nil
 	}
+	var private bool
+	if len(codes) > 0 {
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='private_library')").Scan(&private); err != nil {
+			return nil, err
+		}
+	}
 	hidden, works := map[string]bool{}, map[string]bool{}
 	for _, x := range items {
 		stem := strings.TrimSuffix(x.Name, path.Ext(x.Name))
-		if code := planCode(stem); archived[x.ID] || (code != "" && codes[code]) {
+		if code := planCode(stem); archived[x.ID] || (code != "" && codes[code]) || (private && codes[privateCloudCode(x.Source, x.Name)]) {
 			hidden[x.ID] = true
 			if key := workID(x.details); key != "" {
 				works[key] = true
