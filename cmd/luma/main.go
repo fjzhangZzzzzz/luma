@@ -821,7 +821,13 @@ func main() {
 	var discovery *discoveryMonitor
 	if *charts != "" || *candidateNFO != "" || len(listing) != 0 || len(xmlFeed) != 0 || len(feedURL) != 0 || *versionsURL != "" || *feeds != "" || *versions != "" {
 		var nextHints time.Time
-		round := 0
+		if *publicHints {
+			var latest int64
+			if restorePublicSamples(db) != nil || db.QueryRow("SELECT coalesce(max(checked),0) FROM public_samples").Scan(&latest) != nil {
+				log.Fatal("无法恢复公开索引标注")
+			}
+			nextHints = time.Unix(latest, 0).Add(12 * time.Hour)
+		}
 		discovery = &discoveryMonitor{interval: *every, run: func(reload bool) []string {
 			failed := []string{}
 			if reload && *versions != "" && refreshLocalVersions(db, *versions) != nil {
@@ -842,10 +848,14 @@ func main() {
 			var codes []string
 			var collect func([]feedCandidate)
 			if *publicHints && !time.Now().Before(nextHints) {
-				collect = func(cards []feedCandidate) {
-					code := cards[round%len(cards)].Code
-					if !slices.Contains(codes, code) {
-						codes = append(codes, code)
+				checked, err := publicChecks(db)
+				if err != nil {
+					failed = append(failed, "publicHints")
+				} else {
+					collect = func(cards []feedCandidate) {
+						if code := pickSample(cards, checked, codes); code != "" {
+							codes = append(codes, code)
+						}
 					}
 				}
 			}
@@ -854,7 +864,7 @@ func main() {
 			})...)
 			if len(codes) > 0 {
 				nextHints = time.Now().Add(12 * time.Hour)
-				round++
+
 				if err := refreshPublicHints(context.Background(), db, codes); err != nil {
 					failed = append(failed, discoveryFailure("publicHints", err))
 				}

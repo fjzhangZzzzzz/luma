@@ -876,7 +876,7 @@ function indexEvidence(summary){
  const box=el('details','indexEvidence')
  box.append(el('summary','','索引线索 · '+hints.length+' 种标注，待核实'))
  for(const hint of hints){
-  box.append(el('p','muted',[hint.source||'本地索引',hint.height?'标题标注 '+hint.height+'p':'画质未知',
+  box.append(el('p','muted',[(hint.source||'本地索引')+(hint.checked?' · '+new Date(hint.checked*1000).toLocaleString('zh-CN')+' 核对':''),hint.height?'标题标注 '+hint.height+'p':'画质未知',
    hint.subtitleHint?'标题提及中文字幕':'字幕未知',
    hint.packageBytes?'整包 '+previewSize(hint.packageBytes):hint.approx?'整包约 '+hint.approx:'整包大小未知'].join(' · ')))
  }

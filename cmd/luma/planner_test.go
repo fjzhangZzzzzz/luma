@@ -206,3 +206,78 @@ func TestPublicIndexHints(t *testing.T) {
 		t.Fatal("通用订阅边界扩大")
 	}
 }
+
+func TestPublicSampleHistory(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "db.sqlite")
+	db, err := openStore(file, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = restorePublicSamples(db); err != nil {
+		t.Fatal(err)
+	}
+	const feed = `<rss><channel><item><title>DEMO-123 1080p</title><size>123456</size><link>https://example.invalid/private</link></item></channel></rss>`
+	replace := func(code, xml string, valid bool) {
+		t.Helper()
+		tx, e := db.Begin()
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer tx.Rollback()
+		e = replacePublicSample(tx, []byte(xml), code)
+		if (e == nil) != valid {
+			t.Fatal("解析结果", e)
+		}
+		if valid && tx.Commit() != nil {
+			t.Fatal("提交失败")
+		}
+	}
+	replace("DEMO-123", feed, true)
+	replace("DEMO-456", strings.Replace(feed, "123 ", "456 ", 1), true)
+	replace("DEMO-123", "<rss>", false)
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = openStore(file, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	read := func() map[string][]indexHint {
+		tx, e := db.Begin()
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer tx.Rollback()
+		out, e := readHints(tx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return out
+	}
+	if len(read()) != 0 {
+		t.Fatal("未启用时加载了缓存")
+	}
+	if err = restorePublicSamples(db); err != nil {
+		t.Fatal(err)
+	}
+	hints := read()
+	if len(hints) != 2 || len(hints["DEMO-123"]) != 1 || hints["DEMO-123"][0].Bytes != 123456 || hints["DEMO-123"][0].Checked <= 0 {
+		t.Fatal("重启丢失标注")
+	}
+	replace("DEMO-123", "<rss><channel/></rss>", true)
+	if len(read()) != 1 || len(read()["DEMO-456"]) != 1 {
+		t.Fatal("空结果影响其他作品")
+	}
+	checks, e := publicChecks(db)
+	var cards [3]feedCandidate
+	cards[0].Code = "DEMO-123"
+	cards[1].Code = "DEMO-456"
+	cards[2].Code = "DEMO-789"
+	if e != nil || pickSample(cards[:], checks, nil) != "DEMO-789" {
+		t.Fatal("重复查询已检查的作品")
+	}
+	if _, e = db.Exec("UPDATE temp.index_hints SET checked=unixepoch()-604801"); e != nil || len(read()) != 0 {
+		t.Fatal("仍显示过期线索")
+	}
+}
