@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -234,26 +235,49 @@ var publisherJPEG = regexp.MustCompile(`^https://cdn[.]up-timely[.]com/image/[0-
 
 type publisherArtwork struct{ busy atomic.Bool }
 
+type coverPick struct {
+	code  string
+	first int64
+	plot  bool
+}
+
+// 与首页最近发现一致，每批以最新导入时间为准，批内优先带简介的作品。
+func orderCovers(picks []coverPick) {
+	for i := 0; i < len(picks); {
+		end := i + 1
+		for end < len(picks) && picks[i].first-picks[end].first < 60000 {
+			end++
+		}
+		batch := picks[i:end]
+		sort.SliceStable(batch, func(a, b int) bool { return batch[a].plot && !batch[b].plot })
+		i = end
+	}
+}
 func (a *publisherArtwork) start(db *sql.DB, root *os.Root, art map[string]string) {
 	if !a.busy.CompareAndSwap(false, true) {
 		return
 	}
 	go func() {
 		defer a.busy.Store(false)
-		rows, err := db.Query(`SELECT c.code FROM candidates c LEFT JOIN candidate_features f ON c.id=f.candidate WHERE c.status='pending' AND json_extract(f.features,'$.publisherTitle') IS NULL ORDER BY c.id DESC`)
+		rows, err := db.Query(`SELECT c.code,coalesce(i.first_at,0),coalesce(length(json_extract(f.features,'$.plot')),0)>0
+ FROM candidates c LEFT JOIN candidate_features f ON c.id=f.candidate
+ LEFT JOIN (SELECT candidate,min(at) first_at FROM candidate_events WHERE action='import' GROUP BY candidate) i ON i.candidate=c.id
+ WHERE c.status='pending' AND json_extract(f.features,'$.publisherTitle') IS NULL ORDER BY i.first_at DESC,c.id DESC`)
 		if err != nil {
 			return
 		}
-		var codes []string
+		var codes []coverPick
 		for rows.Next() {
 			var code string
-			if rows.Scan(&code) != nil {
+			var first int64
+			var plot bool
+			if rows.Scan(&code, &first, &plot) != nil {
 				rows.Close()
 				return
 			}
 			if publicCode.MatchString(code) && publisherJPEG.MatchString(art[code]) {
 				if _, e := root.Lstat(code + ".jpg"); errors.Is(e, os.ErrNotExist) {
-					codes = append(codes, code)
+					codes = append(codes, coverPick{code, first, plot})
 				}
 			}
 		}
@@ -261,7 +285,9 @@ func (a *publisherArtwork) start(db *sql.DB, root *os.Root, art map[string]strin
 		if rows.Err() != nil {
 			return
 		}
-		for i, code := range codes {
+		orderCovers(codes)
+		for i, pick := range codes {
+			code := pick.code
 			if i >= 96 {
 				return
 			}
