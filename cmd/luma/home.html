@@ -324,6 +324,7 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 </details>
 <div id="reviewFilters">
 <label><input type="checkbox" id="matchedOnly">待审核仅显示有匹配版本的影片</label>
+<select id="reviewLane" hidden aria-label="按待审核分组筛选"></select>
 <select id="reviewStage" aria-label="按审核状态筛选">
 <option value="">全部状态</option><option value="pending">待审核</option><option value="approved">已选入库</option>
 <option value="unknown">待核对回执</option><option value="waiting">等待文件或核对版本</option>
@@ -1213,7 +1214,17 @@ function decisionPanel(record,staged=false){
  return panel
 }
 const reviewEvidence=new WeakMap()
+const laneLabels={priority:'优先看',normal:'普通候选',replace:'待换源',metadata:'待补资料',source:'待补来源',check:'需核对',below:'画质未达标'}
 function configureReviewFilters(local){
+ const lane=$('reviewLane'),selected=lane.value
+ const counts=new Map()
+ for(const entry of local?.values()||[])if(Object.hasOwn(laneLabels,entry.lane))counts.set(entry.lane,(counts.get(entry.lane)||0)+1)
+ lane.hidden=!counts.size
+ lane.replaceChildren(new Option('全部分组',''))
+ if(counts.size){
+  for(const [key,label] of Object.entries(laneLabels))lane.add(new Option(label+' · '+(counts.get(key)||0),key))
+  lane.value=selected
+ }
  const summaries=Array.from(local?.values()||[]).map(x=>x.summary).filter(Boolean)
  const enabled=summaries.length>0
  $('reviewRatings').hidden=!enabled
@@ -1240,17 +1251,17 @@ function filterReviews(){
   const pass=!byRating||(!invalid&&reviewEvidence.get(row)?.some(r=>
    (!source||source===r.source.toLowerCase())&&(!score.value||r.score>=score.valueAsNumber)&&
    (!votes.value||(Number.isInteger(r.votes)&&r.votes>=votes.valueAsNumber))))
-  row.hidden=!!(!pass||(matchedOnly&&row.dataset.match==='no')||(stage&&row.dataset.stage!==stage)||(query&&!row.dataset.search.includes(query)))
+  row.hidden=!!(!pass||($('reviewLane').value&&row.dataset.lane!==$('reviewLane').value)||(matchedOnly&&row.dataset.match==='no')||(stage&&row.dataset.stage!==stage)||(query&&!row.dataset.search.includes(query)))
   if(row.hidden)row.querySelector('video')?.pause()
   else n++
  }
  $('reviewCount').textContent=byRating&&invalid?'请填写有效分数和人数':n+' 部'
 }
-$('matchedOnly').onchange=$('reviewStage').onchange=filterReviews
+$('reviewLane').onchange=$('matchedOnly').onchange=$('reviewStage').onchange=filterReviews
 $('reviewSource').onchange=filterReviews
 $('reviewSearch').oninput=$('reviewScore').oninput=$('reviewVotes').oninput=filterReviews
 function clearReviewFilters(){
- for(const id of ['reviewStage','reviewSearch','reviewSource','reviewScore','reviewVotes'])$(id).value=''
+ for(const id of ['reviewLane','reviewStage','reviewSearch','reviewSource','reviewScore','reviewVotes'])$(id).value=''
  $('matchedOnly').checked=false
 }
 $('clearReview').onclick=()=>{clearReviewFilters();filterReviews()}
@@ -1385,8 +1396,9 @@ async function queueUpdate(change,focusId){
     const rec=local?.get(x.id),hint=advice.get(x.id)
     if(hint)row.append(el('p','modelRank','模型建议 '+hint.score+' · '+hint.why))
     if(rec){
+     if(Object.hasOwn(laneLabels,rec.lane))row.dataset.lane=rec.lane
      const score=rec.score.toLocaleString('zh-CN',{maximumFractionDigits:2})
-     row.append(el('p','localRank',['本地匹配 '+score,suggestionLabels[rec.suggestion],...rec.why].join(' · ')))
+     row.append(el('p','localRank',['本地匹配 '+score,laneLabels[row.dataset.lane]||suggestionLabels[rec.suggestion],...rec.why].join(' · ')))
     }
    }
    row.append(candidateDetails(x.id))

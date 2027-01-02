@@ -313,7 +313,41 @@ type reviewSummary struct {
 	Ratings candidateRatings `json:"ratings,omitempty"`
 }
 
+// Review lanes are display hints only. Never change eligibility or dispatch here.
+func reviewLane(q queueItem, version *shortlistVersion, f candidateFeatures, favorite bool) string {
+	if version != nil && version.Blocked {
+		switch version.Reason {
+		case belowQualityFloor:
+			return "replace"
+		case missingReference:
+			return "source"
+		default:
+			return "check"
+		}
+	}
+	if q.Height == 0 {
+		return "metadata"
+	}
+	if q.Suggestion == "archive" {
+		if favorite || q.Classic || q.Qualified {
+			return "replace"
+		}
+		if q.Height >= 720 && len(f.Ratings) == 0 {
+			return "metadata"
+		}
+		return "below"
+	}
+	if favorite || q.Classic || q.Qualified {
+		return "priority"
+	}
+	if len(f.Actors) == 0 && len(f.Genres) == 0 && len(f.Ratings) == 0 && strings.TrimSpace(f.Plot) == "" {
+		return "metadata"
+	}
+	return "normal"
+}
+
 type shortlistEntry struct {
+	Lane       string            `json:"lane,omitempty"`
 	Summary    *reviewSummary    `json:"summary,omitempty"`
 	Version    *shortlistVersion `json:"version,omitempty"`
 	ID         int64             `json:"id"`
@@ -361,6 +395,7 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string, private bool)
 	defer rows.Close()
 	review := map[string]int64{}
 	tiers := map[int64]string{}
+	lanes := map[int64]string{}
 
 	for rows.Next() {
 		var q queueItem
@@ -390,6 +425,7 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string, private bool)
 			}
 		}
 		if private {
+			lanes[q.ID] = reviewLane(q, matches[q.ID], features, cast[q.ID] != "")
 			summaries[q.ID] = &reviewSummary{Actors: features.Actors, Genres: features.Genres, Ratings: features.Ratings}
 		}
 		ratings[q.ID] = ratingTieBreak(features.Ratings)
@@ -430,7 +466,7 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string, private bool)
 		if ratings[id] != 0 {
 			row.Why = append(row.Why, "同分参考评分及评价人数")
 		}
-		result = append(result, shortlistEntry{Summary: summaries[id], ID: id, Score: row.Score, Why: row.Why, Suggestion: tiers[id], Version: matches[id]})
+		result = append(result, shortlistEntry{Lane: lanes[id], Summary: summaries[id], ID: id, Score: row.Score, Why: row.Why, Suggestion: tiers[id], Version: matches[id]})
 	}
 	priority := map[string]int{"approve": 2, "review": 1, "archive": 0}
 	sort.Slice(result, func(i, j int) bool {

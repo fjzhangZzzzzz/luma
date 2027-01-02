@@ -294,6 +294,14 @@ directory on a filesystem supporting hard links. Only Luma should write it.
 The loopback operator confirms the exact target and family visibility separately.
 Luma checks the decision again after copying and publishes the complete private
 copy without replacing a path. The staging original remains independent.
+The local review page groups pending candidates by the next decision. A blocked
+version takes precedence (missing source, replacement needed, or manual check).
+Without a block, unknown height needs more data. Favorite cast, classic and
+explicitly rating-qualified items get priority at eligible quality, or a
+replacement hint below it. Missing descriptive evidence can be filtered
+separately. Counts precede other filters. Groups never approve, archive or
+dispatch a candidate and raw provider scores never set the qualification flag.
+
 For newly confirmed imports, private shortlist ranking can use the original
 candidate's cast, genres and plot to fill missing fields when learning from
 ratings. This leaves library metadata unchanged. The link requires the same
