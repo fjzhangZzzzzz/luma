@@ -14,7 +14,8 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGETS = ("linux-amd64", "linux-arm64", "windows-amd64", "darwin-arm64", "darwin-amd64")
+PILOT_TARGETS = ("linux-amd64", "windows-amd64")
+TARGETS = PILOT_TARGETS + ("linux-arm64", "darwin-arm64", "darwin-amd64")
 
 
 def executable(target):
@@ -339,8 +340,8 @@ if __name__ == "__main__":
                          help="Seed the synthetic database with a different trusted native release")
     args = parser.parse_args()
     if args.action == "build":
-        build(args.out, list(dict.fromkeys(args.target or TARGETS)))
+        build(args.out, list(dict.fromkeys(args.target or PILOT_TARGETS)))
     elif args.action == "reproduce":
-        reproduce(list(dict.fromkeys(args.target or TARGETS)))
+        reproduce(list(dict.fromkeys(args.target or PILOT_TARGETS)))
     else:
         drill(args.out, args.from_release)
