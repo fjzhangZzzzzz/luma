@@ -58,6 +58,7 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 					return
 				}
 				var body struct {
+					NoAutoRetry  bool `json:"no_auto_retry"`
 					Refresh      bool
 					Path, Tool   string
 					URLs         []string
@@ -92,7 +93,7 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 					fmt.Fprint(w, `{"code":200,"data":{"total":0,"content":[]}}`)
 				case "/api/fs/add_offline_download":
 					writes.Add(1)
-					if lists.Load() != 1 || r.Header.Get("Authorization") != writeToken || len(body.URLs) != 1 || body.URLs[0] != link || body.Tool != "115 Open" || body.DeletePolicy != "delete_never" {
+					if !body.NoAutoRetry || lists.Load() != 1 || r.Header.Get("Authorization") != writeToken || len(body.URLs) != 1 || body.URLs[0] != link || body.Tool != "115 Open" || body.DeletePolicy != "delete_never" {
 						t.Error("unexpected offline submission")
 					}
 					switch tc.name {
