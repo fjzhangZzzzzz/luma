@@ -164,6 +164,9 @@ func (v dispatchRequest) matches(p planEntry) bool {
 // 重新验证已批准的计划，持久记录结果未知的状态后才发出唯一一次外部请求。
 // 进程重启也不得重放该条目。
 func reserveDispatch(db *sql.DB, v dispatchRequest, requestID string) int {
+	return reserveWithBudget(db, v, requestID, offlineBudget{}, 0)
+}
+func reserveWithBudget(db *sql.DB, v dispatchRequest, requestID string, budget offlineBudget, size int64) int {
 	tx, e := db.Begin()
 	if e != nil {
 		return 500
@@ -177,13 +180,17 @@ func reserveDispatch(db *sql.DB, v dispatchRequest, requestID string) int {
 		if !v.matches(p) {
 			continue
 		}
-		now := time.Now().UnixMilli()
+		at := time.Now()
+		now := at.UnixMilli()
 		res, e := tx.Exec("INSERT INTO dispatch_outbox(candidate,source_id,target,request_id,status,at) VALUES(?,?,?,?,'unknown',?) ON CONFLICT DO NOTHING", p.ID, p.SourceID, p.Target, requestID, now)
 		if e != nil {
 			return 500
 		}
 		if n, _ := res.RowsAffected(); n != 1 {
 			return 409
+		}
+		if code := budget.check(tx, p.ID, size, at); code != 0 {
+			return code
 		}
 		if _, e = tx.Exec("INSERT INTO candidate_events(candidate,action,status,at) VALUES(?,'dispatch-unknown','approved',?)", p.ID, now); e != nil || tx.Commit() != nil {
 			return 500

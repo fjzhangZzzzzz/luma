@@ -32,6 +32,7 @@ type receiver struct {
 	files      map[string]delivery
 	stage      *os.Root
 	busy       atomic.Bool
+	budget     offlineBudget
 	cloud      *previewSource
 	writeToken string
 }

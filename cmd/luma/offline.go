@@ -120,7 +120,7 @@ func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchR
 	req.Header.Set("Content-Type", "application/json")
 	req.GetBody = nil
 	// 同一内容不得换用其他候选项或来源 ID 重复提交。
-	if status := reserveDispatch(db, v, receipt); status != 0 {
+	if status := reserveWithBudget(db, v, receipt, x.budget, file.Bytes); status != 0 {
 		return status
 	}
 	var reply struct {
@@ -203,4 +203,54 @@ func (x *receiver) offlineStatus(w http.ResponseWriter, r *http.Request, db *sql
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"state": states[state], "progress": progress})
+}
+
+type offlineBudget struct{ tasks, bytes, parallel int64 }
+
+func (b offlineBudget) valid() bool {
+	return b == (offlineBudget{}) || min(b.tasks, b.bytes, b.parallel) > 0
+}
+
+// 在派发占位写入后、提交事务前核对本库的实际用量。受理时间可能跨日，
+// 日界以首次占位事件为准。尚无回执时无法确认字节数，当天暂停新增任务。
+func (b offlineBudget) check(tx *sql.Tx, id, size int64, at time.Time) int {
+	if b == (offlineBudget{}) {
+		return 0
+	}
+	if !b.valid() || size <= 0 {
+		return 422
+	}
+	start := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, at.Location()).UnixMilli()
+	rows, err := tx.Query(`SELECT coalesce((SELECT min(e.at) FROM candidate_events e WHERE e.candidate=d.candidate AND e.action='dispatch-unknown'),d.at),
+ coalesce(z.expected,0),d.status='unknown' OR NOT EXISTS(SELECT 1 FROM preview_decisions p WHERE p.candidate=d.candidate)
+ FROM dispatch_outbox d LEFT JOIN offline_sizes z USING(candidate)
+ WHERE d.request_id LIKE 'openlist115:%' AND d.candidate<>?`, id)
+	if err != nil {
+		return 500
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var when, n int64
+		var pending bool
+		if rows.Scan(&when, &n, &pending) != nil {
+			return 500
+		}
+		if pending {
+			b.parallel--
+		}
+		if when >= start {
+			b.tasks--
+			if n <= 0 || n > b.bytes {
+				return 429
+			}
+			b.bytes -= n
+		}
+	}
+	if rows.Err() != nil {
+		return 500
+	}
+	if b.tasks <= 0 || b.parallel <= 0 || size > b.bytes {
+		return 429
+	}
+	return 0
 }

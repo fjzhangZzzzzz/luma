@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestOpenListOfflineDispatch(t *testing.T) {
@@ -274,4 +275,56 @@ func TestOfflineHTTPSManifest(t *testing.T) {
 	check(strings.Replace(row, `"bytes":44810800,`, "", 1), false)
 	check(strings.Replace(row, `"bytes":`, `"infoHash":"0123456789abcdef0123456789abcdef01234567","bytes":`, 1), false)
 	check(strings.Replace(row, `"bytes":`, `"deliveredName":"wrong.webm","bytes":`, 1), false)
+}
+
+func TestOfflineDailyBudget(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "quota.sqlite")
+	db, _ := setupDispatch(t, file, "")
+	if _, err := db.Exec("UPDATE candidates SET status='approved'"); err != nil {
+		t.Fatal(err)
+	}
+	req := dispatchRequest{ID: 1, Confirm: true, dispatchPayload: dispatchPayload{SourceID: "opaque_1", Target: "TEST-1.mkv"}}
+	b := offlineBudget{2, 100, 1}
+	for _, tc := range []struct {
+		size   int64
+		status int
+	}{{0, 422}, {101, 429}, {60, 0}} {
+		if got := reserveWithBudget(db, req, "openlist115:test", b, tc.size); got != tc.status {
+			t.Fatal(got, tc)
+		}
+	}
+	now := time.Now()
+	check := func(limit offlineBudget, size int64, at time.Time, want int) {
+		t.Helper()
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if got := limit.check(tx, 2, size, at); got != want {
+			t.Fatalf("额度判断 %d 预期 %d", got, want)
+		}
+	}
+	check(offlineBudget{2, 100, 2}, 1, now, 429)
+	if !acceptDelivery(db, 1, "scope", "job", "file.mkv", 60) {
+		t.Fatal("受理")
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	db, err = openStore(file, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	check(b, 40, now, 429)
+	check(b, 40, now.AddDate(0, 0, 1), 429)
+	if _, err = db.Exec("INSERT INTO preview_decisions VALUES(1,'stage','keep',1)"); err != nil {
+		t.Fatal(err)
+	}
+	check(b, 40, now, 0)
+	check(b, 41, now, 429)
+	check(offlineBudget{1, 100, 1}, 1, now, 429)
+	check(b, 100, now.AddDate(0, 0, 1), 0)
 }
