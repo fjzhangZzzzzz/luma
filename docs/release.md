@@ -48,6 +48,11 @@ independently checks the SHA256SUMS entry, SQLite integrity, stable file IDs,
 shared favorites, ratings and resume positions. Device access, guest scopes
 and guest playback records must be absent immediately after restore and after
 reindexing. The original database and snapshot must remain byte-identical.
+The candidate executable also backs up a separate synthetic private library,
+restores it without feeds, checks that family indexing is refused, and
+reindexes it offline in private mode. Candidate metadata, actor preferences,
+wanted, skipped and cleared choices and preview feedback must survive.
+This private check uses the candidate only, including during upgrade drills.
 Run on each target OS to qualify that native executable.
 
 ## Upgrade from a previous release
@@ -141,6 +146,12 @@ Before switching, stop the old process. Use the original media root and relative
 paths to preserve IDs. For an offline local-only check run
 
     luma -index-only -local "/original/videos" -db "/private/recovered/library.sqlite"
+
+For a private database use the dedicated private root and mode instead.
+Keep the restored database separate from the live database and the snapshot.
+Offline indexing does not require a password, TLS key, feeds or model access.
+
+    luma -private-library -index-only -web-port 18198 -local "/original/.luma-private" -db "/private/recovered/library.sqlite"
 
 Retain the original recursive setting. After validation, change the database
 path in the local configuration or startup arguments to the recovered file.
