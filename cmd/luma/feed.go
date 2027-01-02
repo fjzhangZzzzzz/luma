@@ -140,7 +140,8 @@ type featureEvidence struct {
 	candidateFeatures
 }
 type storedFeatures struct {
-	PublisherTitle string `json:"publisherTitle,omitempty"`
+	PublisherSource string `json:"publisherSource,omitempty"`
+	PublisherTitle  string `json:"publisherTitle,omitempty"`
 	candidateFeatures
 	Evidence  []featureEvidence `json:"evidence,omitempty"`
 	Truncated bool              `json:"evidenceTruncated,omitempty"`

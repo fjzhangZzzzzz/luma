@@ -1721,7 +1721,7 @@ function candidateDetails(id){
   }
   if(data.publisherTitle){
    body.append(el('p','muted','发行方标题不同，作品身份待核。已暂停获取。'))
-   add('标题','Attackers',data.publisherTitle,true)
+   add('标题',data.publisherSource||'Attackers',data.publisherTitle,true)
   }
   for(const entry of data.evidence||[]){
    for(const [key,label] of [['actors','演员'],['genres','题材'],['plot','简介']]){

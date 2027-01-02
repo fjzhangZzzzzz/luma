@@ -169,7 +169,7 @@ func TestChartDirectoryRefresh(t *testing.T) {
 func TestPublisherCards(t *testing.T) {
 	const link = `<a href="https://attackers.net/works/detail/test123">2160p</a>`
 	const card = `<div class="c-card">` + link + link + `</div>`
-	data, err := parseListing([]byte(card+card), true)
+	data, err := parseListing([]byte(card+card), publisherReleases)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestPublisherCards(t *testing.T) {
 		t.Fatal("普通榜单不能套用发行方格式")
 	}
 	for _, bad := range []string{link, "<template>" + card + "</template>", `<div class="c-card">` + link + `<a href="https://attackers.net/works/detail/demo123"></a></div>`, `<div class="c-card"><a href="https://other.invalid/works/detail/test123"></a></div>`} {
-		if _, err := parseListing([]byte(bad), true); err == nil {
+		if _, err := parseListing([]byte(bad), publisherReleases); err == nil {
 			t.Fatal("接受了无效或冲突的卡片")
 		}
 	}
@@ -194,13 +194,43 @@ func TestPublisherTitles(t *testing.T) {
 		"另一编号 OTHER-234":           "TEST-123",
 		`冲突</p><p class="text">重复`: "TEST-123",
 	} {
-		data, err := parseListing([]byte(`<div class="c-card"><a href="https://attackers.net/works/detail/test123"><div class="hover__child"><p class="text">`+text+`</p></div></a><p class="name">其他字段</p></div>`), true)
+		data, err := parseListing([]byte(`<div class="c-card"><a href="https://attackers.net/works/detail/test123"><div class="hover__child"><p class="text">`+text+`</p></div></a><p class="name">其他字段</p></div>`), publisherReleases)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var rows []feedCandidate
 		if json.Unmarshal(data, &rows) != nil || len(rows) != 1 || rows[0].Title != want || rows[0].Height != 0 {
 			t.Fatal("标题或画质解析异常")
+		}
+	}
+}
+
+func TestPublisherBoundaries(t *testing.T) {
+	var sources []string
+	for endpoint := range publisherNames {
+		sources = append(sources, endpoint)
+	}
+	for budget := 0; budget <= 4; budget++ {
+		total := 0
+		for _, endpoint := range sources {
+			total += publisherQuota(sources, endpoint, budget)
+		}
+		if total != budget {
+			t.Fatal(total)
+		}
+	}
+	for _, endpoint := range sources {
+		origin := publisherOrigin(endpoint)
+		detail := origin + "/works/detail/test123"
+		if !publicPublisherPage(detail) || !publicPublisherPage(endpoint) || publicPublisherPage(origin+".invalid/works/detail/test123") || publicPublisherPage(origin+"/private") {
+			t.Fatal("代理范围异常")
+		}
+		card := []byte(`<div class="c-card"><a href="` + detail + `"></a></div>`)
+		for _, source := range sources {
+			_, err := parseListing(card, source)
+			if (err == nil) != (source == endpoint) {
+				t.Fatal("跨站作品关联异常")
+			}
 		}
 	}
 }

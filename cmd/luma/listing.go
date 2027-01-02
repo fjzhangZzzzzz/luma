@@ -26,7 +26,7 @@ func discoverListingDetails(ctx context.Context, db *sql.DB, endpoint string, li
 	var feed []byte
 	err := fetchDocument(ctx, endpoint, []string{"text/html"}, func(data []byte) error {
 		var err error
-		feed, err = parseListing(data, endpoint == publisherReleases)
+		feed, err = parseListing(data, endpoint)
 		if err != nil {
 			return err
 		}
@@ -36,8 +36,8 @@ func discoverListingDetails(ctx context.Context, db *sql.DB, endpoint string, li
 		// 列表中的评分缺少已核实的投票数，此处不得据此判定来源合格。
 		return importFeed(db, feed)
 	})
-	if err == nil && limit > 0 && endpoint == publisherReleases {
-		if e := enrichPublisher(ctx, db, feed, limit); e != nil {
+	if err == nil && limit > 0 && isPublisher(endpoint) {
+		if e := enrichPublisher(ctx, db, feed, limit, endpoint); e != nil {
 			if e == discoveryIssue("unavailable") {
 				return discoveryIssue("details")
 			}
@@ -92,13 +92,43 @@ func (c listingCard) candidate() (feedCandidate, bool) {
 // 忽略含链接、图片 URL、事件处理器或嵌入文档数据的属性。
 const publisherReleases = "https://attackers.net/works/list/release"
 
-var publisherDetail = regexp.MustCompile(`^https://attackers[.]net/works/detail/([a-zA-Z]{2,12})([0-9]{3,5})$`)
+var publisherNames = map[string]string{publisherReleases: "Attackers", "https://s1s1s1.com/works/list/release": "S1", "https://moodyz.com/works/list/release": "MOODYZ"}
 
-func listingJSON(data []byte) ([]byte, error) {
-	return parseListing(data, false)
+func isPublisher(endpoint string) bool { return publisherNames[endpoint] != "" }
+func publisherOrigin(endpoint string) string {
+	return strings.TrimSuffix(endpoint, "/works/list/release")
+}
+func publisherQuota(listing []string, endpoint string, total int) int {
+	if !isPublisher(endpoint) {
+		return 0
+	}
+	n, index := 0, 0
+	for _, address := range listing {
+		if isPublisher(address) {
+			if address == endpoint {
+				index = n
+			}
+			n++
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	if index < total%n {
+		return total/n + 1
+	}
+	return total / n
 }
 
-func parseListing(data []byte, publisher bool) ([]byte, error) {
+var publisherDetail = regexp.MustCompile(`^/works/detail/([a-zA-Z]{2,12})([0-9]{3,5})$`)
+
+func listingJSON(data []byte) ([]byte, error) {
+	return parseListing(data, "")
+}
+
+func parseListing(data []byte, endpoint string) ([]byte, error) {
+	publisher := isPublisher(endpoint)
+	origin := publisherOrigin(endpoint)
 	if len(data) > maxDiscoveryBytes || !utf8.Valid(data) {
 		return nil, errDiscovery
 	}
@@ -149,7 +179,11 @@ func parseListing(data []byte, publisher bool) ([]byte, error) {
 				if string(k) != "href" {
 					continue
 				}
-				m := publisherDetail.FindStringSubmatch(string(v))
+				path, ok := strings.CutPrefix(string(v), origin)
+				if !ok {
+					continue
+				}
+				m := publisherDetail.FindStringSubmatch(path)
 				if m == nil {
 					continue
 				}

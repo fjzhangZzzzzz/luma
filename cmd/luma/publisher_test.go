@@ -15,12 +15,12 @@ func TestPublisherDetailIdentity(t *testing.T) {
 	var item feedCandidate
 	item.Code = "TEST-123"
 	item.Title = "TEST-123 测试作品"
-	result, err := publisherFeatures([]byte(page), item)
+	result, err := publisherFeatures([]byte(page), item, publisherReleases)
 	if err != nil || len(result.Actors) != 1 || result.Actors[0] != "甲" || len(result.Genres) != 1 || result.Plot != "甲 乙" {
 		t.Fatal("解析或范围异常")
 	}
 	for _, bad := range []string{page + page, strings.Replace(page, "TEST123", "TEST124", 1), strings.Replace(page, "测试作品", "不同标题", 1), strings.Replace(page, "甲<br>乙", "https://example.invalid", 1)} {
-		if _, err := publisherFeatures([]byte(bad), item); err == nil {
+		if _, err := publisherFeatures([]byte(bad), item, publisherReleases); err == nil {
 			t.Fatal("不应接受资料")
 		}
 	}
@@ -34,7 +34,7 @@ func TestPublisherIdentityBlocksPlan(t *testing.T) {
 	if _, err := db.Exec("UPDATE candidates SET title=?,status='pending' WHERE code=?", item.Title, item.Code); err != nil {
 		t.Fatal(err)
 	}
-	if err := recordTitleMismatch(db, item, titleMismatch{"另一标题"}); err != nil {
+	if err := recordTitleMismatch(db, item, titleMismatch{"另一标题", "Attackers"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("DROP TABLE IF EXISTS temp.plan_versions"); err != nil {
