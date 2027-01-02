@@ -484,7 +484,7 @@ func main() {
 	var privateSource *previewSource
 	if *privateBase != "" {
 		privateSource = &previewSource{base: *privateBase, dir: *dir, token: os.Getenv("LUMA_PRIVATE_OPENLIST_TOKEN")}
-		if !*privateLibrary || *base != "" || *remoteRecursive || !privateSource.valid(*stageBase, *stageDir) || *indexOnly || *limit != 0 {
+		if !*privateLibrary || *base != "" || !privateSource.valid(*stageBase, *stageDir) || *indexOnly || *limit != 0 {
 			log.Fatal("Private OpenList requires private mode, a dedicated read-only directory, and no startup translations")
 		}
 	}
@@ -647,8 +647,8 @@ func main() {
 	if *webPort < 1024 || *webPort > 65535 || *webPort == 18097 {
 		log.Fatal("Invalid web port")
 	}
-	if *remoteRecursive && *base == "" {
-		log.Fatal("-openlist-recursive requires -openlist")
+	if *remoteRecursive && *base == "" && privateSource == nil {
+		log.Fatal("-openlist-recursive requires -openlist or -private-openlist")
 	}
 	if *recursive && *folder == "" {
 		log.Fatal("-recursive requires -local")
@@ -717,7 +717,7 @@ func main() {
 		}
 	}
 	if privateSource != nil {
-		more, e := privateSource.libraryItems()
+		more, e := privateSource.libraryItems(*remoteRecursive)
 		if e != nil {
 			log.Fatal("Private cloud directory unavailable")
 		}
@@ -866,7 +866,7 @@ func main() {
 			if *localRescan {
 				next, err = local(localRoot, *recursive)
 				if err == nil && privateSource != nil {
-					more, e := privateSource.libraryItems()
+					more, e := privateSource.libraryItems(*remoteRecursive)
 					if e != nil || len(more) == 0 {
 						return false
 					}

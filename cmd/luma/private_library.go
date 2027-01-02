@@ -136,8 +136,11 @@ func privateWeb(next http.Handler, addr, password string) (http.Handler, error) 
 	}), nil
 }
 
-// Only the selected directory is indexed. Signed streams stay in memory.
-func (s *previewSource) libraryItems() ([]item, error) {
+// Nested folders require explicit opt-in. Signed streams stay in memory.
+func (s *previewSource) libraryItems(recursive bool) ([]item, error) {
+	if recursive {
+		return remoteTree(s.base, s.dir, s.token)
+	}
 	rows, err := remote(s.base, s.dir, s.token)
 	if err != nil {
 		return nil, err

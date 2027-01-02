@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -111,9 +112,43 @@ func TestPrivateCloudFlatListing(t *testing.T) {
 	if !source.valid("", "") || source.valid(srv.URL, "/personal/staging") {
 		t.Fatal("directory boundary")
 	}
-	rows, err := source.libraryItems()
+	rows, err := source.libraryItems(false)
 	if err != nil || len(rows) != 1 || rows[0].Name != "clip.mp4" || rows[0].Source != "OpenList" {
 		t.Fatal("expected single flat video")
+	}
+}
+
+func TestPrivateRecursiveRefresh(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q struct{ Path string }
+		if json.NewDecoder(r.Body).Decode(&q) != nil || r.Header.Get("Authorization") != "reader" {
+			w.WriteHeader(403)
+			return
+		}
+		switch q.Path {
+		case "/personal":
+			w.Write([]byte(`{"code":200,"data":{"total":2,"content":[{"name":"clip.mp4","sign":"a"},{"name":"album","is_dir":true}]}}`))
+		case "/personal/album":
+			w.Write([]byte(`{"code":200,"data":{"total":1,"content":[{"name":"clip.mp4","sign":"b"}]}}`))
+		case "/failed":
+			w.Write([]byte(`{"code":200,"data":{"total":2,"content":[{"name":"clip.mp4","sign":"a"},{"name":"missing","is_dir":true}]}}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	source := previewSource{base: srv.URL, dir: "/personal", token: "reader"}
+	flat, err := source.libraryItems(false)
+	if err != nil || len(flat) != 1 {
+		t.Fatal("flat")
+	}
+	tree, err := source.libraryItems(true)
+	if err != nil || len(tree) != 2 || tree[0].ID != flat[0].ID || tree[0].ID == tree[1].ID {
+		t.Fatal("identity")
+	}
+	source.dir = "/failed"
+	if partial, err := source.libraryItems(true); err == nil || len(partial) > 0 {
+		t.Fatal("partial refresh")
 	}
 }
 
