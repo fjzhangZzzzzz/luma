@@ -22,7 +22,7 @@ type audioTrack struct {
 	Layout string `json:"layout,omitempty"`
 }
 
-// Only accept machine-generated framecrc fields, never input tags or diagnostics.
+// 仅接受程序生成的 framecrc 字段，忽略输入标签和诊断信息。
 var audioField = regexp.MustCompile(`^#(media_type|codec_id|channel_layout_name) +([0-9]{1,2}): +([A-Za-z0-9_.()+-]{1,40})$`)
 
 func parseAudioTracks(data string) []audioTrack {

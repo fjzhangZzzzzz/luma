@@ -77,7 +77,7 @@ func TestTranscode(t *testing.T) {
 	if do(ctx, "ok").Code != 429 {
 		t.Fatal("missing concurrency limit")
 	}
-	// Issue the replacement before the previous child has exited.
+	// 在前一个子进程退出前发起替换请求。
 	stop := time.AfterFunc(50*time.Millisecond, cancel)
 	defer stop.Stop()
 	w := do(t.Context(), "ok")
@@ -191,7 +191,7 @@ func TestTranscodeReal(t *testing.T) {
 			if w.first == 0 || bytes.Count(w.Body.Bytes(), []byte("moof")) < 4 {
 				t.Fatal("expected short media fragments")
 			}
-			// Read packet timestamps with the same binary, without an ffprobe dependency.
+			// 用同一个可执行文件读取数据包时间戳，无需依赖 ffprobe。
 			probe := exec.CommandContext(ctx, binary, "-v", "error", "-i", "pipe:0", "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-f", "framecrc", "pipe:1")
 			probe.Stdin = bytes.NewReader(w.Body.Bytes())
 			packets, e := probe.Output()

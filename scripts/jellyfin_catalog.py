@@ -23,8 +23,8 @@ ART = "/config/metadata"
 MAX_IMAGE = 8 << 20
 MAX_CATALOG = 16 << 20
 
-# Exact path prefixes and media kinds. Check the relative components before
-# projecting any other metadata. Only selected IDs reach the cast/image queries.
+# 精确匹配路径前缀和媒体类型。提取其他资料前先检查相对路径的各组成部分。
+# 仅用已选标识查询演员和图片。
 SELECT = """
 SELECT Id, Path, Name, SeriesId, SeriesName, IndexNumber, ParentIndexNumber,
        ProductionYear, Genres, Overview
@@ -63,7 +63,7 @@ def valid_media(path):
 
 
 def image_bytes(root, rel):
-    # Reject symlinks, junctions and special files throughout the offline tree.
+    # 离线目录树中禁止符号链接、目录联接和特殊文件。
     path = root
     try:
         for part in rel.split("/"):
@@ -111,7 +111,7 @@ def artwork(db, owners, key, metadata, previous, stage):
                     os.link(previous / name, stage / name)
                     continue
                 except OSError:
-                    pass  # Separate filesystems or no hard-link support.
+                    pass  # 文件系统不同或不支持硬链接。
             (stage / name).write_bytes(data)
 
 

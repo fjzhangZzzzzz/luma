@@ -12,13 +12,13 @@ import (
 	"time"
 )
 
-// FFmpeg may inspect the end of a remote container and then reopen its
-// beginning several times. Keep the original reader within one transcode.
-// No bytes are fetched until a request needs them.
+// FFmpeg 可能先探测远程媒体容器的末尾，再多次重新打开开头部分。
+// 在同一次转码中保留原始读取器。
+// 等请求实际需要数据时再读取。
 const prefixLimit = 8 << 20
 
-// Count one outcome per STRM loopback request. Never retain a URL, Range,
-// object size or media identifier in the startup diagnostics.
+// 每个 STRM 回环请求只统计一次结果。启动诊断中不得保留 URL、
+// Range、对象大小或媒体标识。
 type prefixStats struct {
 	hit, cold, busy, outside, disabled, other atomic.Int64
 }
@@ -132,7 +132,7 @@ func (p *startupPrefix) serve(w http.ResponseWriter, r *http.Request, open http.
 	return true
 }
 
-// Only the STRM handler can transfer ownership of its validated response.
+// 只有 STRM 处理器可以移交其已验证响应的所有权。
 type prefixResponse struct {
 	http.ResponseWriter
 	p       *startupPrefix
@@ -153,7 +153,7 @@ func (p *startupPrefix) fill(minimum, end int) error {
 	if len(p.data) >= minimum {
 		return nil
 	}
-	// Bound stalled reads after the demuxer has disconnected.
+	// 解复用器断开连接后，限制读取阻塞的时间。
 	deadline := time.AfterFunc(30*time.Second, p.cancel)
 	defer deadline.Stop()
 	for len(p.data) < minimum {
@@ -179,7 +179,7 @@ func (p *startupPrefix) copy(w http.ResponseWriter, r *http.Request, pos int) {
 			break
 		}
 		end := min(pos+32768, limit)
-		// Send available bytes immediately, even if the next upstream packet stalls.
+		// 立即发送已有字节，避免后续上游数据包延迟造成阻塞。
 		if err := p.fill(pos+1, end); err != nil {
 			p.closeLocked()
 			return

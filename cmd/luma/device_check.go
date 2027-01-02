@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// Validate staged files with the actual listener checks. No bind, pairing,
-// database initialization or network access is needed for this command.
+// 用实际监听器的检查规则验证暂存文件。此命令无需绑定端口、
+// 配对设备、初始化数据库或访问网络。
 func checkDeviceTLS(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("check-device-tls", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)

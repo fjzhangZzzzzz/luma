@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// Only the canonical v1 hash survives parsing. Never visit tracker or display URLs.
+// 解析后只保留规范化的 v1 哈希值。禁止访问 tracker 或展示用 URL。
 var infoHashPattern = regexp.MustCompile("^[0-9a-f]{40}$")
 
 func magnetHash(raw string) string {
@@ -82,7 +82,7 @@ func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchR
 	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 	defer cancel()
 	s := x.cloud
-	// Check all directory entries, including folders and incomplete videos.
+	// 检查目录中的所有条目，包括文件夹和未完成的视频。
 	names := map[string]bool{}
 	if _, err := remoteListing(ctx, s.base, s.dir, s.token, nil, true, names); err != nil {
 		return 502
@@ -103,7 +103,7 @@ func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchR
 	req.Header.Set("Authorization", x.writeToken)
 	req.Header.Set("Content-Type", "application/json")
 	req.GetBody = nil
-	// Same content cannot be submitted again under another candidate or source ID.
+	// 同一内容不得换用其他候选项或来源 ID 重复提交。
 	if status := reserveDispatch(db, v, receipt); status != 0 {
 		return status
 	}
@@ -114,7 +114,7 @@ func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchR
 	if !offlineResponse(req, &reply) || reply.Code != 200 || len(reply.Data.Tasks) != 1 || !taskIDPattern.MatchString(reply.Data.Tasks[0].ID) {
 		return 502
 	}
-	// OpenList queued the job. Only a later staged listing can enable playback.
+	// OpenList 已将任务加入队列。须等后续暂存区清单确认后才能播放。
 	if !acceptWithReceipt(db, v.ID, x.cloud.scope(), reply.Data.Tasks[0].ID, file.filename) {
 		return 502
 	}
@@ -141,8 +141,8 @@ func (s *previewSource) scope() string {
 	return identify("offline", s.base, s.dir)
 }
 
-// Only ask for a task created by this installation, never the account queue.
-// Return no provider paths, raw status, names, task IDs or provider errors.
+// 只查询本实例创建的任务，禁止查询整个账户的队列。
+// 不得返回服务商路径、原始状态、名称、任务 ID 或服务商错误。
 func (x *receiver) offlineStatus(w http.ResponseWriter, r *http.Request, db *sql.DB) {
 	w.Header().Set("Cache-Control", "no-store")
 	if x.cloud == nil || !localAdminRequest(r) || r.Method != "GET" {
@@ -178,7 +178,7 @@ func (x *receiver) offlineStatus(w http.ResponseWriter, r *http.Request, db *sql
 		w.WriteHeader(502)
 		return
 	}
-	// OpenList v4.2.10 uses tache v0.2.2.
+	// OpenList v4.2.10 使用 tache v0.2.2。
 	states := [...]string{"pending", "running", "succeeded", "canceling", "canceled", "retrying", "failing", "failed", "retrying", "retrying"}
 	state, progress := *reply.Data.State, *reply.Data.Progress
 	if state < 0 || state >= len(states) || progress < 0 || progress > 100 {

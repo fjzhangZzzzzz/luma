@@ -58,7 +58,7 @@ func applyCatalog(items []item, root string, private bool) error {
 	if dec.Decode(&rows) != nil || rows == nil || dec.Decode(new(any)) != io.EOF {
 		return invalidCatalog
 	}
-	// Validate the full snapshot before changing any item. Unmatched rows are inert.
+	// 修改任何条目前先验证完整快照。未匹配的行不产生影响。
 	byID := make(map[string]catalogRow, len(rows))
 	years := make(map[string]string)
 	for _, row := range rows {
@@ -97,7 +97,7 @@ func applyCatalog(items []item, root string, private bool) error {
 		}
 		m := &x.details
 		if private {
-			// A sidecar describes an existing file, never an approval or acquisition.
+			// 伴随文件只描述已有文件，不能作为批准或获取记录。
 			m.PrivateRatings = row.Ratings
 		}
 		m.movieKeys = row.MovieKeys

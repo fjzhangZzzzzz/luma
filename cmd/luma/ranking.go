@@ -67,8 +67,8 @@ func storyTokens(plot string) []string {
 	return out
 }
 
-// Build normalized binary TF-IDF vectors once, lazily on the first explicit
-// story vote. Each refresh sums voted vectors instead of comparing all pairs.
+// 首次收到明确的剧情评价时，才一次性构建归一化的二值 TF-IDF 向量。
+// 每次刷新只对已评价的向量求和，无需逐对比较。
 func storyVectors(items []item) [][]storyTerm {
 	docs := make([][]storyTerm, len(items))
 	freq := map[string]int{}
@@ -101,8 +101,8 @@ func rankLibrary(items []item) func(map[string]state) []recommendation {
 	return scoreLibrary(items, nil)
 }
 
-// Review scores include neutral and negative evidence, without changing the
-// positive-only recommendations served to playback clients.
+// 审核评分会考虑中性和负面反馈，
+// 播放客户端的推荐仍只采用正面反馈。
 func scoreLibrary(items []item, review map[string]int64) func(map[string]state) []recommendation {
 	vectors := sync.OnceValue(func() [][]storyTerm { return storyVectors(items) })
 	features := make([][]rankFeature, len(items))
@@ -321,7 +321,7 @@ type reviewSummary struct {
 	Ratings candidateRatings `json:"ratings,omitempty"`
 }
 
-// Review lanes are display hints only. Never change eligibility or dispatch here.
+// 审核分栏仅用于展示，此处不得改变资格或派发状态。
 func reviewLane(q queueItem, version *shortlistVersion, f candidateFeatures, favorite bool) string {
 	if version != nil && version.Blocked {
 		switch version.Reason {
@@ -532,7 +532,7 @@ func rankShortlist(db *sql.DB, items []item, favorites []string, private bool, c
 	return result, nil
 }
 
-// Only mutate a private ranking copy. Never publish review metadata to the library.
+// 只修改私有排名副本，不得将审核元数据发布到媒体库。
 func fillImportEvidence(tx *sql.Tx, items []item, poster func(*item, string, int64, int64)) error {
 	rows, err := tx.Query(`SELECT i.media_id,i.bytes,i.modified,c.code,coalesce(f.features,'{}') FROM import_evidence i
  LEFT JOIN candidate_features f ON f.candidate=i.candidate

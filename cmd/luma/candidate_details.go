@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// This handler is mounted only on the local review UI, never on paired
-// devices or the remote Web listener. Reading details never contacts a model.
+// 只在本地审核界面挂载此处理器，已配对设备和远程 Web 监听器均不可用。
+// 读取详情时不会调用模型。
 func candidateDetails(db *sql.DB, next http.Handler, endpoint, model, key string, quota int) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", next)

@@ -42,7 +42,7 @@ func runBackupCommand(args []string) error {
 	if _, err = os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("output must be a new directory")
 	}
-	// Only publish validated data, and never open a snapshot for writing.
+	// 只发布通过验证的数据，禁止以写入模式打开快照。
 	stage, err := os.MkdirTemp(filepath.Dir(dst), ".luma-prepare-")
 	if err != nil {
 		return err
@@ -63,8 +63,8 @@ func runBackupCommand(args []string) error {
 	if err = checkSnapshot(dbPath, restore); err != nil {
 		return err
 	}
-	// Mkdir reserves the final destination without replacing an existing
-	// directory, including an empty one created during the snapshot.
+	// 用 Mkdir 占用最终目标路径，不覆盖任何已有目录，
+	// 即使是生成快照期间创建的空目录也要保留。
 	if err = os.Mkdir(dst, 0700); err != nil {
 		return err
 	}
@@ -109,7 +109,7 @@ func vacuumSnapshot(src, dst string) error {
 	if _, err = db.Exec("PRAGMA busy_timeout=5000"); err != nil {
 		return err
 	}
-	// SQLite reads a single committed view including WAL frames.
+	// SQLite 读取同一个已提交视图，其中包括 WAL 帧。
 	_, err = db.Exec("VACUUM INTO ?", dst)
 	return err
 }
@@ -192,8 +192,8 @@ func checkSnapshot(path string, restore bool) error {
 		return err
 	}
 	defer tx.Rollback()
-	// trusted_schema does not stop ordinary SQL triggers from modifying
-	// owner feedback during the deletes. Only allow the trigger created by Luma.
+	// trusted_schema 无法阻止普通 SQL 触发器在删除期间修改所有者反馈。
+	// 只允许 Luma 创建的触发器。
 	var unexpected bool
 	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND sql IS NOT ?)", "CREATE TRIGGER "+removeDeviceScope).Scan(&unexpected); err != nil {
 		return err
@@ -203,8 +203,8 @@ func checkSnapshot(path string, restore bool) error {
 	}
 	var cleared []string
 	for _, table := range []string{"guest_state", "device_scopes", "linked_devices", "paired_device"} {
-		// SQLite resolves identifiers case-insensitively. Reject views and
-		// virtual tables rather than assuming the device state is absent.
+		// SQLite 解析标识符时不区分大小写。遇到视图或虚拟表时应拒绝操作，
+		// 不能假定设备状态不存在。
 		var kind string
 		err = tx.QueryRow("SELECT type FROM pragma_table_list WHERE schema='main' AND name=? COLLATE NOCASE", table).Scan(&kind)
 		if err == sql.ErrNoRows {

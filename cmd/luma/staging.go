@@ -32,7 +32,7 @@ func (s *previewSource) valid(base, dir string) bool {
 	return true
 }
 
-// Snapshots are request-scoped. Signed playback links never enter SQLite or JSON.
+// 快照只在本次请求内有效。签名播放链接不得写入 SQLite 或 JSON。
 func (s *previewSource) snapshot(ctx context.Context, db *sql.DB, candidate int64, observe ...func(string, string, int64)) (map[string]item, error) {
 	if s == nil || s.root != nil {
 		return nil, nil
@@ -56,8 +56,8 @@ func (s *previewSource) snapshot(ctx context.Context, db *sql.DB, candidate int6
 	if len(dirs) == 0 {
 		return result, nil
 	}
-	// Some 115 tasks deliver a single file inside a directory bearing the same name.
-	// Inspect only a matching accepted receipt, never other cloud folders.
+	// 有些 115 任务会把单个文件放在同名目录中交付。
+	// 只检查匹配且已接受的回执，不遍历其他云端文件夹。
 	rows, err := db.QueryContext(ctx, `SELECT o.filename FROM offline_receipts o JOIN dispatch_outbox d USING(candidate)
  JOIN candidates c ON c.id=o.candidate WHERE o.scope=? AND d.status='accepted' AND c.status='approved'
  AND (?=0 OR o.candidate=?) AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=o.candidate AND e.action='staged-import')`, s.scope(), candidate, candidate)
@@ -149,7 +149,7 @@ func stagingID(root *os.Root, name string) (string, bool) {
 	return id, st != nil
 }
 
-// Only installed on the loopback Web listener, after device and TLS handlers split.
+// 分离设备和 TLS 处理器后，仅在回环 Web 监听器上安装。
 func registerStaging(mux *http.ServeMux, db *sql.DB, source *previewSource) {
 	mux.HandleFunc("POST /api/v1/staging/decision", decidePreview(db, source))
 	mux.HandleFunc("GET /api/v1/staging/{candidate}/{media}", func(w http.ResponseWriter, r *http.Request) {

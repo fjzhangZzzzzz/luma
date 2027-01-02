@@ -42,7 +42,7 @@ func syndicationCandidate(title string, features candidateFeatures) (feedCandida
 	return v, features.valid()
 }
 
-// Read only direct text children of RSS items or Atom entries.
+// 只读取 RSS 条目或 Atom 条目下的直接文本子节点。
 func syndicationJSON(data []byte) ([]byte, error) {
 	if len(data) > maxDiscoveryBytes || !utf8.Valid(data) {
 		return nil, errDiscovery

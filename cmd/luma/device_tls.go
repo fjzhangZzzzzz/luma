@@ -17,8 +17,8 @@ func privateDeviceIP(ip netip.Addr) bool {
 	return ip.IsPrivate() && ip.IsGlobalUnicast() && !ip.Is4In6() && ip.Zone() == ""
 }
 
-// Keep the LAN listener separate from the browser. Its only downstream
-// handler is pairing.device, which still authenticates every linked request.
+// 局域网监听器与浏览器入口分离。唯一的下游处理器是 pairing.device，
+// 它仍会逐次验证已配对设备的请求。
 func deviceTLS(backend http.Handler, addr, allowed, certFile, keyFile string) (*http.Server, error) {
 	return deviceServer(backend, addr, "", allowed, certFile, keyFile)
 }
@@ -55,7 +55,7 @@ func deviceServer(backend http.Handler, addr, plainAddr, allowed, certFile, keyF
 		if e != nil || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) || leaf.VerifyHostname(bind.Addr().String()) != nil {
 			return nil, invalid
 		}
-		// Match the Android pinned-leaf verifier before accepting a listener.
+		// 启用监听前，按 Android 端固定叶证书的规则进行验证。
 		if len(leaf.ExtKeyUsage)+len(leaf.UnknownExtKeyUsage) > 0 &&
 			!slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) &&
 			!slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny) {
@@ -70,7 +70,7 @@ func deviceServer(backend http.Handler, addr, plainAddr, allowed, certFile, keyF
 	srv := &http.Server{
 		Addr: addr, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10,
 		TLSConfig: config,
-		// StateNew runs before the TLS handshake, including on keep-alive servers.
+		// 即使服务器启用了长连接，StateNew 也在 TLS 握手前触发。
 		ConnState: func(c net.Conn, state http.ConnState) {
 			if state == http.StateNew && !permitted(c.RemoteAddr().String()) {
 				c.Close()

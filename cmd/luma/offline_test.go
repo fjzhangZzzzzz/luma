@@ -139,7 +139,7 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 			}
 			post(digest, 409)
 			wantLists := int32(1)
-			// A preflight collision makes no reservation. A fresh confirmation rechecks the directory.
+			// 预检发现冲突时不占用名额。再次确认时会重新检查目录。
 			if tc.name == "existing" {
 				wantLists = 2
 			}

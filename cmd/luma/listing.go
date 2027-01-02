@@ -27,7 +27,7 @@ func discoverListing(ctx context.Context, db *sql.DB, endpoint string) error {
 		if err = initQueue(db); err != nil {
 			return err
 		}
-		// Listing scores lack verified vote counts. Never qualify a source here.
+		// 列表中的评分缺少已核实的投票数，此处不得据此判定来源合格。
 		return importFeed(db, feed)
 	})
 }
@@ -63,7 +63,7 @@ func (c listingCard) candidate() (feedCandidate, bool) {
 	if !ok || v.Code != code {
 		return empty, false
 	}
-	// A listing is not a version inventory. Never infer quality from promotional text.
+	// 列表无法反映完整的版本清单，不得从宣传文案推断质量。
 	v.Height = 0
 	score := c.value("score")
 	if m := listingScore.FindStringSubmatch(score); m != nil && strings.HasPrefix(score, "(") == strings.HasSuffix(score, ")") {
@@ -73,8 +73,8 @@ func (c listingCard) candidate() (feedCandidate, bool) {
 	return v, true
 }
 
-// Tokenize an inert page. Read only explicit card fields, never attributes
-// containing links, image URLs, event handlers or embedded document data.
+// 只对页面做词法分析，不执行页面内容。仅读取卡片明确提供的字段，
+// 忽略含链接、图片 URL、事件处理器或嵌入文档数据的属性。
 func listingJSON(data []byte) ([]byte, error) {
 	if len(data) > maxDiscoveryBytes || !utf8.Valid(data) {
 		return nil, errDiscovery

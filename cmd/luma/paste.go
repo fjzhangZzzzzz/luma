@@ -82,8 +82,8 @@ func planListing(tx *sql.Tx, text string) (pastePlan, error) {
 }
 
 func bindPreview(text string, plan pastePlan) (pastePlan, error) {
-	// Bind the review to the exact input and currently eligible rows, without
-	// saving pasted text or allocating server-side preview sessions.
+	// 将审核绑定到本次确切输入和当前符合条件的行，
+	// 不保存粘贴的文本，也不在服务端分配预览会话。
 	payload, err := json.Marshal([]any{text, plan})
 	if err != nil {
 		return plan, err

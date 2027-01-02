@@ -49,7 +49,7 @@ func registerPreviewTaste(mux *http.ServeMux, db *sql.DB) {
 	})
 }
 
-// Learn once per candidate. A linked owner's explicit feedback takes precedence.
+// 每个候选项只学习一次。优先采用已关联所有者的明确反馈。
 func applyPreviewTaste(db *sql.DB, items *[]item, states map[string]state) error {
 	rows, err := db.Query(`SELECT t.candidate,t.rating,t.reason,f.features,coalesce(i.media_id,''),d.target
  FROM preview_taste t JOIN candidate_features f ON f.candidate=t.candidate

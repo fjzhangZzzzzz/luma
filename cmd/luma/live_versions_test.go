@@ -98,7 +98,7 @@ func TestLiveVersions(t *testing.T) {
 		}
 		blocked()
 	}
-	// A slow provider must not keep stale versions available or pin SQLite.
+	// 服务商响应缓慢时，过期版本不能继续可用，也不能一直占用 SQLite 连接。
 	fetch("/first")
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()

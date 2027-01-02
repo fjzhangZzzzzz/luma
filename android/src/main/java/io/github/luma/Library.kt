@@ -369,7 +369,7 @@ class Library : Activity() {
         note.text = "Luma · 正在连接"
         work {
             if (ticket != epoch) return@work
-            // Queue the origin change behind all pending requests for the previous server.
+            // 旧服务器的待处理请求完成后再切换来源。
             token = ""
             server = endpoint
             val response = JSONObject(request("/api/v1/pair"))
@@ -434,7 +434,7 @@ class Library : Activity() {
         syncProgress = null
         val ticket = ++epoch
         note.text = "Luma · 媒体库"
-        // Keep the last pairing frame protected until the library has drawn.
+        // 直到媒体库绘制完成才解除最后一帧配对画面的保护。
         note.postOnAnimation {
             note.postOnAnimation {
                 if (ticket == epoch && !isDestroyed) window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
@@ -468,7 +468,7 @@ class Library : Activity() {
                 MediaVersion(id, workId, titleOf(item), item.optString("name"), item.optString("source"),
                     (position * 1000).toLong().coerceAtLeast(0))
             })
-            // Only the serial worker reads or changes this profile.
+            // 仅串行工作线程可读写此配置。
             val profile = items.map { item ->
                 val id = item.getString("id")
                 val state = states.getJSONObject(id)
@@ -504,7 +504,7 @@ class Library : Activity() {
                     imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
                 }
                 val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                // Keep the last title's reason editable after a vote removes it from this filter.
+                // 评价使作品移出当前筛选结果后，仍允许修改上一部作品的评价原因。
                 val followUp = Button(this).apply {
                     visibility = View.GONE
                     isAllCaps = false
@@ -848,8 +848,8 @@ class Library : Activity() {
         val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(android.content.Intent.CATEGORY_OPENABLE)
             .putExtra(android.content.Intent.EXTRA_LOCAL_ONLY, true)
-            .setType("*/*") // Providers often report SRT as application/octet-stream.
-        // Some TV images resolve OPEN_DOCUMENT to a system placeholder.
+            .setType("*/*") // 文件提供方常将 SRT 标记为 application/octet-stream。
+        // 部分电视固件会将 OPEN_DOCUMENT 指向系统占位程序。
         if (intent.resolveActivity(packageManager)?.packageName == "com.android.tv.frameworkpackagestubs") {
             Toast.makeText(this, "此电视没有可用的文件选择器，请选择内嵌字幕", Toast.LENGTH_LONG).show()
             return

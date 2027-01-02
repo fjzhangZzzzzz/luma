@@ -57,8 +57,8 @@ def build(out, targets):
 
 
 def server_sources():
-    # Only copy tracked server inputs. Never copy .git, the output tree, local
-    # configuration, or unrelated working files into the build directories.
+    # 仅复制已纳入版本管理的服务端构建输入。禁止将 .git、输出目录、
+    # 本机配置或无关工作文件复制到构建目录。
     files = subprocess.check_output(
         ["git", "ls-files", "-z", "--", "go.mod", "go.sum", "LICENSE",
          "scripts/release.py", "scripts/notices.py", "scripts/exporter.go",
@@ -104,8 +104,8 @@ def reproduce(targets):
                 path = root / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(content)
-            # Share only the offline module cache. A different GOCACHE and
-            # process prevent the second run from reusing compiled packages.
+            # 仅共享离线模块缓存。使用独立的 GOCACHE 和进程，
+            # 避免第二次构建复用已编译的包。
             env = dict(os.environ, GOCACHE=str(root / "cache"), GOPROXY="off",
                        GOTOOLCHAIN="local", GONOPROXY="none", GOCACHEPROG="", PYTHONUTF8="1")
             options = [arg for target in targets for arg in ("--target", target)]
@@ -152,8 +152,8 @@ def setup_index(binary, media, db):
     return stable_id
 
 
-# Inspect without modifying the result of the native restore command.
-# A legacy snapshot may contain only a subset of these tables.
+# 只检查原生恢复命令的结果，不做修改。
+# 旧快照可能只包含其中部分表。
 PAIRING_TABLES = ("guest_state", "device_scopes", "linked_devices", "paired_device")
 
 
@@ -303,7 +303,7 @@ def drill(out, previous=None):
             "<movie><title>Example</title><year>2024</year>"
             "<plot>A synthetic story about an orbital rescue.</plot></movie>", encoding="utf8")
         if previous is not None:
-            # Only this step uses the old executable. It need not support setup or recovery.
+            # 只有此步骤使用旧版程序，它无需支持初始化或恢复。
             run_native(initial, base, "-index-only", "-local", media, "-db", original)
             stable_id = indexed_id(original)
         else:
@@ -316,7 +316,7 @@ def drill(out, previous=None):
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_favorites'"
             ).fetchone() is not None
             if has_work:
-                # A missing shared favorite must not pass through fallback to the file flag.
+                # 共享收藏缺失时，不得因回退到文件标记而误判通过。
                 src.execute("UPDATE media SET favorite=0")
                 src.execute("UPDATE work_favorites SET favorite=1")
             src.execute("CREATE TABLE IF NOT EXISTS linked_devices("
@@ -333,7 +333,7 @@ def drill(out, previous=None):
                         "rating TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT '',"
                         "position REAL NOT NULL DEFAULT 0,duration REAL NOT NULL DEFAULT 0,"
                         "updated INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(device,id))")
-            # Device 2 has a guest grant. Device 99 simulates stale orphan data.
+            # 设备 2 有访客授权。设备 99 模拟残留的孤立数据。
             for device in (2, 99):
                 src.execute("INSERT INTO device_scopes(device,ids) VALUES(?,?)",
                             (device, json.dumps([stable_id])))

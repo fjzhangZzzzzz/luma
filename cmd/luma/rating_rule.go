@@ -47,8 +47,8 @@ func (r *ratingRules) Set(value string) error {
 	return nil
 }
 
-// Used for new feed evidence and explicit rechecks of stored ratings.
-// Approval, dispatch and file selection remain separate operations.
+// 用于处理订阅源新增的评分依据，以及显式复查已存评分的请求。
+// 审批、派发和文件选择仍是独立操作。
 func qualifyRating(tx *sql.Tx, code string, ratings candidateRatings, rules ratingRules) error {
 	for _, rule := range rules {
 		for _, rating := range ratings {

@@ -229,8 +229,8 @@ func (x *receiver) receive(r *http.Request, db *sql.DB) int {
 	return 204
 }
 
-// Bind crash recovery to this particular operator-approved content. This
-// namespace cannot be accepted as an external webhook receipt.
+// 崩溃恢复只适用于操作员批准的这份具体内容。
+// 外部 webhook 回执不得使用此命名空间。
 func (v delivery) receipt() string { return "verified:" + identify(v.SourceID, v.Target, v.SHA) }
 func (v delivery) transfer(ctx context.Context, stage *os.Root) int {
 	req, err := http.NewRequestWithContext(ctx, "GET", v.url, nil)
@@ -269,8 +269,8 @@ func (v delivery) transfer(ctx context.Context, stage *os.Root) int {
 	return publishCopy(stage, tmp, v.Target)
 }
 
-// Startup may finish the database transition after a crash between publishing
-// and acceptance. It never initiates network requests or retries downloads.
+// 若在发布后、验收前崩溃，可在启动时完成数据库状态转换。
+// 恢复过程不会发起网络请求或重试下载。
 func (x *receiver) recoverPublished(db *sql.DB) error {
 	if x.cloud != nil {
 		return nil

@@ -53,16 +53,16 @@ func (v planVersion) valid() bool {
 	return v.Code != "" && planCode(v.Code) == v.Code && sourceIDPattern.MatchString(v.SourceID) && !strings.Contains(v.Ext, ".") && video("x."+v.Ext) && v.Height >= 0 && v.Height <= 8640
 }
 
-// A supplied directory is a full snapshot. Like active, the snapshot is tied
-// to openStore's single SQLite connection and disappears on restart.
+// 提供的目录代表完整快照。与 active 一样，快照绑定到 openStore 的
+// 唯一 SQLite 连接，重启后即消失。
 const versionsDDL = `CREATE TEMP TABLE IF NOT EXISTS plan_versions(
  code TEXT NOT NULL,source_id TEXT NOT NULL,ext TEXT NOT NULL,height INTEGER NOT NULL,subtitles INTEGER NOT NULL,
  PRIMARY KEY(code,source_id,ext,height,subtitles));
  CREATE TEMP TABLE IF NOT EXISTS plan_snapshot(revision TEXT NOT NULL)`
 
-// Withdraw the previous inventory before contacting the provider. There is
-// no open transaction during network I/O. Malformed or missing data leaves
-// no dispatchable inventory, while candidate decisions remain persistent.
+// 联系服务商前先撤下旧清单。网络读写期间不保持事务开启。
+// 若数据缺失或格式错误，则没有可供派发的清单，
+// 已保存的候选决策仍然保留。
 func refreshVersions(ctx context.Context, db *sql.DB, endpoint string) error {
 	if _, err := db.Exec(versionsDDL + "; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot; INSERT INTO temp.plan_snapshot VALUES('')"); err != nil {
 		return err
@@ -83,8 +83,8 @@ func refreshVersions(ctx context.Context, db *sql.DB, endpoint string) error {
 	})
 }
 
-// An operator can declare resolution and subtitles once, alongside each
-// trusted source. Never pass private URLs or hashes into the planning tables.
+// 操作员可为每个可信来源一次性声明分辨率和字幕信息。
+// 不得将私有 URL 或哈希值写入规划表。
 func receiverVersions(db *sql.DB, x *receiver) error {
 	data, err := json.Marshal(x.versions)
 	if err != nil {
@@ -107,8 +107,8 @@ func receiverVersions(db *sql.DB, x *receiver) error {
 	return tx.Commit()
 }
 
-// Withdraw the live inventory before reading a replacement. A malformed
-// update must not leave earlier plans available for dispatch.
+// 读取替代清单前先撤下当前清单。
+// 更新格式错误时不得继续派发旧计划。
 func refreshLocalVersions(db *sql.DB, root string) error {
 	if _, err := db.Exec(versionsDDL + "; DELETE FROM temp.plan_versions; DELETE FROM temp.plan_snapshot; INSERT INTO temp.plan_snapshot VALUES('')"); err != nil {
 		return err
@@ -217,8 +217,8 @@ func readPlanTx(tx *sql.Tx) ([]planEntry, error) {
 	return plansForStatus(tx, "approved")
 }
 
-// Keep pending previews on the same chooser as the final dispatch decision.
-// Only readPlanTx returns actionable plans to the dispatch path.
+// 待处理预览与最终派发决策共用同一套选择逻辑。
+// 只有 readPlanTx 向派发流程返回可执行的计划。
 func plansForStatus(tx *sql.Tx, status string) ([]planEntry, error) {
 	var e error
 	versions := map[string][]planVersion{}

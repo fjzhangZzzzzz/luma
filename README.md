@@ -1,490 +1,300 @@
 # Luma
 
-**Your cinema. Your taste.**
+**你的影院，你的品味。**
 
-Luma is a pilot release for a self-hosted personal cinema. The goal is a single experience across Web, Android and Android TV, from discovering a film to playing it and shaping future recommendations.
+[产品说明](PRODUCT.md) · [路线图](ROADMAP.md) · [术语表](GLOSSARY.md) · [协作指南](AGENTS.md)
 
-## Start with a local library
+Luma 是一款处于试用阶段的自托管个人影院，目标是在 Web、Android 和 Android TV 上提供一致的体验，让你从发现影片到播放，再用反馈改善后续推荐。
 
-Run `luma setup PATH` with a new configuration filename in a private directory.
-Select a media directory, database and loopback port when prompted. Restart with
-`luma -config PATH`. Keep the directory private, especially on Windows where
-files inherit access permissions. See [backup and recovery](docs/release.md)
-before upgrading. Database backups are unencrypted and exclude media files.
+## 从本地媒体库开始
 
-Web compatibility playback uses MediaSource when supported and otherwise
-uses the browser's native player. It retains a rolling buffer during long
-transcodes. Enter an absolute position (minutes:seconds or hours:minutes:seconds)
-to jump outside that window on a seekable source. The player starts another
-transcode at the requested time and saves progress on the original timeline.
+在私有目录中指定新的配置文件名，运行 `luma setup PATH`。按提示选择媒体目录、数据库和回环端口。重启时使用 `luma -config PATH`。请限制目录访问权限，尤其是文件会继承权限的 Windows。升级前阅读[备份与恢复](docs/release.md)。数据库备份未加密，也不包含媒体文件。
 
-The local Web player can inspect audio tracks on demand when FFmpeg is enabled. Pick a numbered track to restart compatibility playback at the current time. The selector shows the codec and channel layout where available. Returning to native playback restores browser track selection. Speed stays in effect for the current page.
+Web 兼容播放优先使用 MediaSource，浏览器不支持时使用原生播放器。长时间转码会保留滚动缓冲区。如果来源支持跳转，输入绝对时间（分:秒或时:分:秒）即可跳出缓冲范围。播放器会从指定位置重新转码，并按原时间轴保存进度。
 
-Android and TV can attach a local UTF-8 SRT or WebVTT file up to 2 MiB from the player subtitle menu when the device has a document picker. Subtitle data stays in memory for this playback only. Switching on a seekable stream retains position. A non-seekable stream already in progress keeps its existing subtitles.
+启用 FFmpeg 后，本机 Web 播放器可按需查看音轨。选择编号音轨即可从当前位置重新开始兼容播放。选择器会尽量显示编码和声道布局。切回原生播放后由浏览器选择音轨。倍速在当前页面内保持有效。
 
-Under the player, open the subtitle controls to select a UTF-8 SRT or WebVTT
-file up to 2 MiB. The browser reads the file locally and discards the cues
-when you leave the title. Positive delay shows subtitles later. Formatting and
-positioning are ignored. This does not extract embedded subtitle tracks.
+配有系统文件选择器的 Android 和电视可从播放器字幕菜单加载最大 2 MiB 的本地 UTF-8 SRT 或 WebVTT 文件。字幕仅在本次播放期间保存在内存中。可跳转的流切换字幕时保留进度，已开始播放且无法跳转的流沿用原字幕。
 
-## Try the storage prototype
+在 Web 播放器下方打开字幕控件，选择最大 2 MiB 的 UTF-8 SRT 或 WebVTT 文件。浏览器在本地读取文件，离开影片时丢弃字幕。正延迟让字幕稍后显示。播放器忽略样式和位置，不提取内嵌字幕轨。
 
-With Go 1.24 or later, run `go test ./...` and `go vet ./...`. Use Node 22 or newer to run `node --test cmd/luma/recommend.test.cjs`. Tests use synthetic responses and require no cloud account. The prototypes below are for development only.
+## 试用存储原型
 
-The first experiment connects a narrow playback interface to the [115 Go SDK](https://github.com/OpenListTeam/115-sdk-go). It preserves signed URLs and rejects mismatched or ambiguous responses. Live compatibility remains unverified.
+用 Go 1.24 或更高版本运行 `go test ./...` 和 `go vet ./...`，用 Node 22 或更高版本运行 `node --test cmd/luma/recommend.test.cjs`。测试使用模拟响应，无需云端账户。以下原型仅供开发使用。
 
-## Roadmap
+首个实验通过精简的播放接口接入 [115 Go SDK](https://github.com/OpenListTeam/115-sdk-go)，保留签名 URL，拒绝不匹配或有歧义的响应。实际服务兼容性尚未验证。
 
-See the [functional roadmap](ROADMAP.md) for current limits, implementation order and acceptance criteria. The clients can switch between versions of a movie. See [version matching](#version-matching) for the matching rules and their limits.
+## 路线图
 
-## Privacy and licensing
+现有限制、实施顺序和验收条件见[功能路线图](ROADMAP.md)。客户端可切换同一电影的不同版本，规则与限制见[版本匹配](#version-matching)。
 
-Never attach account credentials, signed URLs, personal catalogs or viewing history to public issues. Use synthetic fixtures. Luma is independent of the upstream projects. Luma’s original code is licensed under [Apache-2.0](LICENSE). Third-party dependencies retain their own licenses.
+## 隐私与许可
 
-## Separate private library
+公开 issue 请使用合成样例，切勿附上账户凭据、签名 URL、个人片单或观看记录。Luma 独立于上游项目，原创代码采用 [Apache-2.0](LICENSE) 许可。第三方依赖保留各自许可。
 
-On a trusted single-user computer, start a second instance with its own absolute paths and a distinct loopback port. Create a dedicated directory named `.luma-private` outside shared trees and keep it and its parent accessible only to your account. Use a new database. Supply a trusted TLS certificate valid for 127.0.0.1 and set a distinct random `LUMA_PRIVATE_PASSWORD` in the process environment (at least 32 printable non-space ASCII characters with 12 distinct characters). Do not reuse the family password.
+## 独立私密库
+
+在可信的单用户电脑上启动第二个实例，使用独立的绝对路径和不同的回环端口。在共享目录树外创建专用目录 `.luma-private`，仅允许本人账户访问该目录及其父目录。使用新数据库，提供对 127.0.0.1 有效的可信 TLS 证书。在进程环境中设置独立的随机 `LUMA_PRIVATE_PASSWORD`，至少包含 32 个可打印的非空格 ASCII 字符，其中至少 12 个互不相同。切勿复用家庭密码。
 
     luma -private-library -local /absolute/personal/.luma-private -db /absolute/personal/private.sqlite -web-port 18198 -local-rescan -tls-cert /absolute/personal/cert.pem -tls-key /absolute/personal/key.pem
 
-Open https://127.0.0.1:18198 and sign in. Sessions expire after 12 hours or on restart. The private page hides its contents in background tabs and checks the session before revealing them again. It also checks once a minute while visible. A failed check returns you to login. Checks do not extend the session. Signing out revokes the current session, cancels active transfers and notifies other tabs in the same browser. Already buffered or saved data cannot be recalled. Local review, search, playback, favorites and feedback use this instance. For confirmed copies use a separate staging directory and the normal staging import flags. Use separate feeds, covers and backups. Keep remote providers disabled unless you intend to share data with them.
+打开 https://127.0.0.1:18198 登录。会话在 12 小时后或重启时失效。私密页在后台标签页中隐藏内容，重新显示前检查会话，可见时每分钟检查一次。检查失败会返回登录页，检查不会续期。退出登录会撤销当前会话、取消正在进行的传输并通知同一浏览器的其他标签页。已缓冲或保存的数据无法收回。请在此实例中进行本地审核、搜索、播放、收藏和反馈。确认复制时使用独立暂存目录和常规暂存导入参数。订阅源、封面和备份也应分开。只有愿意与远程服务共享数据时才启用它们。
 
-The private home page shows up to 20 pending recommendations, even before
-the first video is imported. Select a card to focus that candidate in
-review. Home cards only use local candidate covers. Opening the review
-dialog can use a configured remote cover provider. An empty queue offers
-a direct link to paste a list or add a code.
+即使尚未导入视频，私密首页也会展示最多 20 条待审核推荐。选择卡片即可在审核页定位该候选作品。首页卡片仅用本地候选封面，打开审核对话框时可能调用已配置的远程封面服务。队列为空时可直接进入粘贴清单或添加番号的入口。
 
-Private mode optionally reads one OpenList folder with `-private-openlist ORIGIN -dir /personal` and a dedicated read-only `LUMA_PRIVATE_OPENLIST_TOKEN`. Use HTTPS or a local tunnel on 127.0.0.1. Use a separate origin or directory from staging. Subdirectories are skipped by default. Add `-openlist-recursive` to include non-hidden descendants of this folder. A failed child listing invalidates the entire refresh. In a private library, follow or unfollow an actor on the title detail page. The home screen groups matching candidates with playable entries first. This updates the same versioned preferences used for review. For existing private OpenList files, point `-catalog` at a directory inside `.luma-private` containing `catalog.json`. Each array entry uses the exact library file ID and optional title, year, actors, genres, plot and ratings in the feed format. The same optional ID-based artwork layout as STRM is supported. This local overlay never queues a download or creates a candidate. Nonempty fields from a matched candidate take priority. Refresh the library after replacing the snapshot.
+私密模式可用 `-private-openlist ORIGIN -dir /personal` 和专用只读 `LUMA_PRIVATE_OPENLIST_TOKEN` 读取一个 OpenList 目录。使用 HTTPS 或 127.0.0.1 本地隧道，来源地址或目录应与暂存区分开。默认跳过子目录，加 `-openlist-recursive` 可扫描该目录下非隐藏的各级子目录。任一子目录列举失败都会使整次刷新失效。
 
-A rated private title shows how many other pending candidates gain or lose local ranking points compared with removing that rating and leaving favorites intact. Up to three examples open directly in review. Technical complaints do not train content preferences. The comparison is computed locally without saving a second profile.
+在私密库详情页可关注或取消关注演员。首页将匹配的候选作品分组，可播放的排在前面。此操作更新审核所用的同一份带版本号的偏好。对于已有的私密 OpenList 文件，将 `-catalog` 指向 `.luma-private` 内含 `catalog.json` 的目录。数组每项使用精确的库文件 ID，可按订阅源格式填写标题、年份、演员、类型、简介和评分。可选用与 STRM 相同的按 ID 命名的图片布局。此本地补充数据不会安排下载或创建候选作品。匹配候选的非空字段优先。替换快照后刷新媒体库。
 
-Private library cards and details show source ratings. The library can sort JAVLibrary and JAVBus separately, with missing scores last. For a unique code, a legacy filename prefix such as `[8.1 9.25] TEST-123` supplies JAVLibrary then JAVBus scores. A single score represents JAVLibrary. Catalog ratings take precedence per source. Filename values never supply vote counts or create acquisition evidence. A single unambiguous code in a unique cloud filename can link a pending candidate to playback, cast, genres and synopsis. The private planner also blocks repeat downloads for an embedded unambiguous code. Rated matches leave the private home candidate shelves but remain available in the library. A match does not mark a delivery or change a decision. Use `-local-rescan` to refresh signed links manually, or `-private-rescan 15m` for both periodic and manual refresh (minimum five minutes). An empty cloud response or failed scan preserves the last index. Reload the page to see changes. Startup translation is disabled for this source.
+私密影片评分后会显示有多少其他待审核候选的本地排名分数上升或下降，比较基准是保留收藏并移除这次评分。最多可直接打开三个审核示例。技术问题反馈不参与内容偏好学习。比较在本地完成，不保存第二份偏好档案。
 
-Private mode rejects device pairing, non-loopback listeners, container mode and shared library databases. The private database marker survives backup and restore. Ordinary scans skip the hidden folder and refuse explicit roots inside it. Never mount the private tree inside another media service. Do not open the private database or folder with older builds that lack these checks. Keep the host and browser trusted. Login does not encrypt media or the database at rest. Local processes running as your user can read your files. Stop the process when finished.
+私密库卡片和详情显示来源评分，可分别按 JAVLibrary 和 JAVBus 排序，缺分项排最后。番号唯一时，旧文件名前缀如 `[8.1 9.25] TEST-123` 依次提供 JAVLibrary 和 JAVBus 分数，单个分数表示 JAVLibrary。每个来源优先使用目录评分。文件名中的数值不提供票数，也不能作为获取依据。
 
-## Loopback media browser
+唯一云端文件名中单个明确的番号可将待审核候选关联到播放、演员、类型和简介。私密库规划器也会依据文件名中明确的番号阻止重复下载。匹配且已评分的作品退出私密首页候选栏，仍保留在库中。匹配不会标记交付或改变决定。用 `-local-rescan` 手动刷新签名链接，或用 `-private-rescan 15m` 同时启用定时和手动刷新（最短五分钟）。云端响应为空或扫描失败时保留上次索引。重新加载页面查看变化。该来源禁用启动时翻译。
 
-Run `go run ./cmd/luma -local "/path/to/videos"` and open http://127.0.0.1:18096 on the same machine. Use a trusted single-user machine. Other local processes can access the selected videos. By default the index covers one directory level at startup. Pass `-recursive` with `-local` to include subdirectories except dot-prefixed directories. Only select a root whose entire subtree can be shared with this profile. Use `-openlist-recursive` with `-openlist` and a dedicated `-dir` to scan nested folders at startup. A failed subtree aborts startup. See the [isolated container trial](docs/container.md) for local videos. Playback depends on browser codec support. Search and source filters run locally. The server saves filenames, favorites, ratings, reason codes and resume positions in a single-user SQLite database. The default is Luma/library.sqlite under the OS user configuration directory. Override with `-db PATH` or use `-db :memory:` for disposable sessions. Prior browser-only progress is left untouched. Reload another browser to read changes. Concurrent updates to the same field use the last write received. The footer clears progress for currently indexed files and preserves feedback. Removed files retain their records in the database but disappear from API results. Keep the database private. Renaming a file or moving it to another directory changes its identity. Replacing a file in place retains its progress.
+私密模式拒绝设备配对、非回环监听、容器模式和共享库数据库。私密数据库标记在备份恢复后仍有效。普通扫描跳过隐藏目录，也拒绝显式指定其中的根目录。切勿将私密目录树挂载到其他媒体服务，或用缺少这些检查的旧版打开私密数据库或目录。确保主机和浏览器可信。登录不会加密落盘的媒体或数据库。以本人身份运行的本地进程可以读取文件。用完请停止进程。
 
-Optionally append `-openlist https://storage.example -dir /demo`. Set LUMA_OPENLIST_TOKEN in the process environment from a restricted read-only account. Never use an administrator token. The adapter uses POST /api/fs/list and streams via /p with the listing signature. Redirects are rejected. Restart to renew the index if links expire. Live server compatibility is pending.
+## 本机媒体浏览器
 
-## Android playback probe
+运行 `go run ./cmd/luma -local "/path/to/videos"`，在同一台机器上打开 http://127.0.0.1:18096 。请使用可信的单用户电脑，其他本地进程可以访问所选视频。启动时默认只索引一层目录。将 `-recursive` 与 `-local` 一起使用可包含子目录，跳过点号开头的目录。只选择整棵目录树都可与当前用户档案共享的根目录。将 `-openlist-recursive` 与 `-openlist` 和专用 `-dir` 一起使用可在启动时扫描嵌套目录。任一子树扫描失败会中止启动。本地视频可参阅[隔离容器试用](docs/container.md)。播放取决于浏览器编码支持，搜索和来源筛选均在本地进行。
 
-Build with JDK 17, Gradle 8.13 and Android SDK 36 using `gradle -p android assembleDebug`. The phone and TV debug APK uses Media3 and the system document picker. A picker is required. No server connection is needed.
+服务器将文件名、收藏、评分、原因码和续播位置保存在单用户 SQLite 数据库中，默认路径为系统用户配置目录下的 Luma/library.sqlite。可用 `-db PATH` 指定路径，或用 `-db :memory:` 开启临时会话。旧浏览器本地进度保持原样。其他浏览器重新加载后可读取变化。同一字段的并发更新以最后收到的写入为准。页脚可清除当前索引中文件的进度，保留反馈。已移除文件的记录保留在数据库中，API 不再返回。请保护数据库。重命名或跨目录移动会改变文件身份，原地替换会保留进度。
 
-Select a local test clip. Record device model, codec, resolution, first-frame time, whether audio plays, seek behavior and any displayed error code. Test the same clip on each device. Keep filenames and private content out of reports. A successful build does not establish device compatibility.
+可追加 `-openlist https://storage.example -dir /demo`。使用权限受限的只读账户，在进程环境中设置 LUMA_OPENLIST_TOKEN。切勿使用管理员令牌。适配器调用 POST /api/fs/list，通过 /p 携带列表签名传输媒体流，拒绝重定向。链接过期后重启以更新索引。实际服务器兼容性待验证。
 
-For TVs without a document picker, generate a synthetic clip before building. Create the android/src/debug/assets directory first. The optional sample is bundled only with debug builds and stays out of Git.
+## Android 播放测试
+
+使用 JDK 17、Gradle 8.13 和 Android SDK 36，运行 `gradle -p android assembleDebug` 构建。手机和电视调试 APK 使用 Media3 和系统文件选择器。选择本地文件需要文件选择器，无需连接服务器。
+
+选择本地测试片段。记录设备型号、编码、分辨率、首帧时间、声音是否正常、跳转表现和显示的错误码。各设备使用同一片段。报告中不要包含文件名和私人内容。构建成功无法证明设备兼容。
+
+对于没有文件选择器的电视，先创建 android/src/debug/assets 目录，再于构建前生成合成片段。可选样片仅打入调试版，不进入 Git。
 
 ```sh
 ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=24 -t 12 -an -c:v libx264 -crf 27 -g 24 -movflags frag_keyframe+empty_moov+default_base_moof android/src/debug/assets/Luma-720p.mp4
 ```
 
-### Debug loopback stream
+### 调试回环流
 
-Start Luma with a dedicated folder containing only the test video. Verify the first indexed item before connecting a trusted device. Run `adb -s DEVICE reverse --no-rebind tcp:18096 tcp:18096` and select the cloud button. The debug app requests /media/0 over loopback. The label describes the intended test, but the actual source depends on the running server. The debug log tag LumaProbe reports first-frame time or a playback error code.
+用仅含测试视频的专用目录启动 Luma。连接可信设备前确认索引首项。运行 `adb -s DEVICE reverse --no-rebind tcp:18096 tcp:18096`，选择云端按钮。调试应用通过回环请求 /media/0。标签说明测试意图，实际来源由运行中的服务器决定。调试日志标签 LumaProbe 报告首帧时间或播放错误码。
 
-Other apps on the same device may access the forwarded port during this test. Remove the mapping with `adb -s DEVICE reverse --remove tcp:18096` and stop the server when finished.
+测试期间，同一设备上的其他应用可能访问转发端口。结束后运行 `adb -s DEVICE reverse --remove tcp:18096` 移除映射并停止服务器。
 
-Web, Android and TV offer Next Episode for consecutive, uniquely identified episodes within one season. Selecting it checks the next episode’s own resume position. Missing episodes, specials and ambiguous versions require manual selection.
+对于同一季内连续且唯一可识别的剧集，Web、Android 和电视提供「下一集」。选择后会检查下一集自己的续播位置。缺集、特别篇和版本有歧义时需手动选择。
 
-Android and TV keep refresh and device actions above the scrolling list.
-Disconnecting asks for confirmation. Search matches all whitespace-separated
-terms across title, series, actor, genre and year in the current category.
-If there are no matches, expand the same query to the full library.
+Android 和电视将刷新和设备操作固定在滚动列表上方。断开连接需确认。搜索以空白分词，在当前分类的标题、系列、演员、类型和年份中匹配全部词。无结果时可用同一查询搜索全库。
 
-### Android TV decoder matrix
+### Android TV 解码器测试矩阵
 
-Run `pwsh -File android/fixtures.ps1` with FFmpeg on PATH (libx264, libx265 and AAC required), then rebuild the debug APK. This regenerates four MP4 clips, one dual-audio MKV and SRT and ASS files in the debug assets folder. Keep the volume low. The first button runs the clips in sequence and seeks from roughly two seconds to five seconds.
+确保 PATH 中有 FFmpeg（需 libx264、libx265 和 AAC），运行 `pwsh -File android/fixtures.ps1` 后重新构建调试 APK。这会在调试资源目录重新生成四段 MP4、一段双音轨 MKV 及 SRT 和 ASS 文件。调低音量。第一个按钮依次播放片段，在约两秒处跳到第五秒。
 
-The MKV uses English and Chinese track labels for two different test tones. At the seek, the player requests Chinese audio and checks the active Chinese ASS cue. The languages field shows decoder formats before the switch and at the end. The LumaProbe log reports first-frame and post-seek frame latency in milliseconds (-1 means unobserved), subtitle cue delivery, rendered audio buffers, video frames and dropped frames. Verify sound and visible captions separately. These short SDR fixtures do not test HDR output, sustained throughput or multichannel passthrough.
+MKV 用英文和中文音轨标签区分两种测试音。跳转时播放器请求中文音轨，检查当前中文 ASS 字幕。languages 字段显示切换前和结束时的解码格式。LumaProbe 日志以毫秒报告首帧和跳转后出帧延迟（-1 表示未观测到），并报告字幕送达、已渲染音频缓冲区、视频帧和丢帧数。请另行确认声音和可见字幕。这些短 SDR 样片不测试 HDR 输出、持续吞吐或多声道直通。
 
-The matrix uses the experimental Media3 legacy text decoder for sidecar SRT. Default extraction lost the second cue when seeking into an active subtitle on a test TV. Recheck both paths when upgrading Media3. The fixture test records cue delivery, not pixel-level display.
+矩阵对外挂 SRT 使用实验性的 Media3 旧版文本解码器。在一台测试电视上，默认提取方式在跳到字幕显示区间内时丢失了第二条字幕。升级 Media3 时复测两条路径。样片测试记录字幕送达情况，未验证像素级显示。
 
-### Optional LAN fixture
+### 可选局域网样片
 
-Only on a trusted private test network, run `go run ./cmd/fixture -bind HOST_IPV4 -device TV_IPV4` from the repository root. The process binds an ephemeral port for five minutes and serves only the generated 4K clip. It checks the source address and a random path. This is cleartext test traffic and unsuitable for personal media.
+仅在可信的私有测试网络中，从仓库根目录运行 `go run ./cmd/fixture -bind HOST_IPV4 -device TV_IPV4`。进程绑定临时端口五分钟，只提供生成的 4K 片段，核验来源地址和随机路径。测试流量为明文，不适合个人媒体。
 
-For a temporary debug build, save the printed URL in android/src/debug/assets/fixture-url.txt and allow only the test host alongside loopback in the debug network security XML. Keep both changes private. Build, install and select the LAN test before expiry. The SRT sidecar stays local. Stop the process, remove the URL file, restore the XML and rebuild before sharing an APK.
+临时调试构建时，将输出的 URL 存入 android/src/debug/assets/fixture-url.txt，在调试网络安全 XML 中仅额外放行测试主机，保留回环。两项修改均须保密。到期前构建、安装并选择局域网测试。外挂 SRT 保留在本地。分享 APK 前停止进程、移除 URL 文件、还原 XML 并重新构建。
 
-### Read-only library API
+### 只读媒体库 API
 
-GET /api/v1/library returns an array of id, name, source and stream fields. Use the returned relative stream URL for GET or HEAD with optional byte ranges. IDs derive from source, folder and filename and survive directory reordering. The numeric /media/0 route is retained for earlier probes and can change between launches. This loopback development API has no authentication. Do not expose it to a network.
+GET /api/v1/library 返回含 id、name、source 和 stream 字段的数组。用返回的相对流 URL 发起 GET 或 HEAD，可指定字节范围。ID 由来源、目录和文件名决定，目录排序变化不影响 ID。数字路由 /media/0 供旧测试使用，每次启动可能变化。此回环开发 API 无认证，切勿对网络开放。
 
-### Single-user state
+### 单用户状态
 
-GET /api/v1/state returns active IDs mapped to favorite, rating, reason, t (seconds), d (duration in seconds) and at (progress update time in Unix milliseconds). POST to the same endpoint with same-origin JSON. Actions are favorite, rating, progress and clear. Rating and reason are independent of the favorite flag. No feedback is sent to external models.
+GET /api/v1/state 返回有效 ID 到 favorite、rating、reason、t（秒）、d（时长，秒）和 at（进度更新时间，Unix 毫秒）的映射。向同一端点 POST 同源 JSON。操作为 favorite、rating、progress 和 clear。评分和原因独立于收藏标记。反馈不会发送给外部模型。
 
-### Local artwork and metadata
+### 本地图片与元数据
 
-Place movie.nfo beside movie.mp4, using the same basename. Luma reads title, plot, year, actor names and genres at startup. It looks for movie-poster.jpg, movie-poster.png, movie.jpg and movie.png in that order. The NFO limit is 1 MiB and the artwork limit is 8 MiB. Remote artwork references are ignored. OpenList entries currently use their filenames. Refresh metadata by restarting the server.
+将 movie.nfo 放在同名的 movie.mp4 旁。启动时 Luma 读取标题、简介、年份、演员姓名和类型，依次查找 movie-poster.jpg、movie-poster.png、movie.jpg 和 movie.png。NFO 上限 1 MiB，图片上限 8 MiB。忽略远程图片引用。OpenList 条目目前使用文件名。重启服务器刷新元数据。
 
-### Read-only pilot
+### 只读试用
 
-Use `-strm-root ROOT -strm-origin ORIGIN -strm-prefix /d/library/` to scan ROOT/Movies and ROOT/TV. Both folders must exist. Each pointer must match the origin and the corresponding Movies/ or TV/ subtree under the prefix. The proxy uses the same origin's /p/ route. It never follows redirects. Restart to rescan or set `-strm-rescan 30m` on a dedicated STRM library. An unreadable or empty Movies or TV subtree keeps the last snapshot during periodic refresh. Optionally supply `-catalog DIRECTORY` for a private catalog.json array keyed by library id with title, year, plot, genres and actors. Artwork filenames are ID-poster.jpg and ID-backdrop.jpg. Keep paths stable to retain feedback.
+使用 `-strm-root ROOT -strm-origin ORIGIN -strm-prefix /d/library/` 扫描 ROOT/Movies 和 ROOT/TV。两个目录必须存在。每个指针都必须匹配指定源和前缀下对应的 Movies/ 或 TV/ 子树。代理使用同源 /p/ 路由，不跟随重定向。重启可重新扫描，专用 STRM 库也可设置 `-strm-rescan 30m`。定时刷新时，Movies 或 TV 子树不可读或为空会保留上次快照。可用 `-catalog DIRECTORY` 提供私有 catalog.json 数组，按库 id 关联 title、year、plot、genres 和 actors。图片命名为 ID-poster.jpg 和 ID-backdrop.jpg。保持路径稳定以保留反馈。
 
-Use `-web-port 18196` for an alternate local port and `-ffmpeg /usr/bin/ffmpeg` to enable one on-demand browser compatibility stream. This mode outputs up to 1280×720, can restart at a saved position and omits subtitles. Compatibility playback stores absolute progress even when the full duration is unknown (duration 0). Seeking to a previous checkpoint depends on a seekable source. Direct playback supports seeking when the source permits it. Web and Android check the latest server position before resuming and refresh Continue Watching when the library returns to the foreground. A failed check asks you to retry. No background polling is required.
+用 `-web-port 18196` 更换本地端口，用 `-ffmpeg /usr/bin/ffmpeg` 启用一路按需浏览器兼容流。此模式最高输出 1280×720，可从保存位置重新开始，不含字幕。即使总时长未知（时长 0），兼容播放也保存绝对进度。跳回检查点和直接播放时跳转都需要来源支持。Web 和 Android 在续播前检查服务器最新位置，媒体库回到前台时刷新「继续观看」。检查失败会提示重试，无需后台轮询。
 
-In loopback review, pending summaries show actors, genres and per-source scores with vote counts. Search by actor or genre as well as code or title. Rating filters narrow the list to pending entries. Score and vote thresholds must both pass at one source. Unknown counts cannot pass a vote threshold. Filters do not modify decisions or the 720p qualification rules.
+本机审核的待审摘要列出演员、类型及各来源的评分和票数。可按演员、类型、番号或标题搜索。评分筛选只显示待审项，同一来源的分数和票数须同时达标。票数未知无法通过票数门槛。筛选不改变决定或 720p 资格规则。
 
-For private cover previews, point `-candidate-covers` at a dedicated directory outside the library, catalog, artwork and staging trees. Supply trusted local JPEGs named by canonical code, such as `TEST-1.jpg`. Use up to 4 MiB, 4096 pixels per side and six megapixels per file. The loopback review list loads images on demand and lets you expand them. Missing or invalid images are omitted. The server re-encodes pixels without image metadata. Review covers are separate from shared library artwork and are never fetched from feed URLs.
+预览私有封面时，将 `-candidate-covers` 指向媒体库、目录数据、图片和暂存区以外的专用目录。使用可信本地 JPEG，按规范番号命名，如 `TEST-1.jpg`。每张最多 4 MiB，单边不超过 4096 像素，总计不超过 600 万像素。本机审核列表按需加载，可展开查看，跳过缺失或无效图片。服务器重新编码像素，去除图片元数据。审核封面与共享库图片分开，不从订阅源 URL 获取。
 
-Optional `-candidate-cover-url https://images.example.org/covers` requests `/covers/TEST-1.jpg` from a trusted source when a pending row needs a cover. **This discloses candidate codes to that source**, including codes from manual entries. Leave it unset for local-only review. Only HTTPS or numeric loopback HTTP is accepted. No redirects, cookies or account headers are forwarded. Existing local files take precedence even if unreadable. Successful JPEG responses are reused for 30 minutes and failures for one minute in a process-local cache bounded by 128 entries and 16 MiB of encoded images. No cover is written to disk.
+可选参数 `-candidate-cover-url https://images.example.org/covers` 会在待审行需要封面时向可信来源请求 `/covers/TEST-1.jpg`。**这会向该来源披露候选番号**，包括手动录入的番号。仅本地审核请留空。只支持 HTTPS 或数字回环地址的 HTTP。不跟随重定向，不转发 Cookie 或账户请求头。已有本地文件即使不可读也优先。进程内缓存最多 128 项，编码图片合计最多 16 MiB。成功的 JPEG 响应复用 30 分钟，失败结果复用一分钟。封面不落盘。
 
-Open the candidate review dialog from the footer or pass `-feeds DIRECTORY` to ingest local JSON arrays on startup. Example entry `{"code":"DEMO-123","title":"Example","height":1080,"classic":false,"qualified":false,"story":false,"subtitles":true}`. Reimporting a code preserves its original decision. Each file is atomic. Approval records intent only. Archiving removes matching movies from suggestions after refresh, including local fallback ranking. The match uses the complete normalized filename stem and any versions sharing its work ID. Undo restores eligibility. Files remain searchable and playable. Dispatch is disabled by default. An optional `-dispatch-url` with LUMA_DISPATCH_KEY enables a separate explicit confirmation for a matching approved plan. The receiver gets only sourceId and target. The receiver may act immediately. Dispatch requires a persistent SQLite database. Once reserved, a candidate cannot be undone, including after a restart with dispatch disabled. An unknown outcome blocks replay. If the receiver independently confirms acceptance, wait at least 30 seconds after sending and enter its exact Idempotency-Key in the local review dialog with dispatch enabled. This records a manual confirmation against the original approved source and target without contacting the receiver or retrying. Leave uncertain outcomes unresolved. For accepted requests the review dialog offers a preview when exactly one playable filename matches the target. Verify its content before rating it. A matching filename does not prove delivery. Check the receiver before taking further action. Keep candidate data and personal metadata out of the source tree.
+从页脚打开候选审核对话框，或用 `-feeds DIRECTORY` 在启动时导入本地 JSON 数组。示例条目为 `{"code":"DEMO-123","title":"Example","height":1080,"classic":false,"qualified":false,"story":false,"subtitles":true}`。重复导入同一番号保留原决定。每个文件原子导入。批准仅记录意向。归档后刷新会从推荐和本地备用排名中移除匹配影片。匹配依据为规范化后的完整文件名主干，也涵盖相同作品 ID 的其他版本。撤销可恢复推荐资格。文件仍可搜索和播放。
 
-See [packaging and recovery](docs/release.md) for server archives and the offline recovery exercise.
+默认禁用派发。配置 `-dispatch-url` 和 LUMA_DISPATCH_KEY 后，可单独明确确认与已批准计划匹配的派发。接收端仅收到 sourceId 和 target，可能立即执行。派发需要持久化 SQLite 数据库。一旦预留派发，候选决定就不能撤销，即使禁用派发后重启也一样。结果未知时禁止重放。若接收端独立确认已受理，请在发送至少 30 秒后，保持派发启用，在本机审核对话框输入准确的 Idempotency-Key。这只会针对原批准来源和目标记录人工确认，不联系接收端或重试。结果不确定时保持未解决状态。已受理请求的目标恰好匹配一个可播放文件名时，审核对话框提供预览。评分前请核实内容。文件名匹配无法证明交付，进一步操作前先检查接收端。候选数据和个人元数据不得放入源码树。
 
-### Optional services
+服务器归档与离线恢复演练见[打包与恢复](docs/release.md)。
 
-- From a server ZIP, run `luma jellyfin-exporter` in a private writable directory. This creates `jellyfin_catalog.py` without replacing an existing file. Use Python 3 with SQLite to run it separately. The server does not execute Python. From a source checkout the same script lives in `scripts/`.
-- Use `python jellyfin_catalog.py DATABASE NEW_DIRECTORY --metadata METADATA_DIRECTORY` to export an ordinary Movies and TV catalog. The read-only transaction requires the supported Jellyfin schema and readable SQLite WAL. Pass `--previous PREVIOUS_DIRECTORY` to reuse identical local images. The optional `--movie-ids` flag reads IMDb and TMDB values from `BaseItemProviders` for matched movies only. It exports stable hashes for version grouping. Keep these private because they can be matched to known movies. Upgrade the server before enabling this flag. Older servers reject the new catalog fields. Malformed or conflicting identifiers abort export without publishing a partial directory. Treat exports as private. For the default Linux mount use `/media`. For another location run the exporter on the server OS with `--strm-root` set to the same absolute path as Luma’s `-strm-root`. This changes only the file identity calculation. The Jellyfin source paths remain restricted to `/media/Movies` and `/media/TV`.
-- With a dedicated `-local DIRECTORY` library, enable `-local-rescan` to rescan from the loopback candidate review page after delivery. Publish completed files atomically into that directory. A scan reads the original folder using the existing recursion setting and keeps the previous index on failure or an empty scan. Newly indexed titles become visible to family devices. The scan button is unavailable over HTTPS and the device API. The option excludes mixed sources, container HTTP and offline indexing.
-- Provide `-versions DIRECTORY` to load local JSON arrays such as `[{"code":"DEMO-123","sourceId":"source_1","ext":"mkv","height":1080,"subtitles":true}]`. The Web review dialog shows a proposed filename or a blocker for each approval. Source IDs are opaque references. This preview does not check storage or execute the plan.
-- Alternatively set `-versions-url URL` for a trusted HTTPS endpoint serving the same complete JSON array. Choose one inventory source. Each refresh withdraws the old inventory before fetching, then publishes only a fully validated snapshot. Empty, failed or malformed responses leave no usable sources. Reviews and prior dispatch receipts remain intact. The Web confirmation is bound to the displayed snapshot, even if the source ID and filename are unchanged. Reopen review after a refresh. Never reuse a source ID for different content at the receiver.
-- Use `-listing-dir DIRECTORY -discover-every 15m` to import saved public charts on startup, on refresh and periodically. Place completed UTF-8 .html or .htm files directly in this trusted directory. Each page is independent. An unreadable or invalid page reports an incomplete refresh while valid files still load. Repeated imports can fill blank or code-only pending titles. Existing descriptive titles and reviewed decisions are preserved.
-- For a trusted public HTML chart, set `-discover-listing https://example.org/chart`.
-  This opt-in source uses the same startup, manual and scheduled checks as
-  other subscriptions. The local review page also accepts a saved UTF-8 HTML
-  file (4 MiB maximum). Preview and confirm before adding new codes. The
-  saved file is parsed on the local server and not retained. Choose only
-  public pages without account data. No linked resources or scripts are run.
-  Supported cards use `div.video` with a `div.id` code, optional `div.title`
-  and optional ten-point `div.score` such as `(8.4)`. The first valid card per
-  code wins. Up to 500 cards are parsed. No pagination, votes, quality,
-  images or download URLs are inferred. Scores are labeled `Listing` and
-  do not qualify 720p automatically. Use matching local NFOs and covers for
-  additional evidence. A separately enabled remote cover provider receives
-  candidate codes when viewed. Access gates and redirects stop discovery.
-- Use `-candidate-nfo DIRECTORY` to enrich pending candidates from trusted local movie NFOs. Keep this directory outside the library and staging trees. Use canonical names like `TEST-123.nfo`. Startup, scheduled discovery and manual refresh look for matching files only. After pasting a list, refresh to pick up local metadata. Missing actor lists, genres and plot can be filled independently. Named ratings such as `<ratings><rating name="Panel" max="5"><value>4.5</value><votes>42</votes></rating></ratings>` are normalized to 0–10. Up to eight distinct sources are retained. Existing source scores, reviewed items and files stay unchanged. Unattributed top-level ratings are ignored. Only newly stored scores can trigger a configured rating rule. A malformed matching file cancels the NFO batch. Limits are 1 MiB per file and 32 MiB per refresh.
-- In local review, paste up to 200 nonempty plain-text lines using the same code and height notation as RSS. Preview first. Each eligible line becomes a candidate title. Remove private notes before confirming. Duplicate codes (including previously reviewed items), paths, links and ambiguous lines are skipped. Confirmation checks the preview again in one transaction. It only adds pending candidates. It never fetches a pasted URL or submits a download. If a remote cover provider is configured, viewing new candidates may request covers by code as described above.
-- Add `-discover-xml https://example.org/catalog.xml` for one trusted RSS 2.0 or Atom subscription alongside JSON. Use UTF-8 with an RSS, Atom or XML content type. Each title must contain exactly one code such as `TEST-123` (2–16 alphanumeric prefix characters starting with a letter, hyphen, 2–9 digits). A single 720p, 1080p, 1440p, 2160p or 4320p label supplies a quality hint. Plain descriptions or summaries and categories supply plot and genre hints. Links, enclosures and markup are ignored. A nonempty feed with no usable entries reports a refresh failure. Existing decisions stay intact. The same schedule and local refresh button cover both feeds.
-- Configure `-discover-url URL` for an explicit HTTPS JSON feed using the candidate format above. Use `-discover-every 6h` for both configured subscriptions (minimum 15 minutes, otherwise fetch once on startup). No URL credentials or redirects. The adapter only imports metadata and never approves candidates.
-- Translation is off by default. A compatible local chat completions server can be selected with `-translate-url http://127.0.0.1:8080/v1 -translate-model MODEL -translate-limit 5`. A zero limit reuses cached results. Supply credentials through LUMA_TRANSLATE_KEY if required. Remote HTTPS requests also require `-allow-remote-translation`. The selected provider receives plot text. Originals remain visible in details.
-- A separate authenticated web endpoint requires `-https-addr ADDRESS:PORT -https-host HOST -tls-cert CERT -tls-key KEY` and LUMA_WEB_PASSWORD set to a random high-entropy password (at least 32 printable ASCII characters with 12 distinct characters). HOST must match the browser authority including any nonstandard port. Protect the local listener and keep it on loopback. The HTTPS browser shares family library access, recommendations and playback state. Candidate review, plans, dispatch and device administration are unavailable through this listener. Restarting invalidates browser sessions. HTTPS is disabled by default.
+### 可选服务
 
-### Paired Android library preview
+- 使用服务器 ZIP 时，在可写私有目录运行 `luma jellyfin-exporter` 生成 `jellyfin_catalog.py`，不会覆盖已有文件。另用支持 SQLite 的 Python 3 执行。服务器不执行 Python。源码中的同一脚本位于 `scripts/`。
+- 用 `python jellyfin_catalog.py DATABASE NEW_DIRECTORY --metadata METADATA_DIRECTORY` 导出常规 Movies 和 TV 目录。只读事务需要受支持的 Jellyfin 数据结构和可读的 SQLite WAL。用 `--previous PREVIOUS_DIRECTORY` 复用相同的本地图片。可选参数 `--movie-ids` 仅为匹配电影从 `BaseItemProviders` 读取 IMDb 和 TMDB 值，导出用于版本分组的稳定哈希。哈希可与已知电影匹配，请同导出数据一起保密。启用前先升级服务器，旧版会拒绝新字段。标识符格式错误或冲突会中止导出，不发布残缺目录。Linux 默认挂载点用 `/media`。其他位置请在服务器操作系统上运行导出器，将 `--strm-root` 设为与 Luma 的 `-strm-root` 相同的绝对路径。此设置仅改变文件身份计算。Jellyfin 来源路径仍限于 `/media/Movies` 和 `/media/TV`。
+- 专用 `-local DIRECTORY` 库可启用 `-local-rescan`，交付后从本机候选审核页重新扫描。将完整文件原子发布到该目录。扫描沿用原目录及递归设置，失败或为空时保留原索引。新入索引的影片对家庭设备可见。HTTPS 和设备 API 不提供扫描按钮。此选项与混合来源、容器 HTTP 和离线索引互斥。
+- 用 `-versions DIRECTORY` 加载本地 JSON 数组，如 `[{"code":"DEMO-123","sourceId":"source_1","ext":"mkv","height":1080,"subtitles":true}]`。Web 审核对话框为每项批准显示建议文件名或阻塞原因。来源 ID 仅作不透明引用。预览不检查存储或执行计划。
+- 也可用 `-versions-url URL` 指定返回同一完整 JSON 数组的可信 HTTPS 端点。版本清单来源二选一。每次刷新先撤下旧清单再获取，仅发布完整验证的快照。空响应、请求失败或格式错误都会使来源不可用。审核和既有派发回执保持不变。Web 确认绑定所显示的快照，即使来源 ID 和文件名不变，刷新后也需重新打开审核。接收端不得为不同内容复用来源 ID。
+- 用 `-listing-dir DIRECTORY -discover-every 15m` 在启动、刷新和定时检查时导入保存的公开榜单。将写入完成的 UTF-8 .html 或 .htm 文件直接放入可信目录。各页独立，页面不可读或无效时报告刷新不完整，仍加载有效文件。重复导入可补全空白或仅有番号的待审标题，保留已有描述性标题和审核决定。
+- 对可信公开 HTML 榜单设置 `-discover-listing https://example.org/chart`。此可选来源与其他订阅一样支持启动、手动和定时检查。本机审核页也接受保存的 UTF-8 HTML 文件（最多 4 MiB）。先预览确认，再添加新番号。文件在本机服务器解析后不保留。只选择不含账户数据的公开页面，不加载关联资源或运行脚本。支持的卡片使用 `div.video`，含 `div.id` 番号、可选 `div.title` 和可选十分制 `div.score`，如 `(8.4)`。每个番号取首张有效卡，最多解析 500 张。不推断分页、票数、画质、图片或下载 URL。评分标为 `Listing`，不会自动获得 720p 资格。可用匹配的本地 NFO 和封面补充依据。单独启用远程封面服务后，查看时会向其发送候选番号。遇访问限制或重定向时停止发现。
+- 用 `-candidate-nfo DIRECTORY` 从可信本地电影 NFO 补充待审候选。目录须在媒体库和暂存区外，按 `TEST-123.nfo` 等规范名称命名。启动、定时发现和手动刷新只查找匹配文件。粘贴列表后刷新可读取本地元数据。可分别填补缺失的演员、类型和简介。具名评分如 `<ratings><rating name="Panel" max="5"><value>4.5</value><votes>42</votes></rating></ratings>` 统一换算为 0–10 分，最多保留八个不同来源。已有来源分数、已审项和文件不变。忽略无来源的顶层评分。只有新存储的分数能触发已配置的评分规则。匹配文件格式错误会取消整批 NFO 导入。每个文件最多 1 MiB，每次刷新最多 32 MiB。
+- 本机审核可粘贴最多 200 行非空纯文本，番号和高度写法与 RSS 相同。先预览，每个合格行成为候选标题。确认前移除私人备注。跳过重复番号（含已审项）、路径、链接和含义不明的行。确认时在单个事务内复核预览，只添加待审候选，不访问粘贴的 URL 或提交下载。如已配置远程封面服务，查看新候选时可能按上述方式用番号请求封面。
+- 用 `-discover-xml https://example.org/catalog.xml` 在 JSON 以外添加一个可信 RSS 2.0 或 Atom 订阅。使用 UTF-8 和 RSS、Atom 或 XML 内容类型。每个标题须恰含一个番号，如 `TEST-123`（以字母开头的 2–16 位字母数字前缀、连字符、2–9 位数字）。单个 720p、1080p、1440p、2160p 或 4320p 标签提供画质提示。纯文本描述或摘要和分类提供简介及类型线索。忽略链接、附件和标记。非空订阅无可用条目时报告刷新失败。保留已有决定。两个订阅共用定时计划和本机刷新按钮。
+- 用 `-discover-url URL` 明确指定采用上述候选格式的 HTTPS JSON 订阅。用 `-discover-every 6h` 设置两项订阅的周期（最短 15 分钟，未设置时仅启动时获取一次）。禁止 URL 凭据和重定向。适配器仅导入元数据，不批准候选。
+- 翻译默认关闭。用 `-translate-url http://127.0.0.1:8080/v1 -translate-model MODEL -translate-limit 5` 指定兼容的本地 Chat Completions 服务。上限为零时复用缓存。需要凭据时通过 LUMA_TRANSLATE_KEY 提供。远程 HTTPS 请求另需 `-allow-remote-translation`。所选服务会收到简介文本。详情中保留原文。
+- 独立的认证 Web 端点需要 `-https-addr ADDRESS:PORT -https-host HOST -tls-cert CERT -tls-key KEY`，并将 LUMA_WEB_PASSWORD 设为高熵随机密码（至少 32 个可打印 ASCII 字符，其中至少 12 个不同）。HOST 必须与浏览器访问的主机及非标准端口一致。保护本地监听，仅绑定回环。HTTPS 浏览器共享家庭库访问权、推荐和播放状态，无法使用候选审核、计划、派发和设备管理。重启使浏览器会话失效。HTTPS 默认关闭。
 
-Android protects setup and pairing screens from screenshots and disables recent-task snapshots on Android 13 and newer. Ordinary playback still supports screenshots. Pairing persists in app-private, backup-excluded storage. Sign out on shared devices. These controls do not unlock the separate private Web library.
+### 已配对 Android 媒体库预览
 
-Start the server with -tv in addition to the media options. Use a trusted test computer and synthetic content. The Web UI stays on 127.0.0.1:18096. The optional device API binds only to 127.0.0.1:18097. Use adb -s DEVICE reverse --no-rebind tcp:18097 tcp:18097 on a trusted debug device. Open Luma (the library activity) and enter its six digits in the Web pairing dialog within two minutes. Five failed attempts invalidate the code. Up to eight devices can be linked. Revoke a single session or all devices from the pairing dialog.
+Android 禁止截取设置和配对页面，并在 Android 13 及以上禁用最近任务快照。普通播放仍可截图。配对信息持久存放在不参与备份的应用私有存储中。共享设备用完请退出登录。这些控制无法解锁独立的私密 Web 库。
 
-Before changing a device certificate, validate staged files offline with
-the same IP, allowlist, key and leaf checks used at startup. For example:
+启动服务器时在媒体参数外加 -tv。使用可信测试电脑和合成内容。Web 界面仍位于 127.0.0.1:18096，可选设备 API 仅绑定 127.0.0.1:18097。在可信调试设备上运行 adb -s DEVICE reverse --no-rebind tcp:18097 tcp:18097。打开 Luma（媒体库 Activity），两分钟内在 Web 配对对话框输入六位码。失败五次后码失效。最多连接八台设备。可在配对对话框撤销单个会话或全部设备。
+
+更换设备证书前，离线检查待用文件，按启动时的规则核验 IP、允许列表、密钥和叶证书。例如
 
     luma check-device-tls -device-https 10.0.0.2:18497 -device-allow 10.0.0.3 -device-cert new.pem -device-key new.key -min-days 30
 
-The command prints the leaf SHA-256 fingerprint and Unix expiry time on
-success. It opens no ports and does not modify any files or pairings. It
-cannot verify connectivity or Android trust. Compare the fingerprint
-through a trusted channel before pairing again. The local admin home page
-warns during the final 14 days. Replace the certificate before expiry,
-since an expired device identity prevents a configured server from starting.
+成功后命令打印叶证书 SHA-256 指纹和 Unix 到期时间。此命令不开放端口，不修改文件或配对，无法验证连通性或 Android 信任。重新配对前通过可信渠道核对指纹。本机管理首页在最后 14 天提醒。请在到期前更换证书，已配置设备身份的服务器会因证书过期无法启动。
 
-For a trusted home LAN during development, use `-tv -device-http 10.0.0.2:18497 -device-allow 10.0.0.3`. This requires a private IPv4 address and explicit device allowlist. Pairing is still required. HTTP exposes media and device credentials to anyone able to intercept traffic. Do not forward the port. To switch from HTTPS, explicitly reconnect using the new profile in Android. Existing HTTPS sessions never downgrade automatically.
+开发时在可信家庭局域网可用 `-tv -device-http 10.0.0.2:18497 -device-allow 10.0.0.3`。必须使用私有 IPv4 地址并显式列出允许的设备，仍需配对。能截获 HTTP 流量的人可读取媒体和设备凭据。不要转发端口。从 HTTPS 切换时，须在 Android 用新配置主动重连。现有 HTTPS 会话不会自动降级。
 
-ADB is a debug transport. For an encrypted private network connection, add `-device-https PRIVATE_IP:PORT -device-allow PHONE_IP,TV_IP -device-cert CERT -device-key KEY` to `-tv`. Supply an unexpired certificate with an IP subject alternative name matching the server. Reserve client addresses. Changes to the allowed hosts require a restart. Alternatively use a trusted HTTPS reverse proxy that forwards the device API only, setting Host to 127.0.0.1:18097 and preserving Authorization and Range. Keep the unauthenticated web listener private on loopback. Each approved client remains linked for up to 30 days. The server stores a token digest. HTTPS clients save the credential in app-private storage excluded from backups. Debug devices also retain their exact loopback pairing. Recreate the ADB mapping after reconnecting. Disconnect in the Web UI to deny future requests. An already buffered stream may continue. Remove the mapping with adb -s DEVICE reverse --remove tcp:18097.
+ADB 供调试传输。私网加密连接请将 `-device-https PRIVATE_IP:PORT -device-allow PHONE_IP,TV_IP -device-cert CERT -device-key KEY` 添加到 `-tv`。提供未过期且 IP 使用者备用名称与服务器匹配的证书。预留客户端地址。允许的主机变化后需重启。也可使用可信 HTTPS 反向代理，仅转发设备 API，将 Host 设为 127.0.0.1:18097，保留 Authorization 和 Range。未认证的 Web 监听须保持回环私有。每个获准客户端最多保持连接 30 天。服务器保存令牌摘要。HTTPS 客户端将凭据存入不参与备份的应用私有存储。调试设备也保留精确的回环配对。重新连接后重建设备 ADB 映射。在 Web 界面断开可拒绝后续请求，已缓冲媒体仍可能继续播放。用 adb -s DEVICE reverse --remove tcp:18097 移除映射。
 
-Refresh the TV library to pick up Web edits. Android saves progress every 20 seconds during active foreground playback and on pause or exit. A connection failure can prevent a save. If Media3 cannot seek, playback starts from the beginning and an earlier exit preserves a later resume point. Indexed MP4 is preferable to unindexed fragmented MP4 for seeking.
+刷新电视媒体库可看到 Web 修改。Android 在前台播放时每 20 秒以及暂停或退出时保存进度。连接失败可能导致保存失败。若 Media3 无法跳转，则从头播放，提前退出时保留更靠后的续播点。需要跳转时优先选有索引的 MP4，避免无索引的分片 MP4。
 
-### Metadata-only preview and recommendations
+### 仅预览元数据与推荐
 
-Run go run ./cmd/luma -nfo DIRECTORY with a flat folder of NFO files. Preview skips malformed entries, omits streams, disables device pairing and defaults to an in-memory database. Images are off by default. Use -art DIRECTORY to opt into local JPEG artwork named STEM-poster.jpg or STEM-backdrop.jpg for each matching STEM.nfo. Specify a separate -db file to keep preview feedback. This mode has its own item identities and does not merge with the video library.
+对单层 NFO 目录运行 go run ./cmd/luma -nfo DIRECTORY。预览跳过格式错误的条目，不提供媒体流，禁用设备配对，默认使用内存数据库。图片默认关闭。用 -art DIRECTORY 为匹配的 STEM.nfo 启用名为 STEM-poster.jpg 或 STEM-backdrop.jpg 的本地 JPEG 图片。用独立 -db 文件保留预览反馈。此模式使用独立条目标识，不与视频库合并。
 
-The Web recommendation tab ranks unrated items using shared cast and genres. Favorites add two votes and likes or dislikes add or subtract one. Actor overlap has twice the base weight of genre overlap. Frequent features are discounted by the square root of the number of other matching titles. The shortlist shows up to 12 items after filtering. A reason limits the vote to that feature. Technical or storyline reasons do not affect cast and genre weights. This is a local heuristic with no external inference. Empty recommendations are expected before giving feedback.
+Web 推荐页根据共同演员和类型为未评分条目排序。收藏加两票，喜欢加一票，不喜欢减一票。演员重合的基础权重是类型的两倍。常见特征的权重除以其他匹配影片数量的平方根。筛选后最多展示 12 项。指定原因后投票仅影响该特征。技术或剧情原因不影响演员和类型权重。此规则在本地计算，无外部推理。尚未反馈时推荐为空属正常现象。
 
-## Web interface reference
+## Web 界面参考
 
-Use Jellyfin Web v12.4 as the interaction and layout reference for future browsing changes. Keep Luma branding and one-step feedback. Review upstream behavior before changing these components.
+后续浏览体验调整以 Jellyfin Web v12.4 的交互和布局为参考，保留 Luma 品牌和一步反馈。修改相关组件前先核对上游行为。
 
-- [Home library tiles](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/components/homesections/sections/libraryTiles.ts) and [resume rows](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/components/homesections/sections/resume.ts) use landscape art. Keep 16:9 tiles and 2:3 posters for the main catalog.
-- [Card styles](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/components/cardbuilder/card.scss) guide spacing, secondary text and hover actions. Show quick feedback on focus and keep controls visible on touch devices.
-- [Item details](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/apps/legacy/controllers/itemDetails/index.html) and [library styles](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/styles/librarybrowser.scss) guide the backdrop, overlapping poster, information ribbon and action placement.
+- [首页媒体库磁贴](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/components/homesections/sections/libraryTiles.ts)和[续播栏](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/components/homesections/sections/resume.ts)使用横图。主目录保留 16:9 磁贴和 2:3 海报。
+- 间距、次要文字和悬停操作参考[卡片样式](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/components/cardbuilder/card.scss)。获得焦点时展示快捷反馈，触屏设备上控件常显。
+- 背景图、叠放海报、信息栏和操作布局参考[条目详情](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/apps/legacy/controllers/itemDetails/index.html)和[媒体库样式](https://github.com/jellyfin/jellyfin-web/blob/v12.4/src/styles/librarybrowser.scss)。
 
-For visual review, check long titles, missing artwork, hover and keyboard actions, touch targets and shelf position after returning from details. Test narrow phones, tablets and desktop layouts. Use synthetic media for public screenshots and bug reports.
+视觉检查覆盖长标题、图片缺失、悬停与键盘操作、触控目标及从详情返回后的列表位置。测试窄屏手机、平板和桌面布局。公开截图和问题报告使用合成媒体。
 
-## Recommendations and optional candidate advice
+## 推荐与可选候选建议
 
-Web and paired Android clients request `GET /api/v1/recommendations`. Ranking runs locally and uses explicit feedback. The clients can fall back to local scoring with older servers.
+Web 和已配对 Android 客户端请求 `GET /api/v1/recommendations`。排名根据明确反馈在本地计算。连接旧版服务器时，客户端可回退到本地评分。
 
-For optional review on the loopback Web UI, set `-advisor-url` to a local chat completions endpoint and specify `-advisor-model`. Supply a key through `LUMA_ADVISOR_KEY` only when required. HTTPS endpoints require explicit `-allow-remote-advisor`. Leave these options unset for offline use.
+要在本机 Web 界面辅助审核，将 `-advisor-url` 设为本地 Chat Completions 端点并指定 `-advisor-model`。仅在需要时通过 `LUMA_ADVISOR_KEY` 提供密钥。HTTPS 端点须显式启用 `-allow-remote-advisor`。离线使用时留空。
 
-Enable `-home-advisor` only if you want the private home page to automatically send up to 12 eligible local recommendations to the configured advisor on load and when the selection changes. The default preference favors story and character relationships, then picture quality. The featured row subtracts three points per position in the local ranking from the model score. Cards show the original model score and explanation. The local shelf stays available independently.
+仅当希望私密首页在加载和选项变化时自动发送最多 12 条合格的本地推荐给已配置的顾问服务时，才启用 `-home-advisor`。默认偏好先看剧情和人物关系，再看画质。精选栏从模型评分中按本地排名每个位次扣三分。卡片显示原模型分数和说明。本地推荐栏仍独立可用。
 
-Featured cards reuse cached Chinese synopses. Set `-home-translations 3` to automatically send missing synopses for the first three featured cards to the translation provider. The default is zero. The hourly candidate quota covers both automatic and manual requests.
+精选卡片复用缓存的中文简介。设置 `-home-translations 3` 可自动将前三张精选卡片中缺少译文的简介发送给翻译服务，默认为零。自动和手动请求共用候选翻译每小时配额。
 
-With `-advisor-excerpts`, a title that is empty after filtering can be replaced with up to 100 characters of the synopsis. Luma removes exact cast-name matches and the catalog code, but excerpts may still identify people or works. This option defaults to off.
+启用 `-advisor-excerpts` 后，过滤后为空的标题可用最多 100 个字符的简介替代。Luma 移除精确匹配的演员姓名和目录番号，但摘录仍可能识别出人物或作品。此选项默认关闭。
 
-Each ranking request can disclose up to 12 pending titles, their resolution, positional indexes and your preference text to the configured provider. Web review selects the first 12 eligible pending rows matching the current filters. It excludes skipped and blocked items. A stale selection fails without substituting other titles. The provider receives neither internal IDs nor local display order. Requests without an explicit selection retain the legacy latest-first limit and exclude skipped candidates. With a version inventory, Luma uses the selected resolution. Titles may identify your interests. The server caches results in SQLite and limits new requests to six per hour. The advisor caps completions at 1,200 tokens and uses `max_completion_tokens` for GPT-5 and later numbered GPT models and numbered o-series models. It does not retry rejected requests automatically. Advice cannot approve, download or rename media. Review the queue manually before dispatch.
+每次排名请求可能向配置的服务披露最多 12 个待审标题、分辨率、位置索引和偏好文本。Web 审核选取当前筛选结果中前 12 条合格待审项，排除跳过和受阻项。选择过期时请求失败，不替换标题。服务不会收到内部 ID 或本地显示顺序。未显式选择时沿用旧版最新优先的数量限制，排除跳过项。有版本清单时使用所选分辨率。标题可能暴露兴趣。
 
-### After preview
+服务器用 SQLite 缓存结果，每小时最多发起六次新请求。顾问输出上限为 1,200 tokens。GPT-5 及后续带编号 GPT 模型和带编号的 o 系列模型使用 `max_completion_tokens`。请求被拒后不自动重试。建议不能批准、下载或重命名媒体。派发前请人工审核队列。
 
-Once a preview decision is saved, local review offers a separate content
-vote. Like or dislike the cast, theme, story, or cast and theme together.
-Only matching candidate metadata contributes to local shortlist scores.
-Missing evidence has no effect. Changing a file decision never casts a vote.
-One versioned vote per candidate can be changed or cleared. A stale edit
-requires a refresh. A linked library rating or favorite takes precedence.
-This signal is confined to local candidate ranking and is not sent to the
-advisor, shared library or paired devices.
+### 预览之后
 
-### Match sources before approval
+保存预览决定后，本机审核提供独立内容投票。可对演员、题材、剧情或演员和题材合并表达喜欢或不喜欢。仅匹配的候选元数据影响本地入选分数，缺失依据不计。修改文件决定不会投票。每项候选有一份带版本号的投票，可修改或清除。编辑过期须刷新。已关联的库评分或收藏优先。此信号仅用于本地候选排名，不发送给顾问、共享库或已配对设备。
 
-The pending queue now uses the same version selection rules as dispatch when
-an inventory is configured. Filter pending rows to show only matched versions.
-A missing, conflicting, already indexed or ineligible version stays reviewable.
-No pending row can be dispatched. Without inventory, declared feed quality
-continues to guide review.
+### 批准前匹配来源
 
-When sources are configured, local review shows the last refresh time,
-schedule and any failed source categories. Refresh on demand once per minute.
-The same worker handles periodic and manual checks. No endpoint or credential
-can be supplied by the browser. Status resets on restart.
+配置清单后，待审队列与派发使用相同的版本选择规则。可筛选只显示版本匹配的待审行。版本缺失、冲突、已索引或不合格时仍可审核。待审项一律不能派发。无清单时继续按订阅源声明的画质审核。
 
-Use `-discover-every 30m` to refresh configured local feed and version
-directories as well as subscriptions. The minimum interval is 15 minutes.
-Publish complete JSON files by atomic rename. An invalid live inventory
-withdraws previous dispatch plans until a complete refresh succeeds.
-Local feed imports are atomic per file and preserve decisions.
+配置来源后，本机审核显示上次刷新时间、计划及失败的来源类别。每分钟可按需刷新一次。定时和手动检查共用同一工作进程。浏览器不能提供端点或凭据。重启后状态重置。
 
-Alternatively, include both `"height":1080` and `"subtitles":true` in every
-entry of one private receiver manifest to derive the version inventory at
-startup. Omit both version flags in that case. This works for verified direct
-files and 115 Open tasks. Update trusted manifests only while stopped.
-The version planner receives no URLs or info hashes.
+使用 `-discover-every 30m` 刷新已配置的本地订阅目录、版本目录和订阅，最短间隔 15 分钟。通过原子重命名发布完整 JSON 文件。在线清单无效时撤下原派发计划，直至完整刷新成功。本地订阅按文件原子导入，保留已有决定。
 
-The loopback candidate dialog accepts up to 100 favorite actors. A matching
-cast gets two extra local points once per candidate. It cannot override
-quality eligibility. This list is stored in the private database and its
-backups. It is excluded from device, remote Web and model inputs. For equal
-quality tiers and personal scores, rank by the average of each source's
-`(rating - 5) * votes / (votes + 20)` on the 0–10 scale. Unknown or zero
-counts contribute no evidence. This tie-break does not grant the 720p
-exception or modify a rating. Clear the list to remove the boost.
+也可在同一份私有接收端清单的每个条目中同时加入 `"height":1080` 和 `"subtitles":true`，启动时生成版本清单。此时省略两个版本参数。适用于校验直链文件和 115 Open 任务。仅在停机时更新可信清单。版本规划器不会收到 URL 或信息哈希。
 
-### Receive a verified file locally
+本机候选对话框最多接受 100 名喜爱演员。演员匹配时每个候选仅加两分，不改变画质资格。名单保存在私有数据库及其备份中，不提供给设备、远程 Web 或模型。画质等级和个人分数相同时，在 0–10 分制下按各来源 `(rating - 5) * votes / (votes + 20)` 的平均值排序。票数未知或为零时不计入。此排序不授予 720p 例外，也不修改评分。清空名单可取消加分。
 
-For authorized direct downloads, start the native server with a dedicated
-private staging directory and a separate receiver manifest, for example
+### 在本地接收经过校验的文件
+
+对于获授权的直链下载，用专用私有暂存目录和独立接收清单启动原生服务器。例如
 
     luma -local /media/library -staging /media/incoming -feeds /private/feeds -versions /private/versions -receiver-manifest /private/sources.json -receiver-max-bytes 10737418240
 
-Keep the manifest outside the library, staging directory and feed directories.
-Use an operator-owned JSON array. For each version, supply the exact opaque
-`sourceId`, planned `target`, trusted direct HTTPS `url`, positive integer
-`bytes` and lowercase hexadecimal `sha256` from the provider. For example,
-replace the illustrative values below with the trusted file's actual details.
+清单须放在媒体库、暂存目录和订阅目录以外。使用由操作员管理的 JSON 数组。为每个版本提供准确的不透明 `sourceId`、计划 `target`、可信 HTTPS 直链 `url`、正整数 `bytes` 和提供方给出的小写十六进制 `sha256`。请将示例值替换为可信文件的实际信息。
 
     [{"sourceId":"source_1","target":"DEMO-123.mkv","url":"https://media.example/clip.mkv","bytes":6,"sha256":"bef57ec7f53a6d40beb640a780a639c83bc29ac8a9816f1fc6c5c6dcd93c4721"}]
 
-Only explicit local review can start a transfer. The server loads the manifest
-at startup and limits the sum of declared sizes to the configured byte budget.
-One transfer can run at a time. The browser sees the expected digest and size,
-never the source URL. Use HTTPS without credentials, query strings or redirects.
-Loopback HTTP is available for a trusted local source. The receiver cannot run
-alongside a dispatch webhook or cloud staging. No model or feed supplies URLs.
-Keep the review tab open until the transfer finishes. On a verified download
-the queue opens the staged preview. Import requires a separate confirmation
-and the import settings below.
+只有本机审核明确确认后才能启动传输。服务器启动时加载清单，声明大小之和不得超过配置的字节预算。同时只能运行一个传输。浏览器能看到预期摘要和大小，看不到来源 URL。使用无凭据、查询字符串和重定向的 HTTPS 链接。可信本地来源可用回环 HTTP。此接收端与派发 Webhook、云端暂存互斥。模型和订阅源均不提供 URL。保持审核标签页打开直至传输结束。下载通过校验后，队列打开暂存预览。导入需另行确认并按下文配置。
 
-The server reserves the dispatch before connecting and publishes only the
-complete verified file without overwriting an existing path. If the server
-stops after publication, restarting with the same manifest verifies the file
-locally before accepting it. Failed or interrupted requests remain unresolved
-and are never automatically retried. Inspect the destination and the audit
-record before taking further action. Review leftover hidden partial files
-with the service stopped. The receiver does not process torrents or magnets.
+服务器先预留派发再连接，只发布完整且通过校验的文件，不覆盖已有路径。若发布后服务器停止，以相同清单重启时会先在本地校验文件再受理。失败或中断的请求保持未解决状态，不自动重试。进一步操作前检查目标和审计记录。停服后检查残留的隐藏临时文件。此接收端不处理种子或磁力链接。
 
-### Submit an approved 115 Open task
+### 提交已批准的 115 Open 任务
 
-This optional integration targets the OpenList v4.2.10 offline download API.
-It is disabled by default. Use only media you are authorized to acquire. Enable
-the 115 Open tool on the operator-managed OpenList instance first. Use a
-dedicated flat staging folder on the 115 Open driver, separate from libraries.
-Set the read-only staging options below. Supply a distinct, narrowly scoped
-`LUMA_OFFLINE_TOKEN` for an account allowed to write and add offline tasks
-in the same folder. Both accounts must resolve the configured path to the
-same storage. Do not use a global administrator token.
+此可选集成面向 OpenList v4.2.10 离线下载 API，默认关闭。仅获取有权取得的媒体。先在操作员管理的 OpenList 实例启用 115 Open 工具。在 115 Open 驱动上使用独立于媒体库的专用单层暂存目录。按下文配置只读暂存。另为可在同一目录写入和添加离线任务的账户提供权限受限的独立 `LUMA_OFFLINE_TOKEN`。两个账户必须将配置路径解析到同一存储。切勿使用全局管理员令牌。
 
-Pass `-offline-manifest /private/offline.json -offline-max-tasks 5` to allow
-up to five entries in this startup manifest. This limit counts entries, not
-bytes or provider charges. Use a private JSON array like the following,
-substituting a 40-character lowercase hexadecimal BitTorrent v1 info hash
-from a permitted source.
+传入 `-offline-manifest /private/offline.json -offline-max-tasks 5` 可在本次启动清单中允许最多五项。此限制只计算条目数，不限制字节数或服务商费用。使用如下私有 JSON 数组，将占位符换成获准来源的 40 位小写十六进制 BitTorrent v1 信息哈希。
 
     [{"sourceId":"source_1","target":"DEMO-123.mkv","infoHash":"<authorized info hash>","deliveredName":"Original.mkv"}]
 
-For a single inventory and allowlist, include both `height` and `subtitles` on every row. You may supply `magnet` instead of `infoHash`. A magnet must contain one hexadecimal v1 BTIH topic. Luma discards all other parameters and generates a stable source ID if omitted. Never commit manifests or links.
+若要共用版本清单和允许列表，每行须同时包含 `height` 和 `subtitles`。可用 `magnet` 代替 `infoHash`。磁力链接须包含一个十六进制 v1 BTIH 主题。Luma 丢弃其他所有参数，未提供来源 ID 时生成稳定 ID。切勿提交清单或链接到版本库。
 
     [{"target":"DEMO-123.mkv","height":1080,"subtitles":true,"magnet":"magnet:?xt=urn:btih:<authorized 40 hex digits>"}]
 
-Start with `-offline-preview /private/offline.json` to check the selections in local Web review without a receiver, storage credentials or task submission. It requires version fields and excludes other inventories and dispatch endpoints. To enable submission later, replace the preview flag with the offline manifest and budget options above and configure staging.
+先用 `-offline-preview /private/offline.json` 启动，在本机 Web 审核中检查选择，无需接收端或存储凭据，不提交任务。此模式要求提供版本字段，与其他清单和派发端点互斥。要启用提交，请用上述离线清单和预算参数替换预览参数，并配置暂存区。
 
-Only the local operator can submit a matching approved plan. The server builds
-one magnet from the hash, without tracker parameters, and requests the 115 Open
-tool with `delete_never`. No retry is issued by Luma after reservation, including
-when the response is lost. OpenList may retry its own queued job. A submission
-can consume quota and create multiple files. OpenList controls collision behavior.
-Use a dedicated empty folder and check provider limits before confirming.
-The directory preflight cannot prevent concurrent changes or detect unexpected
-filenames inside a torrent.
+只有本机操作员可提交匹配的已批准计划。服务器从哈希构造一条不含 tracker 参数的磁力链接，用 `delete_never` 请求 115 Open 工具。预留后即使响应丢失，Luma 也不重试。OpenList 可能重试自身队列中的任务。一次提交可能消耗配额并创建多个文件。名称冲突由 OpenList 处理。请使用专用空目录，确认前检查提供方限制。目录预检无法防止并发变更或发现种子内的意外文件名。
 
-Query each submitted job from the review dialog. Only its own stored task ID is
-queried. The progress display does not prove delivery. Refresh files to match
-the exact top-level name or a single file inside an identically named directory matching the accepted offline receipt. Optional `deliveredName` defaults to the planned
-target and must use the same extension. Other nested and multi-file deliveries
-require operator review. Luma never renames the cloud source.
-Keep the same staging origin and path across restarts. This mode excludes
-webhook dispatch and the local verified receiver. Tested against a simulated
-API. Live provider behavior still requires a scoped trial.
+在审核对话框逐个查询已提交任务，只查询该任务已保存的 ID。进度显示无法证明交付。刷新文件列表，按已受理的离线回执精确匹配顶层文件名，或匹配同名目录内的单个文件。可选 `deliveredName` 默认为计划目标，扩展名须相同。其他嵌套和多文件交付需人工审核。Luma 不会重命名云端源文件。重启时保持暂存源地址和路径不变。此模式与 Webhook 派发和本地校验接收端互斥。已使用模拟 API 测试，实际服务行为仍需限定范围试用。
 
-### Review staging
+### 审核暂存区
 
-To review deliveries before indexing, pass `-staging DIRECTORY` on the native
-server. Use a dedicated flat directory outside all library roots and mounts.
-Only a trusted receiver should publish finished files here, using atomic
-rename and a fresh modification time. Never reuse the same size and timestamp
-for a replacement. Identity uses the directory, target name, size and mtime,
-without hashing video contents. Keep hard links and mount aliases out.
-The loopback review dialog offers inline browser playback for a matching
-approved, accepted delivery. Reload the queue after delivery. Playback depends
-on browser codec support. Staging decisions apply only to that staged version.
-They never import files, change library recommendations or expose videos to
-paired clients. The server only reads this directory.
+要在索引前审核交付，在原生服务器传入 `-staging DIRECTORY`。使用所有媒体库根目录和挂载点以外的专用单层目录。只允许可信接收端通过原子重命名和新的修改时间发布完整文件。替换时不得同时沿用相同大小和时间戳。身份由目录、目标名、大小和 mtime 确定，不对视频内容计算哈希。避免硬链接和挂载别名。
 
-For a remote read-only delivery folder, use `-staging-openlist ORIGIN` and
-`-staging-dir /incoming` instead of `-staging`. Use HTTPS or HTTP on 127.0.0.1.
-Supply a dedicated read-only `LUMA_STAGING_TOKEN` through the service environment.
-Keep this directory separate from all library mounts, including aliases.
-Only matching approved and accepted deliveries with a positive size and valid
-modification time appear in loopback review. Each play or seek obtains a new
-listing and proxies the signed OpenList stream. The browser receives no storage
-credential or signed URL. A change to size or modification time invalidates
-previous decisions. Use a trusted receiver that publishes complete files
-atomically and changes the timestamp on replacement. Do not reuse a name with
-the same size and timestamp. Listing failures leave the review queue available.
-Cloud staging never changes cloud contents. With local import enabled, a confirmed copy reads a full signed stream, checks its declared byte count and rechecks the remote identity before local publication.
+对于匹配且已批准、已受理的交付，本机审核对话框提供浏览器内嵌播放。交付后重新加载队列。播放取决于浏览器编码支持。暂存决定仅作用于该暂存版本，不导入文件、改变库推荐或向配对客户端公开视频。服务器只读此目录。
 
-To opt into copying a kept delivery into a trusted local library, combine
-`-local DIRECTORY -local-rescan -staging DIRECTORY` with
-`-staging-import-max-bytes 10737418240` (example limit of 10 GiB per file).
-For cloud delivery replace `-staging DIRECTORY` with the read-only OpenList options above. The default is zero, which disables writes. Use a stable private destination
-directory on a filesystem supporting hard links. Only Luma should write it.
-The loopback operator confirms the exact target and family visibility separately.
-Luma checks the decision again after copying and publishes the complete private
-copy without replacing a path. The staging original remains independent.
-The local review page groups pending candidates by the next decision. A blocked
-version takes precedence (missing source, replacement needed, or manual check).
-Without a block, unknown height needs more data. Favorite cast, classic and
-explicitly rating-qualified items get priority at eligible quality, or a
-replacement hint below it. Missing descriptive evidence can be filtered
-separately. Counts precede other filters. Groups never approve, archive or
-dispatch a candidate. Qualification requires an explicit rule or manual choice.
+远程只读交付目录请用 `-staging-openlist ORIGIN` 和 `-staging-dir /incoming` 替换 `-staging`。使用 HTTPS 或 127.0.0.1 上的 HTTP。通过服务环境提供专用只读 `LUMA_STAGING_TOKEN`。此目录须与所有媒体库挂载点及其别名分开。只有匹配且已批准、已受理、大小为正且修改时间有效的交付才会出现在本机审核中。每次播放或跳转都重新列举目录并代理 OpenList 签名流。浏览器不会收到存储凭据或签名 URL。大小或修改时间变化会使原决定失效。使用可信接收端原子发布完整文件，替换时更新时间戳。同名文件不得同时沿用相同大小和时间戳。列举失败时审核队列仍可用。云端暂存不会修改云端内容。启用本地导入后，确认复制会读取完整签名流，检查声明字节数，并在本地发布前再次核验远程身份。
 
-For newly confirmed imports, private shortlist ranking can use the original
-candidate's cast, genres and plot to fill missing fields when learning from
-ratings. Only the dedicated private library also displays these fields on
-startup and rescan. Existing sidecar fields win. With translation configured,
-the private catalog reuses an exact cached translation for the same plot,
-endpoint and model. A cache miss displays the original without sending
-candidate text for translation. Family catalog metadata stays unchanged.
-When a private import has no sidecar poster, the private catalog can also
-display a local JPEG from `-candidate-covers`. The image is decoded and
-re-encoded on demand, with no remote fallback. Adding a missing cover
-requires a rescan. The link requires the same local ID, byte length and modification time. These checks cannot distinguish
-a replacement that preserves all three. Earlier imports are never inferred
-from filenames alone.
+要将决定保留的交付复制到可信本地库，同时使用 `-local DIRECTORY -local-rescan -staging DIRECTORY` 和 `-staging-import-max-bytes 10737418240`（示例上限为每个文件 10 GiB）。云端交付请将 `-staging DIRECTORY` 换成上述 OpenList 只读选项。默认上限为零，禁止写入。在支持硬链接的文件系统上使用稳定的私有目标目录，仅允许 Luma 写入。本机操作员分别确认精确目标和家庭可见性。Luma 在复制后复核决定，发布完整私有副本，不替换已有路径。暂存原件保持独立。
 
-Previously indexed names and completed imports block replay. After an interruption,
-check the destination and rescan before retrying. If publishing succeeded but
-the database commit failed, the destination is authoritative. With Luma stopped,
-review residual hidden `.luma-*.part` files before manual cleanup. They are never
-indexed. A local archive decision does not revoke existing playback grants.
+本机审核页按下一步决定对待审候选分组。优先处理版本受阻项（缺少来源、需要替换或人工检查）。未受阻但高度未知时需补充数据。喜爱演员、经典作品和明确通过评分资格的条目在画质合格时优先，画质不足时提示替换。可单独筛选缺少描述依据的条目。计数在其他筛选前完成。分组不批准、归档或派发候选。资格须由明确规则或人工选择授予。
 
-On the loopback review page, filter the queue by stage, code or title. When an
-accepted target matches exactly one playable file, verify its content in the
-player and return to the original candidate. Keep, archive and mark for upgrade
-are reversible local decisions. Archive excludes that media ID and other
-versions with the same work ID from recommendations. It leaves search and
-playback available. Upgrade records a request for a better copy. Neither
-action moves files, contacts the receiver, changes ratings or reopens dispatch.
-Changing a decision requires the latest review version. A different file ID
-with the same name needs a fresh decision. Replacing a file at the same path
-retains its ID.
+对于新确认的导入，私密候选排名在根据评分学习时，可用原候选的演员、类型和简介补齐缺失字段。只有独立私密库也会在启动和重新扫描时展示这些字段。已有伴随文件字段优先。配置翻译后，私密目录复用简介、端点和模型完全相同的缓存译文。未命中时展示原文，不发送候选文本翻译。家庭库元数据不变。
 
-### Reviewing evidence
+私密导入缺少配套海报时，私密目录也可显示来自 `-candidate-covers` 的本地 JPEG。图片按需解码和重新编码，不回退到远程来源。补加封面后需重新扫描。关联要求本地 ID、字节长度和修改时间一致，三者均不变的替换无法识别。不会仅凭文件名推断早期导入。
 
-Before watching, mark a pending candidate as wanted or uninteresting. The follow-up selector lets you apply this signal to cast, genres, both (default), or just this item. Item-only feedback leaves other candidates unchanged. With at least 20 pending items, genre labels found on more than 10% of them are ignored for interest propagation.
-Undo the latest home choice directly, or use the wanted, skipped and
-unmarked shortcuts to review pending items later. The preference filter
-combines with search and rating filters. Only visible eligible rows count
-toward a 720p recheck. Wanted items move up within
-their quality tier. Skipped items leave the private home shelf but remain
-in review. Shared cast and genres give unmarked candidates a small ranking
-adjustment while the source candidate is pending. Choices do not change
-quality rules, approve downloads or count as a viewing verdict.
+曾索引的名称和已完成的导入会阻止重放。中断后先检查目标并重新扫描，再考虑重试。若发布成功但数据库提交失败，以目标为准。停用 Luma 后检查残留的隐藏 `.luma-*.part` 文件，再手动清理。这些文件不会被索引。本地归档决定不会撤销已有播放授权。
 
-In the loopback review dialog, expand a candidate to inspect its cast, genres,
-synopsis and individual ratings. Feed records can carry up to eight unique
-sources. Scores default to 0–10. Set `"max":5` for a five-point source
-or `"max":10` for ten points. Luma normalizes once to 0–10 for storage,
-display, ranking and rules. It never guesses the scale from a low score.
-An absent vote count is unknown. Zero means a known
-count of zero. By default, ratings alone do not grant a quality exception.
+在本机审核页按阶段、番号或标题筛选队列。已受理目标恰好匹配一个可播放文件时，在播放器中核实内容再返回原候选。保留、归档和标记升级都是可撤销的本地决定。归档将该媒体 ID 及相同作品 ID 的其他版本排除出推荐，仍可搜索和播放。升级记录对更好版本的需求。两者都不会移动文件、联系接收端、改变评分或重新开放派发。修改决定需要最新审核版本。同名但文件 ID 不同时需重新决定。同路径替换会保留文件 ID。
 
-For existing pending items, choose a trusted rating source and enter the minimum
-score in local Web review. Optionally require a minimum vote count. The 720p recheck button counts only visible
-non-classics with a recorded height of 720–1079 and no prior qualification.
-Confirmation permanently marks up to 200 matches as rating-qualified in
-one transaction. A stale status or failed threshold cancels the batch.
-The action records the evidence, leaves decisions pending and does not
-save a rule for future imports. A higher minimum later does not revoke
-previous qualifications. Version matching still checks the actual source.
+### 审核依据
 
-To allow 720p when a trusted feed first supplies qualifying ratings, pass
-`-rating-rule Survey:8.2:50 -rating-rule Panel:9:100` (example thresholds).
-Each rule requires a source, a minimum score and a vote policy. Use `Survey:8.2:any` to explicitly accept scores without vote counts, or leave the Web minimum votes field blank.
-One source must meet both inclusive thresholds. Source names ignore case.
-Missing counts never qualify under a numeric minimum, even zero. A feed supplies its own source labels, so
-configure only trusted inputs. While rules are enabled, the feed's
-`qualified` flag is ignored. Explicit manual entries and classic status
-remain available. The 720p floor still applies.
+观看前可将待审候选标为想看或不感兴趣。随后选择让信号作用于演员、类型、两者（默认）或仅此项。仅此项的反馈不影响其他候选。待审项至少 20 条时，出现比例超过 10% 的类型标签不参与兴趣传播。
 
-Both directory imports and HTTPS discovery record the first matching rule
-with the evidence in the local review queue. A match leaves the candidate
-pending. It never approves or dispatches a request. Adding ratings to a
-pending item without ratings can qualify it. A later import can supply a
-missing count if the source and normalized score match. This new evidence
-can trigger an enabled rule. Existing counts (including zero), scores,
-matches and reviewed items are preserved.
+可直接撤销首页最近一次选择，或通过想看、已跳过和未标记快捷入口稍后复查待审项。偏好筛选可与搜索和评分筛选组合。仅可见且合格的行计入 720p 复核。想看项在同一画质等级中前移。跳过项移出私密首页推荐栏，仍保留在审核中。来源候选待审期间，共同演员和类型会小幅调整未标记候选的排名。这些选择不改变画质规则、不批准下载，也不算观后评价。
+
+在本机审核对话框展开候选可查看演员、类型、简介和各项评分。订阅记录最多包含八个不同来源。评分默认 0–10 分。五分制设 `"max":5`，十分制设 `"max":10`。Luma 一次性换算为 0–10 分，用于存储、显示、排名和规则判断，不根据低分猜测量表。缺少票数表示未知，零表示已知为零。默认仅凭评分不能获得画质例外。
+
+对于已有待审项，在本机 Web 审核中选择可信评分来源并输入最低分，可选最低票数。720p 复核按钮只统计可见、非经典、已记录高度为 720–1079 且此前未获资格的条目。确认后在一个事务内永久标记最多 200 项为评分合格。状态过期或门槛不满足都会取消整批操作。操作记录依据，保留待审状态，不为后续导入保存规则。以后提高下限不会取消已获资格。版本匹配仍检查实际来源。
+
+要在可信订阅首次提供达标评分时允许 720p，传入 `-rating-rule Survey:8.2:50 -rating-rule Panel:9:100`（示例门槛）。每条规则需指定来源、最低分和票数策略。用 `Survey:8.2:any` 明确接受缺少票数的评分，或将 Web 最低票数字段留空。同一来源必须同时达到两项下限，含边界值。来源名忽略大小写。票数未知无法通过任何数字下限，包括零。来源标签由订阅自行提供，仅配置可信输入。启用规则后忽略订阅的 `qualified` 标记，仍可显式手动录入或标为经典。最低画质仍为 720p。
+
+目录导入和 HTTPS 发现都在本机审核队列记录首条匹配规则及依据。匹配后仍待审，不自动批准或派发。为无评分待审项补充评分可使其获得资格。后续导入中来源和换算后分数一致时可补充缺失票数。新依据可触发已启用的规则。已有票数（含零）、分数、匹配和已审项均保留。
 
 ```json
 [{"code":"TEST-123","height":1080,"actors":["Example"],"genres":["Mystery"],"plot":"A pilot flies.","ratings":[{"source":"Survey","score":8.3,"votes":120},{"source":"Panel","score":7.1}]}]
 ```
 
-Candidate translation is disabled by default. To offer it on the local review
-page, configure the translation endpoint and model above and add
-`-candidate-translation-hourly 6`. The limit accepts 1–60 new attempts per
-rolling hour, including failed calls. HTTPS requires `-allow-remote-translation`.
-Click Translate to send a synopsis immediately. Only the synopsis is
-sent as user content. Opening details does not call the provider. The original
-and cached translation remain separate. Protect the local database and its
-backups, which can contain both.
+候选翻译默认关闭。要在本机审核页提供翻译，请配置上述翻译端点和模型并加 `-candidate-translation-hourly 6`。每滚动一小时可设 1–60 次新尝试，失败调用也计入。HTTPS 需 `-allow-remote-translation`。点击 Translate 立即发送简介，用户内容仅含简介。打开详情不会调用服务。原文和缓存译文分开保存。请保护本地数据库及其备份，两者都可能含原文和译文。
 
-## Version matching
+<a id="version-matching"></a>
 
-Local and STRM movie sidecars can identify a work with a direct `<uniqueid type="imdb">tt1234567</uniqueid>` or `<uniqueid type="tmdb">12345</uniqueid>` child of `<movie>`. Use the same provider on every cut. IMDb takes precedence when both are present. The API exposes a hash for grouping. No provider lookup occurs. Malformed recognized identifiers, conflicting values for one provider and episode sidecars disable grouping. Correct the NFO and rescan. When adding identifiers to an existing library, rescan before renaming or editing synopses so an unambiguous prior group can transfer its favorite.
+## 版本匹配
 
-For movies without a recognized identifier and with an identical trimmed title, four-digit release year and original synopsis of at least 20 characters, the library returns a shared `workId`. This is a metadata heuristic. Correct a mistaken match in the source metadata and rescan. Episodes and incomplete records keep independent identities. A change to the original synopsis can break a match.
+本地和 STRM 电影的伴随文件可在 `<uniqueid type="imdb">tt1234567</uniqueid>` 或 `<uniqueid type="tmdb">12345</uniqueid>` 中标识作品，两者须为 `<movie>` 的直接子元素。各剪辑版本使用同一提供方。两者都有时 IMDb 优先。API 返回用于分组的哈希，不向提供方查询。受支持的标识符格式错误、同一提供方的值冲突或剧集伴随文件都会禁用分组。修正 NFO 后重新扫描。为已有媒体库添加标识符时，先重新扫描再改名或编辑简介，以便无歧义的原分组转移收藏。
 
-Use the version buttons on Web or Android to choose a file. Playback positions, ratings and technical complaints remain file-specific. A favorite applies to all matches and survives a rename if the same metadata is available. On first import an existing favorite on any matching file initializes the shared favorite. Central ranking counts each work once and ignores conflicting taste votes. A different cut never inherits another file's timestamp. Keep a matching SQLite backup before upgrading, since older servers cannot read shared favorites.
+没有可识别标识符的电影，若去除首尾空白的标题、四位上映年份和至少 20 个字符的原始简介均相同，媒体库会返回共享 `workId`。这是基于元数据的推断。误匹配时修正源元数据并重新扫描。剧集和记录不完整的条目保留独立身份。修改原简介可能解除匹配。
 
-### Transfer owner state after renaming one file
+用 Web 或 Android 的版本按钮选择文件。播放位置、评分和技术问题反馈按文件分别保存。收藏适用于所有匹配项，只要相同元数据仍可用，改名后也能保留。首次导入时任一匹配文件已有的收藏会初始化共享收藏。服务端排名每部作品只计一次，忽略冲突的喜好投票。不同剪辑版本不继承其他文件的播放时间点。升级前保留对应 SQLite 备份，旧服务器无法读取共享收藏。
 
-Stop the server, back up its SQLite database, and use the same complete
-local or STRM scan options you normally use. Run these commands privately.
-The first prints names and IDs, including historical records.
+### 单文件改名后迁移所有者状态
+
+停止服务器并备份 SQLite 数据库，沿用平时完整的本地或 STRM 扫描参数。在私有环境运行下列命令。第一条会打印名称和 ID，含历史记录。
 
 ```sh
 luma -index-only -db library.sqlite -local /media -relink-list
@@ -492,35 +302,22 @@ luma -index-only -db library.sqlite -local /media -relink-from OLD_ID -relink-to
 luma -index-only -db library.sqlite -local /media -relink-from OLD_ID -relink-to NEW_ID -relink-apply
 ```
 
-All three commands refresh the index. Only the last transfers owner state.
-Confirm both IDs identify the same file yourself. The checks cannot prove
-content identity. The old entry must be missing and the destination active
-with no existing file state. Source and known work grouping must agree.
-If an old index lacks a work mapping it cannot transfer to a grouped movie.
-A shared work favorite already follows the work. Independent favorites,
-ratings, reasons and progress move together. Revoke affected guest sessions
-before transferring, then pair again with the intended selection.
-This does not move files, redirect old URLs or grant access. A second rename
-can use a fresh destination, but reusing an earlier ID is refused.
+三条命令都会刷新索引，仅最后一条迁移所有者状态。请自行确认两个 ID 指向同一文件，检查无法证明内容相同。旧条目必须已缺失，目标必须有效且没有既有文件状态。来源和已知作品分组须一致。旧索引缺少作品映射时不能迁入已分组电影。共享收藏已随作品保留。独立收藏、评分、原因和进度一并迁移。迁移前撤销受影响的访客会话，之后按预期选择重新配对。此操作不移动文件、不重定向旧 URL，也不授予访问权。再次改名可使用新目标，禁止复用早先的 ID。
 
-On paired Android and TV clients, refresh the library and open the device dialog to find the matching number in the Web device list. Each pairing creates a new number. Signing out locally leaves the server grant in place until it expires or the host revokes it.
+在已配对的 Android 和电视客户端刷新媒体库，打开设备对话框，在 Web 设备列表查找对应编号。每次配对生成新编号。本地退出登录后，服务器授权仍保留至到期或主机撤销。
 
-## Guest devices
+## 访客设备
 
-Open pairing on the loopback Web interface. Family pairing shares the entire owner library, history and feedback. For a guest, choose the restricted list **before confirming** the six-digit code. Select 1 to 100 playable files and review the count. Each version is a separate grant. Existing devices keep their current access. To change a grant, disconnect that device and pair it again.
+在本机 Web 界面打开配对。家庭配对共享所有者的整个媒体库、历史和反馈。访客配对时，务必在**确认六位码之前**选择受限列表。选择 1 至 100 个可播放文件并核对数量。每个版本单独授权。已有设备保留当前权限。修改授权须先断开该设备，再重新配对。
 
-Revoking a device cancels its open media requests. The signed Android player
-checks the session when foreground playback opens or resumes and ten seconds
-after each check completes, including while paused or buffering. A confirmed
-401 closes playback and clears the saved session. Network errors alone do
-not sign a device out. Bytes already delivered cannot be recalled.
+撤销设备会取消其尚未结束的媒体请求。已签名的 Android 播放器在前台打开或恢复播放时检查会话，每次检查结束十秒后再次检查，暂停或缓冲时也一样。确认收到 401 后关闭播放并清除保存的会话。仅网络错误不会让设备退出登录。已交付的字节无法收回。
 
-Guest progress, ratings, favorites and recommendations belong to that device. The server filters file and image requests as well as the catalog. Grants follow file IDs, so replacing content at the same path can make the replacement available. Revoke access before reusing a shared path. Removing the pairing deletes its guest state. Revocation blocks new requests, but cannot recall data already delivered or stop every in-flight response. For recovery, follow [the offline checklist](docs/release.md).
+访客进度、评分、收藏和推荐归该设备所有。服务器同时过滤目录、文件和图片请求。授权跟随文件 ID，因此同路径替换内容可能使新内容可见。复用共享路径前请撤销权限。移除配对会删除该设备的访客状态。撤销可阻止新请求，但无法收回已交付的数据，也未必能停止所有传输中的响应。恢复见[离线检查清单](docs/release.md)。
 
-## Measuring recommendations
+## 衡量推荐效果
 
-The loopback Web footer offers optional recommendation statistics. Recording is off by default. Once enabled, only centrally ranked cards that remain at least half visible in the foreground for a continuous second count. A page load counts a card at most once. Opening a dialog or switching away interrupts the timer. Device and guest requests cannot access this endpoint.
+本机 Web 页脚提供可选推荐统计，默认关闭。启用后，仅服务端排名的卡片在前台连续一秒至少半张可见时才计数。每次页面加载每张卡片最多计一次。打开对话框或切离页面会中断计时。设备和访客请求无法访问此端点。
 
-The local SQLite database stores a work key, exposure count and whether the work already had progress when first shown. The report uses current family feedback, including later corrections. It shows distinct works, likes among rated suggestions, technical complaints, repeated exposure with a current dislike, and works with no initial progress that now have progress or a rating. These are observations, not proof that a recommendation caused a viewing. Disabling stops recording and retains the sample. Reset clears the sample and disables recording without clearing ratings.
+本地 SQLite 数据库存储作品键、曝光次数及首次展示时是否已有进度。报告使用当前家庭反馈，含后续修正，展示去重作品数、已评分推荐中的喜欢情况、技术问题反馈、目前不喜欢却重复曝光的作品，以及最初无进度而现在有进度或评分的作品。这些观测无法证明推荐促成观看。停用会停止记录并保留样本。重置会清空样本并停用记录，保留评分。
 
 启用设备 HTTPS 后，本机管理页的「连接设备」可复制地址和证书指纹。仅从可信管理页复制，将整行粘贴到 Android 服务器地址栏，核对后获取配对码。连接信息不授予媒体访问权，仍须在管理页确认六位码。

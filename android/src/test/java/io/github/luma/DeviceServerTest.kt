@@ -58,7 +58,7 @@ class DeviceServerTest {
         }
     }
 
-    // Short-lived JVM fixtures. Only a loopback socket is exposed, and no keys enter source control.
+    // 短期 JVM 测试环境只开放回环套接字，密钥不得进入版本库。
     private fun withServer(san: String, expired: Boolean = false, test: (String, String) -> Unit) {
         val store = File(folder.root, "fixture.p12")
         val password = UUID.randomUUID().toString()
@@ -88,7 +88,7 @@ class DeviceServerTest {
                         while (!reader.readLine().isNullOrEmpty()) Unit
                         client.getOutputStream().write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".toByteArray())
                     }
-                } catch (_: IOException) { /* Rejected handshakes are expected. */ }
+                } catch (_: IOException) { /* 预期握手被拒绝。 */ }
             }
         }
         try {

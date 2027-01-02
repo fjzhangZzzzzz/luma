@@ -23,8 +23,8 @@ type discoveryMonitor struct {
 	lastManual time.Time
 }
 
-// Scheduled and manual refresh share one writer. Never expose endpoint names,
-// paths, raw provider errors or credentials in the browser.
+// 定时刷新和手动刷新共用一个写入入口。浏览器端不得显示端点名称、
+// 路径、服务商原始错误或凭据。
 func (m *discoveryMonitor) poll(reload, manual bool) int {
 	m.mu.Lock()
 	if m.status.Running {

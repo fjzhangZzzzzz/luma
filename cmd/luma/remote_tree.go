@@ -7,16 +7,16 @@ import (
 	"unicode"
 )
 
-// A recursive scan is all-or-nothing. A broken or cyclic provider must not
-// replace the active library with a partial snapshot.
+// 递归扫描必须完整成功。若服务商出现故障或返回循环引用，
+// 不得用不完整的快照替换当前媒体库。
 const maxRemoteDirectories = 10000
 
 func validRemoteSegment(name string) bool {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return false
 	}
-	// Reject encoded path separators and dot segments even if an intermediary
-	// interprets percent escapes. A literal percent in a display name is fine.
+	// 拒绝编码后的路径分隔符和点路径段，防止中间节点解码百分号转义。
+	// 显示名称中可以包含普通百分号。
 	if decoded, e := url.PathUnescape(name); e == nil && decoded != name {
 		if decoded == "." || decoded == ".." || strings.ContainsAny(decoded, "/\\%") || strings.IndexFunc(decoded, unicode.IsControl) >= 0 {
 			return false

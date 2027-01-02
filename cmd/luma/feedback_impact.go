@@ -23,8 +23,8 @@ type feedbackComparison struct {
 	delta map[int64]float64
 }
 
-// Both scores use the same work groups, preview evidence, and feature frequencies.
-// Actor preferences and candidate interests add identical offsets on both sides.
+// 两次评分采用相同的作品分组、试看依据和特征频次。
+// 演员偏好和候选兴趣对两次评分的调整量相同。
 func (c *feedbackComparison) compare(states map[string]state, score func(map[string]state) []recommendation, current []recommendation, review map[string]int64) {
 	s := states[c.id]
 	if s.Rating == "" {

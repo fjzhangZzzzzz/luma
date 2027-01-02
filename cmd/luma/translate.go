@@ -18,8 +18,8 @@ import (
 
 var translationFailed = errors.New("plot translation unavailable")
 
-// The caller separately requires explicit consent for remote HTTPS providers.
-// Plain HTTP is restricted to literal loopback addresses. No proxy or redirect.
+// 调用方须另行取得使用远程 HTTPS 服务的明确同意。
+// 明文 HTTP 仅允许使用回环 IP 地址字面量，禁用代理和重定向。
 func translationURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" {
@@ -42,7 +42,7 @@ func translationURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
-// Prefer skipping ambiguous Han-only text to sending Chinese summaries.
+// 纯汉字文本难以判断语种时直接跳过，以免发送中文简介。
 func needsTranslation(s string) bool {
 	if len(s) > 16<<10 || strings.Contains(s, "://") || strings.ContainsAny(s, "\\/") {
 		return false

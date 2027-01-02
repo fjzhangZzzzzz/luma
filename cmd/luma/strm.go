@@ -28,7 +28,7 @@ func validSTRMPath(p string) bool {
 	return utf8.ValidString(p) && path.Clean(p) == p && !strings.ContainsAny(p, "%\\?#") && strings.IndexFunc(p, unicode.IsControl) < 0
 }
 
-// STRM files are data, never a source of arbitrary network destinations.
+// STRM 文件只提供数据，不得用于指定任意网络目标。
 func strmTarget(raw, origin, prefix string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.User != nil || u.Scheme+"://"+u.Host != origin || strings.ContainsAny(raw, "#\n\r\t") ||
@@ -63,8 +63,8 @@ func strmRequest(r *http.Request, target *url.URL) (*http.Response, error) {
 }
 
 func strmProxy(initial *url.URL, refresh func() (*url.URL, error)) http.HandlerFunc {
-	// URLs are immutable. Concurrent seeks may validate different generations;
-	// a late result must not overwrite a newer verified signature.
+	// URL 不可变。并发跳转可能验证不同代次的签名，
+	// 迟到的结果不得覆盖较新的已验证签名。
 	var current atomic.Pointer[url.URL]
 	current.Store(initial)
 	open := func(w http.ResponseWriter, r *http.Request) {
@@ -184,7 +184,7 @@ func scanSTRM(root, origin, allowedPrefix string) ([]item, error) {
 		x := item{Source: "STRM", Name: f.Name(), ID: identify("STRM", root, rel), open: strmProxy(target, refresh)}
 		describe(dir, &x, rel)
 		if x.poster != nil {
-			// The scan handle closes on return. Resolve the poster in a confined root again on demand.
+			// 返回时扫描句柄会关闭。需要海报时，在受限根目录内重新解析其路径。
 			id := x.ID
 			x.poster = func(w http.ResponseWriter, r *http.Request) {
 				d, e := os.OpenRoot(root)

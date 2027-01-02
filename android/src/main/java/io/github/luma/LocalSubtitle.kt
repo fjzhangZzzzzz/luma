@@ -27,7 +27,7 @@ internal class LocalSubtitle(private val bytes: ByteArray, val mime: String) {
         require(found)
     }
 
-    // This source has no access to the authenticated HTTP factory or the document URI.
+    // 此来源不能访问已认证的 HTTP 工厂或文档 URI。
     fun merge(video: MediaSource): MediaSource {
         val config = MediaItem.SubtitleConfiguration.Builder(Uri.parse("memory:///subtitle"))
             .setId(LOCAL_TRACK).setLabel("本地字幕").setMimeType(mime)

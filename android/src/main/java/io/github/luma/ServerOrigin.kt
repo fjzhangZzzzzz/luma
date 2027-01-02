@@ -12,7 +12,7 @@ internal fun serverOrigin(input: String): String? {
     if (!uri.scheme.equals("http", true) || uri.port !in 1..65535 ||
         uri.rawAuthority != "${uri.host}:${uri.port}") return null
 
-    // Only canonical dotted-decimal RFC 1918 literals. Never resolve a hostname to authorize HTTP.
+    // 仅允许规范的 RFC 1918 点分十进制地址，不通过解析主机名授权 HTTP。
     val octets = uri.host.split('.').map {
         val n = it.toIntOrNull() ?: return null
         if (n !in 0..255 || it != n.toString()) return null
@@ -24,7 +24,7 @@ internal fun serverOrigin(input: String): String? {
     return "http://${uri.rawAuthority}"
 }
 
-// Stored origins must match verbatim. Only debug builds may restore the fixed ADB tunnel.
+// 保存的来源必须逐字匹配。仅调试版可恢复固定的 ADB 隧道。
 internal fun sessionOrigin(value: String): String? {
     if (BuildConfig.DEBUG && value.isNotEmpty() && value == BuildConfig.ADB_ORIGIN) return value
     return value.takeIf { serverOrigin(it) == it }

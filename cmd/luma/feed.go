@@ -81,8 +81,8 @@ type candidateRatings []candidateRating
 
 var ratingSource = regexp.MustCompile(`^[\p{L}\p{Nd}][\p{L}\p{Nd}._-]{0,31}$`)
 
-// Required scores may be zero. Omit an unknown vote count to distinguish it
-// from a reported count of zero.
+// 必填评分可以为零。投票数未知时省略该字段，
+// 以区别于明确报告的零票。
 func (ratings *candidateRatings) UnmarshalJSON(data []byte) error {
 	var entries []struct {
 		Source string          `json:"source"`
@@ -124,8 +124,8 @@ func (ratings *candidateRatings) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Optional evidence stays local. The advisor only reads the original queue
-// fields; imported metadata cannot approve an item or change an existing vote.
+// 可选依据仅保留在本地。顾问只读取原有队列字段，
+// 导入的元数据不能批准条目或修改已有投票。
 type candidateFeatures struct {
 	Ratings candidateRatings `json:"ratings,omitempty"`
 	Actors  []string         `json:"actors,omitempty"`
@@ -213,8 +213,8 @@ func importFeed(db *sql.DB, data []byte, rules ...ratingRule) error {
 	return tx.Commit()
 }
 
-// Fill missing fields independently across sources. Only newly stored rating
-// sources can trigger a qualification rule. Never rewrite a reviewed item.
+// 从多个来源逐字段补齐缺失信息。只有新存入的评分来源才能触发资格判定规则。
+// 不得改写已审核的条目。
 func saveCandidateFeatures(tx *sql.Tx, code string, v candidateFeatures, rules ...ratingRule) error {
 	if len(v.Actors)+len(v.Genres)+len(v.Plot)+len(v.Ratings) == 0 {
 		return nil
@@ -252,7 +252,7 @@ next:
 	for _, rating := range v.Ratings {
 		for i, prev := range current.Ratings {
 			if strings.EqualFold(prev.Source, rating.Source) {
-				// Only complete evidence for the exact stored score. Zero is known.
+				// 仅当评分与已存分数完全一致时才补充依据。零是已知分数。
 				if prev.Score == rating.Score && prev.Votes == nil && rating.Votes != nil {
 					current.Ratings[i].Votes = rating.Votes
 					added = append(added, current.Ratings[i])

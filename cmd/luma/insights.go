@@ -20,8 +20,8 @@ type insightSummary struct {
 	Technical  int  `json:"technical"`
 }
 
-// No title, raw feedback, timestamp, request identifier or viewing history is
-// copied into analytics. Corrected ratings are read directly from active media.
+// 分析数据不包含片名、原始反馈、时间戳、请求标识或观看历史。
+// 直接从当前有效媒体中读取修正后的评分。
 func readInsights(db *sql.DB) (insightSummary, error) {
 	var s insightSummary
 	e := db.QueryRow(`WITH works AS (
@@ -157,8 +157,8 @@ func recordInsights(db *sql.DB, items []item, ids []string, rank func(map[string
 		return 500
 	}
 	defer tx.Rollback()
-	// openStore uses one SQLite connection. Refuse a stale batch if feedback,
-	// consent or the active index changed during the ranking calculation.
+	// openStore 只使用一个 SQLite 连接。排名计算期间若反馈、
+	// 授权或当前索引发生变化，则拒绝写入这批过期结果。
 	var unchanged bool
 	if tx.QueryRow("SELECT enabled AND total_changes()=? FROM insight_settings WHERE id=1", revision).Scan(&unchanged) != nil {
 		return 500

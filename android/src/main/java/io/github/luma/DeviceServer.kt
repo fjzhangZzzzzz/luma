@@ -22,7 +22,7 @@ internal fun parseDeviceSetup(line: String): DeviceServer? {
     return DeviceServer(origin, pin)
 }
 
-// The immutable server is captured together with the bearer for each media and poster request.
+// 请求媒体和海报时，一并固定服务地址与对应的访问令牌。
 internal class DeviceServer(val origin: String, val pin: String = "") {
     init {
         require(sessionOrigin(origin) != null)
@@ -41,7 +41,7 @@ internal class DeviceServer(val origin: String, val pin: String = "") {
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         if (pin.isNotEmpty()) {
-            // Retain the platform hostname verifier. No changes to process or device trust.
+            // 保留平台主机名校验，不修改进程或设备的信任设置。
             (connection as HttpsURLConnection).sslSocketFactory = sockets
         }
         return connection

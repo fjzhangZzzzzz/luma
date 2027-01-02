@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// Use the same filename rules as the version planner. Keep
-// queue codes and decisions private, including on paired device responses.
+// 文件名匹配沿用版本规划器的规则。
+// 队列代码和决策须保密，已配对设备的响应也不能包含这些信息。
 func recommendationExclusions(db *sql.DB, items []item) (map[string]bool, error) {
 	if db == nil {
 		return nil, nil
