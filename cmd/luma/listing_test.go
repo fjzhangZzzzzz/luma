@@ -165,3 +165,42 @@ func TestChartDirectoryRefresh(t *testing.T) {
 		t.Fatal("review changed")
 	}
 }
+
+func TestPublisherCards(t *testing.T) {
+	const link = `<a href="https://attackers.net/works/detail/test123">2160p</a>`
+	const card = `<div class="c-card">` + link + link + `</div>`
+	data, err := parseListing([]byte(card+card), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []feedCandidate
+	if json.Unmarshal(data, &rows) != nil || len(rows) != 1 || rows[0].Code != "TEST-123" || rows[0].Height != 0 || rows[0].Title != "TEST-123" {
+		t.Fatal("发行页只应提供去重后的编号")
+	}
+	if _, err := listingJSON([]byte(card)); err == nil {
+		t.Fatal("普通榜单不能套用发行方格式")
+	}
+	for _, bad := range []string{link, "<template>" + card + "</template>", `<div class="c-card">` + link + `<a href="https://attackers.net/works/detail/demo123"></a></div>`, `<div class="c-card"><a href="https://other.invalid/works/detail/test123"></a></div>`} {
+		if _, err := parseListing([]byte(bad), true); err == nil {
+			t.Fatal("接受了无效或冲突的卡片")
+		}
+	}
+}
+
+func TestPublisherTitles(t *testing.T) {
+	for text, want := range map[string]string{
+		"测试作品 2160p":               "TEST-123 测试作品 2160p",
+		"https://invalid.example":  "TEST-123",
+		"另一编号 OTHER-234":           "TEST-123",
+		`冲突</p><p class="text">重复`: "TEST-123",
+	} {
+		data, err := parseListing([]byte(`<div class="c-card"><a href="https://attackers.net/works/detail/test123"><div class="hover__child"><p class="text">`+text+`</p></div></a><p class="name">其他字段</p></div>`), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []feedCandidate
+		if json.Unmarshal(data, &rows) != nil || len(rows) != 1 || rows[0].Title != want || rows[0].Height != 0 {
+			t.Fatal("标题或画质解析异常")
+		}
+	}
+}

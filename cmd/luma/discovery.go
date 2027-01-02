@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -26,6 +27,38 @@ func discoveryFailure(source string, err error) string {
 		return source + ":" + string(reason)
 	}
 	return source
+}
+
+// 保留配置顺序。只报告来源序号，避免在帮助、错误和日志中泄露地址。
+type discoverySources []string
+
+func (s *discoverySources) String() string { return "" }
+func (s *discoverySources) Set(value string) error {
+	if value != "" && !slices.Contains(*s, value) {
+		*s = append(*s, value)
+	}
+	return nil
+}
+func (s discoverySources) valid() bool {
+	for _, endpoint := range s {
+		if !validDiscoveryURL(endpoint) {
+			return false
+		}
+	}
+	return true
+}
+func (s discoverySources) refresh(kind string, load func(string) error) []string {
+	var failed []string
+	for i, endpoint := range s {
+		if err := load(endpoint); err != nil {
+			issue := discoveryFailure(kind, err)
+			if len(s) > 1 {
+				issue = kind + "#" + strconv.Itoa(i+1) + strings.TrimPrefix(issue, kind)
+			}
+			failed = append(failed, issue)
+		}
+	}
+	return failed
 }
 
 const maxDiscoveryBytes = 4 << 20
