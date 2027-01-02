@@ -181,6 +181,7 @@ func readVersions(tx *sql.Tx, data []byte) error {
 			Code, SourceID, Ext string
 			Height              *int
 			Subtitles           *bool
+			Bytes               *int64
 		}
 		if n >= 10000 || d.Decode(&in) != nil || in.Height == nil || in.Subtitles == nil {
 			return errFeed
@@ -188,6 +189,19 @@ func readVersions(tx *sql.Tx, data []byte) error {
 		v := planVersion{planCode(in.Code), in.SourceID, strings.ToLower(strings.TrimPrefix(in.Ext, ".")), *in.Height, *in.Subtitles}
 		if !v.valid() {
 			return errFeed
+		}
+		if in.Bytes != nil {
+			if *in.Bytes <= 0 || *in.Bytes > (1<<53)-1 {
+				return errFeed
+			}
+			// 同一来源在一个快照中只能声明一种大小，冲突时整批失效。
+			result, err := tx.Exec("INSERT INTO temp.plan_sizes VALUES(?,?) ON CONFLICT(source_id) DO UPDATE SET bytes=excluded.bytes WHERE bytes=excluded.bytes", v.SourceID, *in.Bytes)
+			if err != nil {
+				return err
+			}
+			if n, err := result.RowsAffected(); err != nil || n != 1 {
+				return errFeed
+			}
 		}
 		if _, e = tx.Exec("INSERT INTO temp.plan_versions VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING", v.Code, v.SourceID, v.Ext, v.Height, v.Subtitles); e != nil {
 			return e
