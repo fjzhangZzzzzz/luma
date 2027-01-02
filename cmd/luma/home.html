@@ -850,6 +850,48 @@ async function showHomeAdvice(root,pending,ticket){
   note.textContent=e.message==='429'?'本小时模型额度已用完，仍可查看本地推荐。':'模型建议暂不可用，仍可查看本地推荐。'
  }
 }
+function wantedPreview(all,owned){
+ const rows=all.filter(x=>x.interest?.choice==='want')
+ let bytes=0,unknown=0,existing=0
+ const entries=rows.map(x=>{
+  const v=x.version
+  if(owned.has(x.summary.code)){
+   existing++
+   return {x,reason:'已有馆藏，首次获取已排除'}
+  }
+  const known=Number.isSafeInteger(v?.estimatedBytes)&&v.estimatedBytes>0
+  if(known)bytes+=v.estimatedBytes
+  else unknown++
+  const reason=!v?'缺少版本资料':v.blocked?(v.reason||'版本待核实'):v.height+'p · '+(v.subtitles?'中文字幕':'未标注中文字幕')
+  return {x,reason:reason+' · '+(known?previewSize(v.estimatedBytes):'大小未知')}
+ })
+ return {entries,bytes,existing,unknown}
+}
+function previewSize(n){
+ return Math.ceil(n/1048576).toLocaleString('zh-CN')+' MiB'
+}
+function showWantedPreview(root,all){
+ const plan=wantedPreview(all,new Set(items.map(x=>x.privateCode).filter(Boolean)))
+ if(!plan.entries.length)return
+ const panel=el('details','wantedPreview')
+ panel.append(el('summary','','想看 · 拟执行清单（仅预览） · 新增候选 '+(plan.entries.length-plan.existing)+' · 已有 '+plan.existing+' · 已知用量 '+(plan.bytes?previewSize(plan.bytes):'暂无')+' · 大小未知 '+plan.unknown),
+  el('p','muted','仅统计待审核的想看，含待核实版本。自动获取未开启，未配置每日任务数、字节额度、并发数和授权目录。现有想看将保留在预览中。'))
+ for(const {x,reason} of plan.entries){
+  const row=el('div','flex')
+  const cancel=btn('取消想看',async()=>{
+   cancel.disabled=true
+   try{
+    await saveInterest(x,'',x.interest.scope)
+    await loadDiscoveryHome(root,{x,choice:''})
+   }catch{alert('取消结果未确认，请刷新核对。')}
+   finally{cancel.disabled=false}
+  })
+  row.append(el('span','',x.summary.title||x.summary.code),el('small','muted',reason),cancel)
+  panel.append(row)
+ }
+ root.append(panel)
+}
+
 async function loadDiscoveryHome(root,change=null){
  const ticket=++discoveryHomeEpoch
  const [rows,prefs]=await Promise.all([shortlist(true),readActorPrefs().catch(()=>null)])
@@ -866,6 +908,7 @@ async function loadDiscoveryHome(root,change=null){
    if(count)tools.append(btn(label+' · '+count,()=>openReview(null,key)))
   }
   root.append(tools,el('p','muted',interestHint))
+  showWantedPreview(root,all)
  }
  const fresh=change&&rows?.get(change.x.id)
  if(fresh?.interest&&fresh.interest.version===change.x.interest.version+1&&fresh.interest.choice===change.choice){

@@ -309,10 +309,11 @@ func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
 }
 
 type shortlistVersion struct {
-	Height    int    `json:"height"`
-	Subtitles bool   `json:"subtitles"`
-	Blocked   bool   `json:"blocked"`
-	Reason    string `json:"reason"`
+	EstimatedBytes int64  `json:"estimatedBytes,omitempty"`
+	Height         int    `json:"height"`
+	Subtitles      bool   `json:"subtitles"`
+	Blocked        bool   `json:"blocked"`
+	Reason         string `json:"reason"`
 }
 
 type reviewSummary struct {
@@ -420,7 +421,13 @@ func rankShortlist(db *sql.DB, items []item, favorites []string, private bool, c
 	}
 	matches := make(map[int64]*shortlistVersion, len(plans))
 	for _, p := range plans {
-		matches[p.ID] = &shortlistVersion{p.Height, p.Subtitles, p.Blocked, p.Reason}
+		v := &shortlistVersion{Height: p.Height, Subtitles: p.Subtitles, Blocked: p.Blocked, Reason: p.Reason}
+		if private && p.SourceID != "" {
+			if e = tx.QueryRow("SELECT COALESCE((SELECT bytes FROM temp.plan_sizes WHERE source_id=?),0)", p.SourceID).Scan(&v.EstimatedBytes); e != nil {
+				return nil, e
+			}
+		}
+		matches[p.ID] = v
 	}
 	all := append([]item(nil), items...)
 	if private {
