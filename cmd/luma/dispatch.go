@@ -266,9 +266,10 @@ func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, sourc
 			Imported        bool   `json:"imported,omitempty"`
 			acquisitionMatch
 			previewDecision
-			Staged       *stagedMedia `json:"staged,omitempty"`
-			CanReconcile bool         `json:"canReconcile,omitempty"`
-			Reconciled   bool         `json:"reconciled,omitempty"`
+			Taste        *previewTaste `json:"taste,omitempty"`
+			Staged       *stagedMedia  `json:"staged,omitempty"`
+			CanReconcile bool          `json:"canReconcile,omitempty"`
+			Reconciled   bool          `json:"reconciled,omitempty"`
 			dispatchPayload
 			ID     int64  `json:"id"`
 			Status string `json:"status"`
@@ -287,6 +288,35 @@ func registerDispatchHistory(mux *http.ServeMux, db *sql.DB, enabled bool, sourc
 		if rows.Err() != nil {
 			w.WriteHeader(500)
 			return
+		}
+		if privateReview(r) {
+			rows, err := db.QueryContext(r.Context(), `SELECT DISTINCT p.candidate,coalesce(t.rating,''),coalesce(t.reason,''),coalesce(t.version,0)
+ FROM preview_decisions p LEFT JOIN preview_taste t ON t.candidate=p.candidate`)
+			if err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			byID := map[int64]*previewTaste{}
+			for rows.Next() {
+				var id int64
+				var taste previewTaste
+				if rows.Scan(&id, &taste.Rating, &taste.Reason, &taste.Version) != nil {
+					rows.Close()
+					w.WriteHeader(500)
+					return
+				}
+				byID[id] = &taste
+			}
+			rows.Close()
+			if rows.Err() != nil {
+				w.WriteHeader(500)
+				return
+			}
+			for i := range result {
+				if result[i].approved {
+					result[i].Taste = byID[result[i].ID]
+				}
+			}
 		}
 		matches, err := acquisitionIndex(db)
 		if err != nil {

@@ -241,6 +241,7 @@ func scoreLibrary(items []item, review map[string]int64) func(map[string]state) 
 }
 
 func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
+	registerPreviewTaste(mux, db)
 	registerReviewActors(mux, db)
 	registerRatingRecheck(mux, db)
 	mux.HandleFunc("GET /api/v1/shortlist", func(w http.ResponseWriter, r *http.Request) {
@@ -454,6 +455,11 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string, private bool)
 	}
 	for id := range hidden {
 		delete(states, id)
+	}
+	if private {
+		if e = applyPreviewTaste(db, &all, states); e != nil {
+			return nil, e
+		}
 	}
 	for id := range review {
 		states[id] = state{}

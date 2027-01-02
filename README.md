@@ -160,6 +160,15 @@ Each confirmed request can disclose up to 12 pending titles, their resolution, p
 
 ### After preview
 
+Once a preview decision is saved, local review offers a separate content
+vote. Like or dislike the cast, theme, story, or cast and theme together.
+Only matching candidate metadata contributes to local shortlist scores.
+Missing evidence has no effect. Changing a file decision never casts a vote.
+One versioned vote per candidate can be changed or cleared. A stale edit
+requires a refresh. A linked library rating or favorite takes precedence.
+This signal is confined to local candidate ranking and is not sent to the
+advisor, shared library or paired devices.
+
 ### Match sources before approval
 
 The pending queue now uses the same version selection rules as dispatch when

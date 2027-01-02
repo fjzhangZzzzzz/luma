@@ -1135,6 +1135,34 @@ async function refreshExclusions(){
  for(const x of items)x.recommendationExcluded=hidden.has(x.id)
  await refreshRanking()
 }
+function previewTastePanel(record){
+ const box=el('div'),taste=record.taste,reason=document.createElement('select')
+ const labels={'':'演员和题材',cast:'演员',theme:'题材',story:'剧情'}
+ for(const [key,name] of Object.entries(labels))reason.add(new Option(name,key))
+ reason.value=taste.reason
+ reason.setAttribute('aria-label','影响后续候选排序的因素')
+ const status=el('p','muted',taste.rating?'内容偏好 · '+(taste.rating==='like'?'喜欢':'不喜欢')+' · '+labels[taste.reason]:'可选 · 评价内容会影响后续候选排序，画质和字幕问题请选待换源。')
+ status.setAttribute('role','status')
+ box.append(status,reason)
+ for(const [rating,label] of [['like','喜欢内容'],['dislike','不喜欢内容'],['','撤销评价']]){
+  if(!rating&&!taste.rating)continue
+  const b=btn(label,async()=>{
+   for(const c of box.querySelectorAll('button,select'))c.disabled=true
+   try{
+    const response=await fetch('/api/v1/review/taste',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:record.id,rating,reason:rating?reason.value:'',version:taste.version})})
+    if(response.status!==204)throw Error()
+    clearAdvice()
+    if(box.isConnected&&$('candidates').open)await queueUpdate(null,record.id)
+   }catch{
+    status.textContent='请重新加载审核列表核对评价。'
+    box.append(btn('重新加载审核列表',()=>queueUpdate(null,record.id)))
+   }
+  })
+  b.setAttribute('aria-pressed',String(rating===taste.rating))
+  box.append(b)
+ }
+ return box
+}
 function stagedPreview(record){
  const player=el('video')
  player.controls=true
@@ -1445,6 +1473,7 @@ async function queueUpdate(change,focusId){
     }else{
      row.append(el('p','',record.receiver==='openlist115'?'已提交至 115，文件可能保留原名，不会自动入库。':record.receiver==='verified'?'本地下载已确认':record.reconciled===true?'接收端已受理 · 人工回执核对':'接收端已受理 · 直接确认'))
      if(record.receiver==='openlist115'&&receiver==='openlist115')row.append(offlineProgress(x.id))
+     if(record.taste)row.append(previewTastePanel(record))
      if(record.imported)row.append(el('p','muted','已完成复制，暂存原件保留。'))
      if(record.staged?.canDecide===true)row.append(stagedPreview(record))
      if(record.ambiguous)row.append(el('p','','发现多个同名文件，请先核对版本'))
