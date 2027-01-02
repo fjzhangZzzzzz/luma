@@ -241,6 +241,7 @@ func scoreLibrary(items []item, review map[string]int64) func(map[string]state) 
 }
 
 func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
+	registerPaste(mux, db)
 	registerPreviewTaste(mux, db)
 	registerReviewActors(mux, db)
 	registerRatingRecheck(mux, db)

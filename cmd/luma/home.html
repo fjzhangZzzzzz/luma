@@ -59,7 +59,7 @@ dialog{max-width:min(90vw,450px);background:#202329;color:white;border:0;border-
 #candidates{width:min(94vw,700px);max-width:94vw;max-height:92dvh;padding:18px 24px}
 #candidates h2,#candidates p{margin:6px 0 12px}
 #candidate{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-#candidate textarea,#actorNames{width:100%;resize:vertical;min-height:62px;background:#25272c;color:inherit;font:inherit;border:0;border-radius:6px;padding:10px 14px}
+#candidate textarea,#actorNames,#pasteText{width:100%;resize:vertical;min-height:62px;background:#25272c;color:inherit;font:inherit;border:0;border-radius:6px;padding:10px 14px}
 #candidate textarea,#candidate small,#candidate p{grid-column:1/-1}
 #candidate small{color:#bcc5d3}
 #candidateRatings{grid-column:1/-1;border:0;padding:0;margin:0;min-width:0}
@@ -323,6 +323,15 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <button type="button" id="saveActors" disabled>保存并重新排序</button>
 <button type="button" id="reloadActors" hidden>放弃修改并重新加载</button>
 <span role="status" id="actorStatus"></span>
+</details>
+<details id="pasteList" hidden>
+<summary>粘贴候选清单</summary>
+<p class="muted">每行一个编号，可附分辨率和片名，例如 TEST-123 1080p 片名。最多 200 个非空行。请移除私人备注，整行会作为标题保存。已配置远程封面时，显示候选可能按编号加载封面。</p>
+<textarea id="pasteText" rows="5" aria-label="候选清单" autocomplete="off" spellcheck="false"></textarea>
+<button type="button" id="pastePreview" disabled>预览清单</button>
+<span id="pasteStatus" role="status"></span>
+<ol id="pasteItems"></ol>
+<button type="button" id="pasteConfirm" hidden>确认添加到待审核</button>
 </details>
 <div id="reviewFilters">
 <label><input type="checkbox" id="matchedOnly">待审核仅显示有匹配版本的影片</label>
@@ -947,6 +956,59 @@ const actorPrefs=$('actorPrefs'),actorNames=$('actorNames'),actorStatus=$('actor
 const actorURL='/api/v1/review/actors'
 let actorEpoch=0,actorVersion
 actorPrefs.hidden=!['localhost','[::1]'].includes(location.hostname)&&!/^127\.\d+\.\d+\.\d+$/.test(location.hostname)
+const pasteList=$('pasteList'),pasteText=$('pasteText'),pasteStatus=$('pasteStatus')
+const pastePreview=$('pastePreview'),pasteConfirm=$('pasteConfirm'),pasteItems=$('pasteItems')
+pasteList.hidden=actorPrefs.hidden
+let pasteEpoch=0,pasteToken=''
+function resetPaste(){
+ pasteEpoch++
+ pasteToken=''
+ pasteText.disabled=false
+ pastePreview.disabled=!pasteText.value.trim()
+ pasteConfirm.hidden=true
+ pasteItems.replaceChildren()
+ pasteStatus.textContent=''
+}
+pasteText.oninput=resetPaste
+pasteList.ontoggle=()=>{if(!pasteList.open){pasteText.value='';resetPaste()}}
+pastePreview.onclick=()=>submitPaste('')
+pasteConfirm.onclick=()=>submitPaste(pasteToken)
+async function submitPaste(preview){
+ const text=pasteText.value
+ resetPaste()
+ const ticket=pasteEpoch
+ pastePreview.disabled=true
+ pasteText.disabled=!!preview
+ pasteStatus.textContent=preview?'正在添加…':'正在预览…'
+ try{
+  const response=await fetch('/api/v1/review/paste',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({text,preview})})
+  if(preview&&response.status===204){
+   if(ticket===pasteEpoch){
+    pasteText.value=''
+    resetPaste()
+    pasteStatus.textContent='已添加到待审核。'
+   }
+   if($('candidates').open){clearAdvice();queueUpdate()}
+   return
+  }
+  if(ticket!==pasteEpoch)return
+  if(response.status===409){pasteStatus.textContent='清单已变化，请重新预览。';return}
+  if(response.status===400){pasteStatus.textContent='请检查清单格式，最多 200 个非空行。';return}
+  if(preview||response.status!==200)throw Error()
+  const data=await response.json()
+  if(ticket!==pasteEpoch)return
+  const items=data.items??[]
+  pasteItems.replaceChildren(...items.map(x=>el('li','',x.title||x.code)))
+  pasteStatus.textContent='可添加 '+items.length+' 条，重复 '+data.duplicates+' 条，跳过 '+data.skipped+' 条。'
+  pasteToken=data.preview
+  pasteConfirm.hidden=!items.length||!pasteToken
+ }catch{
+  if(ticket===pasteEpoch)pasteStatus.textContent=preview?'添加结果未确认，请刷新审核列表核对。':'预览失败，请重试。'
+ }finally{
+  if(ticket===pasteEpoch)pasteText.disabled=pastePreview.disabled=false
+ }
+}
 function resetActors(){
  actorEpoch++
  actorNames.value=actorStatus.textContent=''
@@ -1531,6 +1593,7 @@ async function queueUpdate(change,focusId){
 }
 $('candidates').onclose=()=>{
  discoveryTicket++;clearTimeout(discoveryTimer);$('discoveryStatus').textContent=''
+ pasteList.open=false;pasteText.value='';resetPaste()
  actorPrefs.open=false;resetActors()
  clearAdvice();reviewEpoch++
  for(const player of $('decisions').querySelectorAll('video'))player.pause()
