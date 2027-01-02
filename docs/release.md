@@ -75,11 +75,14 @@ automatic revocation on in-place upgrades or listener-only migrations.
 
 ## Native CI checks
 
-Pull requests run synthetic and container tests plus native Linux amd64
-and Windows amd64 checks. New commits cancel superseded PR runs. Main
-pushes repeat only the synthetic suite. Run Verify manually with the full
-option to include Linux arm64 and both macOS architectures before publishing
-those archives. The workflow runs each selected target on its native host. It runs both a clean restore and an upgrade using a synthetic
+During rapid iteration, pull requests and main pushes run synthetic checks.
+New commits cancel superseded PR runs. For a server-only pilot, run focused
+local tests and build with --target linux-amd64. Publish the verified Linux
+archive and checksums from the tested commit. Keep the existing Android
+client when its code and protocol are unchanged. Run Verify manually for
+container and native Linux amd64 and Windows amd64 recovery checks. Select
+the full option to include Linux arm64 and both macOS architectures before
+publishing those archives. The workflow runs each selected target on its native host. It runs both a clean restore and an upgrade using a synthetic
 library initialized by alpha.13. CI pins the SHA-256 of that release's checksum
 manifest. The drill verifies the ZIP against the manifest before executing it.
 When changing the baseline, review the release and update both the URL and the

@@ -736,28 +736,34 @@ func main() {
 	if *privateLibrary && privateImportDetails(db, items, *endpoint, *model, coverRoot) != nil {
 		log.Fatal("Cannot load private import details")
 	}
-	if *feedURL != "" || *versionsURL != "" || *every > 0 {
-		poll := func(reloadLocal bool) {
-			if reloadLocal && *versions != "" && refreshLocalVersions(db, *versions) != nil {
-				log.Print("Local inventory unavailable; dispatch suspended")
+	var discovery *discoveryMonitor
+	if *feedURL != "" || *versionsURL != "" || *feeds != "" || *versions != "" {
+		discovery = &discoveryMonitor{interval: *every, run: func(reload bool) []string {
+			failed := []string{}
+			if reload && *versions != "" && refreshLocalVersions(db, *versions) != nil {
+				failed = append(failed, "localVersions")
 			}
-			if reloadLocal && *feeds != "" && importFeeds(db, *feeds, rules...) != nil {
-				log.Print("Local candidate refresh incomplete; check feed files")
+			if reload && *feeds != "" && importFeeds(db, *feeds, rules...) != nil {
+				failed = append(failed, "localFeed")
 			}
 			if *versionsURL != "" && refreshVersions(context.Background(), db, *versionsURL) != nil {
-				log.Print("Version inventory unavailable; check provider before dispatch")
+				failed = append(failed, "versions")
 			}
 			if discover(context.Background(), db, *feedURL, rules...) != nil {
-				log.Print("Candidate discovery failed; existing decisions preserved")
+				failed = append(failed, "feed")
 			}
-		}
-		poll(false)
+			if len(failed) > 0 {
+				log.Printf("Discovery refresh incomplete: %v", failed)
+			}
+			return failed
+		}}
+		discovery.poll(false, false)
 		if *every > 0 {
 			go func() {
 				ticker := time.NewTicker(*every)
 				defer ticker.Stop()
 				for range ticker.C {
-					poll(true)
+					discovery.poll(true, false)
 				}
 			}()
 		}
@@ -884,6 +890,9 @@ func main() {
 				}
 				handler = downloads.wrap(handler, db)
 			}
+		}
+		if discovery != nil {
+			handler = discovery.wrap(handler)
 		}
 		handler = localInsights(handler)
 		if *localRescan {

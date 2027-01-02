@@ -177,6 +177,11 @@ A missing, conflicting, already indexed or ineligible version stays reviewable.
 No pending row can be dispatched. Without inventory, declared feed quality
 continues to guide review.
 
+When sources are configured, local review shows the last refresh time,
+schedule and any failed source categories. Refresh on demand once per minute.
+The same worker handles periodic and manual checks. No endpoint or credential
+can be supplied by the browser. Status resets on restart.
+
 Use `-discover-every 30m` to refresh configured local feed and version
 directories as well as subscriptions. The minimum interval is 15 minutes.
 Publish complete JSON files by atomic rename. An invalid live inventory
