@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestChartBridge(t *testing.T) {
@@ -83,5 +85,21 @@ func TestSavedBusPage(t *testing.T) {
 	}
 	if os.WriteFile(page, []byte(strings.ReplaceAll(html, "TEST-123", "TEST-789")), 0600) != nil || chartPreview(chart, "html:"+page, dest+"2") == nil {
 		t.Fatal("榜外编号")
+	}
+}
+
+func TestMasterChart(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "javlibrary_best_rated.json")
+	raw := `{"updated":1750000000,"items":[{"vid":"a1","url":"https://www.javlibrary.com/cn/?v=a1","image":"https://example.invalid/pic","code":"TEST-333","title":"测试"},{"vid":"b2","url":"https://www.javlibrary.com/cn/b2.html","code":"TEST-123","title":"第二部"}]}`
+	if os.WriteFile(file, []byte(raw), 0600) != nil {
+		t.Fatal("缓存")
+	}
+	data, e := javMasterFeed(file, time.Unix(1750000123, 0))
+	var items []feedCandidate
+	if e != nil || json.Unmarshal(data, &items) != nil || len(items) != 2 || items[0].Code != "TEST-333" || len(items[0].Ratings) != 0 || strings.Contains(string(data), "http") {
+		t.Fatal("高评榜顺序或字段错误")
+	}
+	if _, e = javMasterFeed(file, time.Unix(1750100000, 0)); e == nil {
+		t.Fatal("过期榜单")
 	}
 }

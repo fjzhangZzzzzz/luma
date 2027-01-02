@@ -12,6 +12,18 @@ import (
 	"time"
 )
 
+// 仅扫描当前任务的 STRM 占位文件，数据库和输出随隔离目录回收。
+const javDefaults = `config_version: 3
+file_matching:
+  extensions: [".strm"]
+  min_size_mb: 0
+mediainfo:
+  enabled: false
+database:
+  type: sqlite
+  dsn: "javinizer.db"
+`
+
 type javScraper struct{ bin, config string }
 
 // 只交给刮削器一个按番号命名的占位文件，避免传递真实播放地址和凭据。
@@ -30,8 +42,17 @@ func (j javScraper) run(ctx context.Context, code string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, j.bin, "--config", j.config, "sort", in, "--dest", out)
+	args := []string{"--config", j.config, "sort", in, "--dest", out, "--download=false", "--nfo=true"}
+	if j.config == "" {
+		args[1] = filepath.Join(dir, "config.yaml")
+		if os.WriteFile(args[1], []byte(javDefaults), 0600) != nil {
+			return nil, errCandidate
+		}
+		args = append(args, "--scrapers", "r18dev,javbus")
+	}
+	cmd := exec.CommandContext(ctx, j.bin, args...)
 	cmd.Dir = dir
+	cmd.Env = []string{"JAVINIZER_DB=" + filepath.Join(dir, "javinizer.db")}
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(k) {

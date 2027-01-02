@@ -28,7 +28,14 @@ type chartVersion struct {
 const bestRatedPage = "https://www.javlibrary.com/cn/vl_bestrated.php"
 
 // 从同一响应导入候选和查询版本，不向版本源提交库内其他作品。
-func refreshChart(ctx context.Context, db *sql.DB, base string) error {
+func refreshChart(ctx context.Context, db *sql.DB, base, cache string) error {
+	if cache != "" {
+		data, e := javMasterFeed(cache, time.Now())
+		if e != nil {
+			return e
+		}
+		return applyRatedFeed(db, base, data, true)
+	}
 	return fetchValidatedDocument(ctx, bestRatedPage, []string{"text/html"}, func(raw []byte) error {
 		return applyChart(db, base, raw)
 	}, true)
@@ -38,6 +45,9 @@ func applyChart(db *sql.DB, base string, raw []byte) error {
 	if err != nil {
 		return err
 	}
+	return applyRatedFeed(db, base, data, false)
+}
+func applyRatedFeed(db *sql.DB, base string, data []byte, ranked bool) error {
 	if initQueue(db) != nil || importFeed(db, data) != nil {
 		return errCandidate
 	}
@@ -50,7 +60,7 @@ func applyChart(db *sql.DB, base string, raw []byte) error {
 	}
 	defer os.RemoveAll(dir)
 	dest := filepath.Join(dir, "versions.json")
-	if queryChart(data, base, dest) != nil {
+	if queryChart(data, base, dest, ranked) != nil {
 		return discoveryIssue("versions")
 	}
 	return previewOfflineInventory(db, dest)
@@ -77,9 +87,9 @@ func chartPreview(file, base, dest string) error {
 	if strings.HasPrefix(base, "html:") {
 		return savedVersions(data, strings.TrimPrefix(base, "html:"), dest)
 	}
-	return queryChart(data, base, dest)
+	return queryChart(data, base, dest, false)
 }
-func queryChart(data []byte, base, dest string) error {
+func queryChart(data []byte, base, dest string, ranked bool) error {
 	if !localBus(base) {
 		return errCandidate
 	}
@@ -89,7 +99,7 @@ func queryChart(data []byte, base, dest string) error {
 	}
 	code := ""
 	for _, v := range cards {
-		if len(v.Ratings) > 0 && v.Ratings[0].Score > 0 {
+		if ranked || len(v.Ratings) > 0 && v.Ratings[0].Score > 0 {
 			code = v.Code
 			break
 		}
@@ -229,4 +239,42 @@ func savedVersions(data []byte, file, dest string) error {
 		return errCandidate
 	}
 	return writeChartVersions(code, len(cards), rows, dest)
+}
+
+// 复用 JavMaster 的公开高评榜缓存。仅使用原始顺序，禁止把名次折算为评分。
+func javMasterFeed(path string, now time.Time) ([]byte, error) {
+	st, e := os.Lstat(path)
+	if e != nil || !st.Mode().IsRegular() || st.Size() > 1<<20 {
+		return nil, errCandidate
+	}
+	f, e := os.Open(path)
+	if e != nil {
+		return nil, errCandidate
+	}
+	defer f.Close()
+	raw, e := io.ReadAll(io.LimitReader(f, 1<<20+1))
+	var snap struct {
+		Updated int64
+		Items   []struct{ Vid, URL, Code, Title string }
+	}
+	if e != nil || len(raw) > 1<<20 || json.Unmarshal(raw, &snap) != nil || len(snap.Items) == 0 || len(snap.Items) > 20 || snap.Updated > now.Unix() || snap.Updated < now.Add(-24*time.Hour).Unix() {
+		return nil, errCandidate
+	}
+	var items []feedCandidate
+	vid := regexp.MustCompile("^[A-Za-z0-9]{1,64}$")
+	for _, row := range snap.Items {
+		if !vid.MatchString(row.Vid) || (row.URL != "https://www.javlibrary.com/cn/?v="+row.Vid && row.URL != "https://www.javlibrary.com/cn/"+row.Vid+".html") {
+			return nil, errCandidate
+		}
+		fields := map[string]*strings.Builder{"id": {}, "title": {}}
+		fields["id"].WriteString(row.Code)
+		fields["title"].WriteString(row.Title)
+		if item, ok := (listingCard{fields: fields}).candidate(); ok {
+			items = append(items, item)
+		}
+	}
+	if len(items) == 0 {
+		return nil, errCandidate
+	}
+	return json.Marshal(items)
 }
