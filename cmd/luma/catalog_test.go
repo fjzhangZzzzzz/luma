@@ -120,3 +120,48 @@ func TestCatalogMovieKeys(t *testing.T) {
 		t.Fatal("conflicting sidecar accepted")
 	}
 }
+
+func TestPrivateCatalogScopeAndLearning(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, privateFolder)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	id := identify("OpenList", "test", "one.mp4")
+	data := fmt.Sprintf(`{"id":"%s","title":"One","year":2024,"actors":["A"],"genres":["Drama"],"ratings":[{"source":"Example","score":8.5,"votes":9}]}`, id)
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "catalog.json"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("[" + data + "]")
+	items := []item{{ID: id, Source: "OpenList"}, {ID: id, Source: "Local"}, {ID: "other", Source: "OpenList", details: metadata{Actors: []string{"A"}}}}
+	if privateCloudCatalog(items, parent) == nil || enrichCatalog(items, dir) == nil {
+		t.Fatal("scope")
+	}
+	if err := privateCloudCatalog(items, dir); err != nil {
+		t.Fatal(err)
+	}
+	m := items[0].details
+	if m.Year != "2024" || m.Title != "One" || len(m.PrivateRatings) != 1 || m.PrivateCode != "" || items[1].details.Title != "" || items[2].details.Title != "" {
+		t.Fatal("overlay")
+	}
+	rank := rankLibrary([]item{items[0], items[2]})
+	states := map[string]state{id: {Rating: "like", Reason: "cast"}, "other": {}}
+	picks := rank(states)
+	if len(picks) != 1 || picks[0].Score <= 0 {
+		t.Fatal("cast feedback")
+	}
+	states[id] = state{Rating: "dislike", Reason: "subtitles"}
+	for _, r := range rank(states) {
+		if r.Score < 0 {
+			t.Fatal("technical complaint affected cast")
+		}
+	}
+	write("[" + data + "," + data + "]")
+	items[0].details.Title = "Keep"
+	if privateCloudCatalog(items, dir) == nil || items[0].details.Title != "Keep" {
+		t.Fatal("partial mutation")
+	}
+}
