@@ -2238,6 +2238,10 @@ function offlineProgress(record){
     status.textContent='任务报错，但上次刷新已匹配暂存文件。请核对内容，勿重复提交。'
     return
    }
+   if(value.state==='failed'&&value.reason==='duplicate'&&!record.imported){
+    status.textContent='115 已有相同任务，当前目录尚未确认交付。请刷新核对文件，勿重复提交。'
+    return
+   }
    status.textContent=labels[value.state]+(value.state==='running'?' · '+Math.floor(value.progress)+'%':'')
   }catch{status.textContent='暂时无法确认进度，请稍后查询，勿重复提交。'}
   finally{check.disabled=false}
@@ -2379,7 +2383,7 @@ async function queueUpdate(change,focusId){
      else row.append(el('p','','派发结果未知，请在接收端核实，禁止重复发送'))
      if(!record.receiver&&record.status==='unknown'&&record.canReconcile===true)row.append(receiptPanel(record))
     }else{
-     row.append(el('p','',record.receiver==='openlist115'?'已提交至 115，文件可能保留原名，不会自动入库。':record.receiver==='verified'?'本地下载已确认':record.reconciled===true?'接收端已受理 · 人工回执核对':'接收端已受理 · 直接确认'))
+     row.append(el('p','',record.receiver==='openlist115'?'OpenList 已受理，等待核对 115 交付结果。文件可能保留原名，不会自动入库。':record.receiver==='verified'?'本地下载已确认':record.reconciled===true?'接收端已受理 · 人工回执核对':'接收端已受理 · 直接确认'))
      if(record.receiver==='openlist115'&&receiver==='openlist115')row.append(offlineProgress(record))
      if(record.taste)row.append(previewTastePanel(record))
      if(record.imported)row.append(el('p','muted','已完成复制，暂存原件保留。'))
