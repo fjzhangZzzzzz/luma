@@ -460,6 +460,7 @@ func main() {
 	receiverFile := flag.String("receiver-manifest", "", "private allowlist of verified downloads for loopback review")
 	receiverBudget := flag.Int64("receiver-max-bytes", 0, "total allowed bytes across the receiver manifest")
 	dispatchURL := flag.String("dispatch-url", "", "optional approved-plan webhook with explicit second confirmation")
+	homeTranslations := flag.Int("home-translations", 0, "automatically translate the first N private featured synopses (0-12)")
 	homeAdvisor := flag.Bool("home-advisor", false, "automatically rank private home recommendations with the configured advisor")
 	advisorExcerpts := flag.Bool("advisor-excerpts", false, "use up to 100 synopsis characters for code-only candidates")
 	advisorURL := flag.String("advisor-url", "", "optional candidate advisor chat completions endpoint")
@@ -604,6 +605,9 @@ func main() {
 	}
 	if *every != 0 && ((*candidateNFO == "" && *listing == "" && *xmlFeed == "" && *feedURL == "" && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
 		log.Fatal("Invalid subscription interval")
+	}
+	if *homeTranslations < 0 || *homeTranslations > 12 || (*homeTranslations > 0 && (!*privateLibrary || !*homeAdvisor || *advisorURL == "" || *candidateLimit == 0)) {
+		log.Fatal("Home translations require private home advisor and candidate translation quota")
 	}
 	if *candidateLimit < 0 || *candidateLimit > 60 || (*candidateLimit > 0 && (*endpoint == "" || *containerHTTP)) {
 		log.Fatal("Candidate translation requires a local review UI, translation provider and hourly limit of 1 to 60")
@@ -907,6 +911,7 @@ func main() {
 				w.Header().Set("X-Luma-Advisor", "1")
 				if *privateLibrary && *homeAdvisor {
 					w.Header().Set("X-Luma-Home-Advisor", "1")
+					w.Header().Set("X-Luma-Home-Translations", fmt.Sprint(*homeTranslations))
 				}
 			}
 			next.ServeHTTP(w, r)
