@@ -451,6 +451,7 @@ func main() {
 	coverURL := flag.String("candidate-cover-url", "", "optional trusted JPEG base URL for pending candidate codes")
 	publisherCovers := flag.Bool("publisher-covers", false, "从公开发行页低频补齐本机私有封面")
 	covers := flag.String("candidate-covers", "", "private local review JPEG directory")
+	busModule := flag.String("javbus-module", "", "私有库使用的 JavBus API 编译模块绝对路径，读取公开新作和版本线索")
 	masterChart := flag.String("javmaster-chart", "", "JavMaster 公开高评价缓存 javlibrary_best_rated.json 的绝对路径")
 	bestRated := flag.Bool("best-rated", false, "私有库定期读取公开最高评价榜单")
 	busPreview := flag.String("javbus-preview", "", "本机 JAVBus API 地址，仅用于榜单版本预览")
@@ -682,7 +683,7 @@ func main() {
 	if !listing.valid() || !xmlFeed.valid() || !feedURL.valid() {
 		log.Fatal("发现来源地址无效，请核对订阅配置")
 	}
-	if *every != 0 && ((!*bestRated && *charts == "" && *candidateNFO == "" && len(listing) == 0 && len(xmlFeed) == 0 && len(feedURL) == 0 && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
+	if *every != 0 && ((*busModule == "" && !*bestRated && *charts == "" && *candidateNFO == "" && len(listing) == 0 && len(xmlFeed) == 0 && len(feedURL) == 0 && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
 		log.Fatal("Invalid subscription interval")
 	}
 	if *homeTranslations < 0 || *homeTranslations > 12 || (*homeTranslations > 0 && (!*privateLibrary || !*homeAdvisor || *advisorURL == "" || *candidateLimit == 0)) {
@@ -842,6 +843,9 @@ func main() {
 	if *feeds != "" && importFeeds(db, *feeds, rules...) != nil {
 		log.Fatal("Invalid candidate feed")
 	}
+	if *busModule != "" && (!*privateLibrary || *indexOnly || *containerHTTP || *busPreview != "" || !filepath.IsAbs(*busModule) || filepath.Base(*busModule) != "javbus-parser.js") {
+		log.Fatal("公开版本模块仅支持私有库、受信任绝对路径，与本机 API 二选一")
+	}
 	if *bestRated && (!*privateLibrary || *containerHTTP || *indexOnly) {
 		log.Fatal("最高评价榜单仅支持私有库")
 	}
@@ -878,8 +882,8 @@ func main() {
 	}
 	var artwork publisherArtwork
 	var discovery *discoveryMonitor
-	var nextChart time.Time
-	if *bestRated || *charts != "" || *candidateNFO != "" || len(listing) != 0 || len(xmlFeed) != 0 || len(feedURL) != 0 || *versionsURL != "" || *feeds != "" || *versions != "" {
+	var nextChart, nextBus time.Time
+	if *busModule != "" || *bestRated || *charts != "" || *candidateNFO != "" || len(listing) != 0 || len(xmlFeed) != 0 || len(feedURL) != 0 || *versionsURL != "" || *feeds != "" || *versions != "" {
 		var nextHints time.Time
 		if *publicHints {
 			var latest int64
@@ -906,6 +910,12 @@ func main() {
 				failed = append(failed, "localCharts")
 			}
 			var codes []string
+			if *busModule != "" && !time.Now().Before(nextBus) {
+				nextBus = time.Now().Add(12 * time.Hour)
+				if err := refreshBusModule(context.Background(), db, *busModule); err != nil {
+					failed = append(failed, discoveryFailure("javbus", err))
+				}
+			}
 			if *bestRated && !time.Now().Before(nextChart) {
 				nextChart = time.Now().Add(12 * time.Hour)
 				if err := refreshChart(context.Background(), db, *busPreview, *masterChart); err != nil {
