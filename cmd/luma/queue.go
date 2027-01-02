@@ -108,6 +108,9 @@ func initQueue(db *sql.DB) error {
  candidate INTEGER PRIMARY KEY REFERENCES dispatch_outbox(candidate),
  scope TEXT NOT NULL,task_id TEXT NOT NULL,filename TEXT NOT NULL,
  UNIQUE(scope,task_id),UNIQUE(scope,filename));
+ CREATE TABLE IF NOT EXISTS offline_packages(
+ candidate INTEGER PRIMARY KEY REFERENCES offline_receipts(candidate) ON DELETE CASCADE,
+ folder TEXT NOT NULL,video_bytes INTEGER NOT NULL CHECK(video_bytes>0));
  CREATE TABLE IF NOT EXISTS offline_digests(candidate INTEGER PRIMARY KEY REFERENCES offline_receipts(candidate), sha256 TEXT NOT NULL CHECK(length(sha256)=64));
  CREATE TABLE IF NOT EXISTS offline_sizes(
  candidate INTEGER PRIMARY KEY REFERENCES offline_receipts(candidate) ON DELETE CASCADE,

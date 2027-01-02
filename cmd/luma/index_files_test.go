@@ -39,6 +39,20 @@ func TestIndexFileEvidence(t *testing.T) {
 		if v.packageSize != int64(len(test.names))*4294967296 || v.directory != (len(test.names) > 1) || err != nil || v.Videos != test.videos || v.Captions != test.subs || v.VideoBytes != test.size {
 			t.Fatal(v, err)
 		}
+		draft, ok := packagePreview("DEMO-123", hash, v)
+		if ok != (test.size > 0) {
+			t.Fatal("清单与正片证据不一致")
+		}
+		if ok {
+			if len(draft.versions) != 1 || draft.versions[0].Height != 0 || draft.writeToken != "" {
+				t.Fatal("未核验版本不能派发")
+			}
+			for _, f := range draft.files {
+				if f.Bytes != v.packageSize || f.filename != test.names[0] || v.directory && (f.videoBytes != test.size || f.folder != "folder") {
+					t.Fatal("目录包映射错误")
+				}
+			}
+		}
 		if _, err = inspectIndexFiles(data, strings.Repeat("0", 40), "DEMO-123"); err == nil {
 			t.Fatal("未拒绝标识冲突")
 		}

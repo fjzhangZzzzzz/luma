@@ -25,6 +25,8 @@ type delivery struct {
 	url         string
 	filename    string
 	expectedSHA string
+	folder      string
+	videoBytes  int64
 }
 
 type receiver struct {
@@ -56,6 +58,9 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 		return nil, os.ErrInvalid
 	}
 	defer f.Close()
+	return decodeReceiver(f, x, budget)
+}
+func decodeReceiver(f io.Reader, x *receiver, budget int64) (*receiver, error) {
 	d := json.NewDecoder(io.LimitReader(f, (4<<20)+1))
 	if t, e := d.Token(); e != nil || t != json.Delim('[') {
 		return nil, os.ErrInvalid
@@ -76,6 +81,8 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 			fields["httpsURL"] = &direct
 			fields["sha256"] = &v.expectedSHA
 			fields["deliveredName"] = &v.filename
+			fields["deliveredFolder"] = &v.folder
+			fields["videoBytes"] = &v.videoBytes
 		} else {
 			fields["bytes"] = &v.Bytes
 			fields["sha256"] = &v.SHA
@@ -128,6 +135,18 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 		delete(fields, "height")
 		delete(fields, "subtitles")
 		delete(fields, "deliveredName")
+		if x.cloud != nil {
+			_, missingFolder := fields["deliveredFolder"]
+			_, missingSize := fields["videoBytes"]
+			if !missingFolder || !missingSize {
+				if missingFolder || missingSize || direct != "" || v.videoBytes <= 0 || v.videoBytes > v.Bytes || v.filename == "" || !validPackageFolder(v.folder) || names[strings.ToLower(v.folder)] || strings.EqualFold(v.folder, v.filename) {
+					return nil, os.ErrInvalid
+				}
+				names[strings.ToLower(v.folder)] = true
+			}
+			delete(fields, "deliveredFolder")
+			delete(fields, "videoBytes")
+		}
 		if len(fields) != 0 {
 			return nil, os.ErrInvalid
 		}
@@ -147,6 +166,9 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 			}
 			names[strings.ToLower(v.filename)] = true
 			v.SHA = identify("openlist115", x.cloud.base+x.cloud.dir, fmt.Sprintf("%s/%s/%d", v.url, v.filename, v.Bytes))
+			if v.folder != "" {
+				v.SHA = identify("offline-package", v.SHA, fmt.Sprintf("%s/%d", v.folder, v.videoBytes))
+			}
 			if v.expectedSHA != "" {
 				v.SHA = identify("offline-check", v.SHA, v.expectedSHA)
 			}

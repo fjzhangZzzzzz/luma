@@ -2387,7 +2387,7 @@ async function queueUpdate(change,focusId){
      if(record.receiver==='openlist115'&&receiver==='openlist115')row.append(offlineProgress(record))
      if(record.taste)row.append(previewTastePanel(record))
      if(record.imported)row.append(el('p','muted','已完成复制，暂存原件保留。'))
-     if(record.sizeMismatch)row.append(el('p','','交付大小与清单不符，已暂停试看和入库。文件保留在暂存区。'))
+     if(record.sizeMismatch)row.append(el('p','','交付内容或大小与清单不符，已暂停试看和入库。文件保留在暂存区。'))
      else if(record.staged?.canDecide===true)row.append(stagedPreview(record))
      if(record.ambiguous)row.append(el('p','','发现多个同名文件，请先核对版本'))
      else if(record.mediaId){

@@ -243,6 +243,9 @@ func remotePage(base, dir, token string, onDir func(string) error) ([]item, erro
 }
 
 func remoteListing(parent context.Context, base, dir, token string, onDir func(string) error, staging bool, seen map[string]bool, observe ...func(string, string, int64)) ([]item, error) {
+	return remoteEntries(parent, base, dir, token, onDir, staging, seen, nil, observe...)
+}
+func remoteEntries(parent context.Context, base, dir, token string, onDir func(string) error, staging bool, seen map[string]bool, entry func(string, int64, bool), observe ...func(string, string, int64)) ([]item, error) {
 	u, e := url.Parse(base)
 	if e != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "127.0.0.1")) || !strings.HasPrefix(dir, "/") || path.Clean(dir) != dir {
 		return nil, unavailable
@@ -289,6 +292,9 @@ func remoteListing(parent context.Context, base, dir, token string, onDir func(s
 				return nil, unavailable
 			}
 			seen[f.Name] = true
+			if entry != nil {
+				entry(f.Name, f.Size, f.Dir)
+			}
 			if f.Dir && onDir != nil {
 				if err := onDir(f.Name); err != nil {
 					return nil, err

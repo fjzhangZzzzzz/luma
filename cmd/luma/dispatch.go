@@ -205,9 +205,9 @@ func acceptWithReceipt(db *sql.DB, id int64, scope, taskID, filename string) boo
 	return acceptDelivery(db, id, scope, taskID, filename, 0)
 }
 func acceptDelivery(db *sql.DB, id int64, scope, taskID, filename string, expected int64) bool {
-	return acceptCheckedDelivery(db, id, scope, taskID, filename, expected, "")
+	return acceptCheckedDelivery(db, id, scope, taskID, filename, expected, "", "", 0)
 }
-func acceptCheckedDelivery(db *sql.DB, id int64, scope, taskID, filename string, expected int64, digest string) bool {
+func acceptCheckedDelivery(db *sql.DB, id int64, scope, taskID, filename string, expected int64, digest, folder string, videoBytes int64) bool {
 	if digest != "" && (scope == "" || expected <= 0 || !deliveryHash.MatchString(digest)) {
 		return false
 	}
@@ -227,6 +227,14 @@ func acceptCheckedDelivery(db *sql.DB, id int64, scope, taskID, filename string,
 	if scope != "" {
 		if _, e = tx.Exec("INSERT INTO offline_receipts(candidate,scope,task_id,filename) VALUES(?,?,?,?)", id, scope, taskID, filename); e != nil {
 			return false
+		}
+		if folder != "" {
+			if !validPackageFolder(folder) || videoBytes <= 0 || videoBytes > expected {
+				return false
+			}
+			if _, e = tx.Exec("INSERT INTO offline_packages(candidate,folder,video_bytes) VALUES(?,?,?)", id, folder, videoBytes); e != nil {
+				return false
+			}
 		}
 		if digest != "" {
 			if _, e = tx.Exec("INSERT INTO offline_digests(candidate,sha256) VALUES(?,?)", id, digest); e != nil {
