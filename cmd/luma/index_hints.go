@@ -80,16 +80,47 @@ func readHints(tx *sql.Tx) (map[string][]indexHint, error) {
 }
 
 // 只使用本轮发行方网页提供的编号，不从本地收藏、偏好或数据库构造查询。
-func refreshPublicHints(ctx context.Context, db *sql.DB, codes []string) error {
+// 组合查询可能截断。只替换实际命中的编号，未命中只登记首次空样本，不刷新旧证据的有效期。
+func saveHintGroup(tx *sql.Tx, data []byte, codes []string, matched map[string]bool, probe string, record indexRecord, files fileEvidence) error {
+	for _, code := range codes {
+		if !matched[code] && len(codes) > 1 {
+			if _, err := tx.Exec("INSERT INTO public_samples(code,checked,hints) VALUES(?,unixepoch(),'[]') ON CONFLICT(code) DO UPDATE SET checked=excluded.checked WHERE hints='[]'", code); err != nil {
+				return err
+			}
+			continue
+		}
+		// 未重新核对文件清单时，不丢弃或续期已有的文件证据。
+		if len(codes) > 1 && (code != probe || files.Videos == 0) {
+			var verified bool
+			if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM public_samples p,json_each(p.hints) j WHERE p.code=? AND j.value->>4>0)", code).Scan(&verified); err != nil {
+				return err
+			}
+			if verified {
+				continue
+			}
+		}
+		var r indexRecord
+		var f fileEvidence
+		if code == probe {
+			r, f = record, files
+		}
+		if err := savePublicSample(tx, data, code, r, f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func refreshPublicHints(ctx context.Context, db *sql.DB, groups [][]string) error {
 	if _, err := db.Exec("DELETE FROM public_samples WHERE checked<=unixepoch()-604800"); err != nil {
 		return errDiscovery
 	}
 	var last error
-	for i, code := range codes {
+	for i, codes := range groups {
 		if i >= 3 {
 			break
 		}
-		if !publicCode.MatchString(code) {
+		if len(codes) == 0 || len(codes) > 6 || slices.ContainsFunc(codes, func(c string) bool { return !publicCode.MatchString(c) }) {
 			continue
 		}
 		if i > 0 {
@@ -100,15 +131,26 @@ func refreshPublicHints(ctx context.Context, db *sql.DB, codes []string) error {
 			}
 		}
 		var sampleErr error
-		err := fetchValidatedDocument(ctx, publicRSS+code, []string{"application/rss+xml", "application/xml", "text/xml"}, func(data []byte) error {
-			record, files, probeErr := indexFileSample(ctx, data, code)
+		err := fetchValidatedDocument(ctx, publicRSS+strings.Join(codes, "%7C"), []string{"application/rss+xml", "application/xml", "text/xml"}, func(data []byte) error {
+			matched := map[string]bool{}
+			if _, e := parseSyndication(data, func(v feedCandidate, _ int64, _ string) { matched[v.Code] = true }); e != nil {
+				return e
+			}
+			probe := ""
+			for _, c := range codes {
+				if matched[c] {
+					probe = c
+					break
+				}
+			}
+			record, files, probeErr := indexFileSample(ctx, data, probe)
 			sampleErr = probeErr
 			tx, e := db.BeginTx(ctx, nil)
 			if e != nil {
 				return e
 			}
 			defer tx.Rollback()
-			if e = savePublicSample(tx, data, code, record, files); e != nil {
+			if e = saveHintGroup(tx, data, codes, matched, probe, record, files); e != nil {
 				return e
 			}
 			return tx.Commit()
