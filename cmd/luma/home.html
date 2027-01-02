@@ -342,6 +342,9 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 </details>
 <div id="reviewFilters">
 <label><input type="checkbox" id="matchedOnly">待审核仅显示有匹配版本的影片</label>
+<select id="reviewInterest" hidden aria-label="按看片前偏好筛选">
+<option value="">全部偏好</option><option value="want">想看</option><option value="skip">没兴趣</option><option value="unmarked">未标记</option>
+</select>
 <select id="reviewLane" hidden aria-label="按待审核分组筛选"></select>
 <select id="reviewStage" aria-label="按审核状态筛选">
 <option value="">全部状态</option><option value="pending">待审核</option><option value="approved">已选入库</option>
@@ -585,6 +588,14 @@ function shelf(root,label,list,key,custom){
 }
 let localCovers=false,discoveryHomeEpoch=0
 const interestHint='偏好会影响相似作品的排序，不会通过审核或创建任务。在审核页再次点击可撤销。'
+async function saveInterest(x,choice){
+ const response=await fetch('/api/v1/review/interest',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({id:x.id,choice,version:x.interest.version})})
+ if(response.status===409){alert('偏好已更新，请核对后重试。');return false}
+ if(response.status!==204)throw Error()
+ clearAdvice()
+ return true
+}
 function interestButtons(x){
  const group=el('div','interest')
  group.title=interestHint
@@ -592,16 +603,13 @@ function interestButtons(x){
   const selected=x.interest.choice===value
   const button=btn(label,async()=>{
    for(const b of group.children)b.disabled=true
+   const choice=selected?'':value
    try{
-    const response=await fetch('/api/v1/review/interest',{method:'POST',headers:{'Content-Type':'application/json'},
-     body:JSON.stringify({id:x.id,choice:selected?'':value,version:x.interest.version})})
-    if(response.status===409)alert('偏好已更新，请核对后重试。')
-    else if(response.status!==204)throw Error()
+    const saved=await saveInterest(x,choice)
+    if($('candidates').open)await queueUpdate()
+    else if(privateLibrary&&$('discoveryHome'))await loadDiscoveryHome($('discoveryHome'),saved?{x,choice}:null)
    }catch{alert('无法确认偏好是否保存，请刷新核对。')}
    finally{for(const b of group.children)b.disabled=false}
-   clearAdvice()
-   if($('candidates').open)await queueUpdate()
-   else if(privateLibrary&&$('discoveryHome'))await loadDiscoveryHome($('discoveryHome'))
   })
   button.setAttribute('aria-pressed',String(selected))
   group.append(button)
@@ -622,14 +630,39 @@ function discoveryCard(x){
  if(x.interest)c.append(interestButtons(x))
  return c
 }
-async function loadDiscoveryHome(root){
+async function loadDiscoveryHome(root,change=null){
  const ticket=++discoveryHomeEpoch
  const rows=await shortlist()
  if(!root.isConnected||ticket!==discoveryHomeEpoch||!privateLibrary)return
  root.querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line))
  root.replaceChildren()
- const pending=Array.from(rows?.values()||[]).filter(x=>x.summary?.code&&x.interest?.choice!=='skip')
- if(pending.some(x=>x.interest))root.append(el('p','muted',interestHint))
+ const all=Array.from(rows?.values()||[]).filter(x=>x.summary?.code)
+ const pending=all.filter(x=>x.interest?.choice!=='skip')
+ if(all.some(x=>x.interest)){
+  const tools=el('div','flex')
+  for(const [key,label] of [['want','想看'],['skip','没兴趣'],['unmarked','未标记']]){
+   const count=all.filter(x=>(x.interest?.choice||'unmarked')===key).length
+   if(count)tools.append(btn(label+' · '+count,()=>openReview(null,key)))
+  }
+  root.append(tools,el('p','muted',interestHint))
+ }
+ const fresh=change&&rows?.get(change.x.id)
+ if(fresh?.interest&&fresh.interest.version===change.x.interest.version+1&&fresh.interest.choice===change.choice){
+  const notice=el('div','flex')
+  notice.setAttribute('role','status')
+  const undo=btn('撤销',async()=>{
+   undo.disabled=true
+   try{
+    await saveInterest(fresh,change.x.interest.choice)
+    if($('candidates').open)await queueUpdate()
+    else if(root.isConnected)await loadDiscoveryHome(root)
+   }catch{alert('撤销结果未确认，请刷新核对。')}
+   finally{undo.disabled=false}
+  })
+  undo.id='undoInterest'
+  notice.append(el('span','',fresh.summary.code+' · '+({want:'已加入想看',skip:'已移出推荐','':'已清除偏好'}[change.choice])),undo)
+  root.append(notice)
+ }
  if(pending.length){shelf(root,'候选推荐',pending,null,discoveryCard);return}
  const h=el('div','heading')
  h.append(el('h2','',rows?'发现新作品':'候选暂时不可用'),btn('打开候选审核',()=>openReview()))
@@ -1381,6 +1414,14 @@ function decisionPanel(record,staged=false){
 const reviewEvidence=new WeakMap()
 const laneLabels={priority:'优先看',normal:'普通候选',replace:'待换源',metadata:'待补资料',source:'待补来源',check:'需核对',below:'画质未达标'}
 function configureReviewFilters(local){
+ const interest=$('reviewInterest')
+ const votes=Array.from(local?.values()||[]).filter(x=>x.interest)
+ interest.hidden=!votes.length
+ if(!votes.length)interest.value=''
+ for(const opt of interest.options){
+  const key=opt.value
+  if(key)opt.textContent=({want:'想看',skip:'没兴趣',unmarked:'未标记'}[key])+' · '+votes.filter(x=>(x.interest.choice||'unmarked')===key).length
+ }
  const lane=$('reviewLane'),selected=lane.value
  const counts=new Map()
  for(const entry of local?.values()||[])if(Object.hasOwn(laneLabels,entry.lane))counts.set(entry.lane,(counts.get(entry.lane)||0)+1)
@@ -1428,7 +1469,7 @@ $('recheckRatings').onclick=async()=>{
  finally{checkingRatings=false;filterReviews()}
 }
 function filterReviews(){
- const stage=$('reviewStage').value
+ const stage=$('reviewStage').value,interest=$('reviewInterest').value
  const query=$('reviewSearch').value.trim().toLowerCase()
  const matchedOnly=$('matchedOnly').checked
  const source=$('reviewSource').value,score=$('reviewScore'),votes=$('reviewVotes')
@@ -1439,7 +1480,7 @@ function filterReviews(){
   const pass=!byRating||(!invalid&&reviewEvidence.get(row)?.some(r=>
    (!source||source===r.source.toLowerCase())&&(!score.value||r.score>=score.valueAsNumber)&&
    (!votes.value||(Number.isInteger(r.votes)&&r.votes>=votes.valueAsNumber))))
-  row.hidden=!!(!pass||($('reviewLane').value&&row.dataset.lane!==$('reviewLane').value)||(matchedOnly&&row.dataset.match==='no')||(stage&&row.dataset.stage!==stage)||(query&&!row.dataset.search.includes(query)))
+  row.hidden=!!(!pass||(interest&&row.dataset.interest!==interest)||($('reviewLane').value&&row.dataset.lane!==$('reviewLane').value)||(matchedOnly&&row.dataset.match==='no')||(stage&&row.dataset.stage!==stage)||(query&&!row.dataset.search.includes(query)))
   if(row.hidden)row.querySelector('video')?.pause()
   else n++
  }
@@ -1449,11 +1490,11 @@ function filterReviews(){
  $('recheckNote').textContent=checkingRatings?'正在复核…':!ready?'指定评分来源、最低分和人数可复核 720p':count>200?'请缩小范围至 200 部以内':'可标记评分达标 '+count+' 部'
  $('reviewCount').textContent=byRating&&invalid?'请填写有效分数和人数':n+' 部'
 }
-$('reviewLane').onchange=$('matchedOnly').onchange=$('reviewStage').onchange=filterReviews
+$('reviewInterest').onchange=$('reviewLane').onchange=$('matchedOnly').onchange=$('reviewStage').onchange=filterReviews
 $('reviewSource').onchange=filterReviews
 $('reviewSearch').oninput=$('reviewScore').oninput=$('reviewVotes').oninput=filterReviews
 function clearReviewFilters(){
- for(const id of ['reviewLane','reviewStage','reviewSearch','reviewSource','reviewScore','reviewVotes'])$(id).value=''
+ for(const id of ['reviewInterest','reviewLane','reviewStage','reviewSearch','reviewSource','reviewScore','reviewVotes'])$(id).value=''
  $('matchedOnly').checked=false
 }
 $('clearReview').onclick=()=>{clearReviewFilters();filterReviews()}
@@ -1574,6 +1615,8 @@ async function queueUpdate(change,focusId){
    const reason=version?[version.blocked?'仅供审核，暂无可派发版本':
     '匹配版本 '+version.height+'p · '+(version.subtitles?'中文字幕':'未标注中文字幕'),version.reason].filter(Boolean).join(' · '):x.reason
    const summary=x.status==='pending'?local?.get(x.id)?.summary:null
+   const interest=x.status==='pending'?local?.get(x.id)?.interest:null
+   if(interest)row.dataset.interest=interest.choice||'unmarked'
    if(candidateCoversEnabled)addCandidateCover(row,x.id)
    row.append(el('strong','',[x.code,x.title,state].filter(Boolean).join(' · ')),el('p','muted',reason))
    if(x.status==='pending'){
@@ -1708,9 +1751,10 @@ async function checkDiscovery(manual=false){
  finally{if(ticket===discoveryTicket)button.disabled=false}
 }
 $('refreshDiscovery').onclick=()=>checkDiscovery(true)
-function openReview(focusId){
+function openReview(focusId,interestFilter){
  if($('inbox').hidden)return
  if(focusId==null)clearReviewFilters()
+ if(interestFilter)$('reviewInterest').value=interestFilter
  $('reviewCount').textContent=''
  clearAdvice();$('decisions').replaceChildren();$('candidates').showModal();checkDiscovery()
  queue.then(()=>{if($('candidates').open)queueUpdate(null,focusId)})

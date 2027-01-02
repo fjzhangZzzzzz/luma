@@ -359,7 +359,10 @@ retains its ID.
 ### Reviewing evidence
 
 Before watching, mark a pending candidate as wanted or uninteresting.
-These local choices can be cleared in review. Wanted items move up within
+Undo the latest home choice directly, or use the wanted, skipped and
+unmarked shortcuts to review pending items later. The preference filter
+combines with search and rating filters. Only visible eligible rows count
+toward a 720p recheck. Wanted items move up within
 their quality tier. Skipped items leave the private home shelf but remain
 in review. Shared cast and genres give unmarked candidates a small ranking
 adjustment while the source candidate is pending. Choices do not change
