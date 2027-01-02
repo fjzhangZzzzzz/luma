@@ -14,7 +14,7 @@ internal class MediaVersion(
 
 internal data class VersionChoice(val file: MediaVersion, val startMs: Long, val label: String)
 
-// Index only explicit work IDs. Similar titles or filenames never imply interchangeability.
+// 只索引明确的作品标识。片名或文件名相似不能证明版本可互换。
 internal fun versionGroups(files: List<MediaVersion>): Map<String, List<MediaVersion>> = buildMap {
     for (group in files.filter { it.workId.isNotBlank() }.groupBy { it.workId }.values) {
         val sorted = group.distinctBy { it.id }.sortedWith(compareBy(MediaVersion::name, MediaVersion::id))

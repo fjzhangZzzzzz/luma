@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// A preview decision belongs to the matched library file. A later file with
-// the same name in another directory must not inherit it.
+// 试看决策归属于匹配的媒体库文件。
+// 其他目录下后来出现的同名文件不能继承该决策。
 type previewKey struct {
 	candidate int64
 	media     string

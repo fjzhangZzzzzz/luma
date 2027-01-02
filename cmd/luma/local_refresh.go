@@ -6,8 +6,8 @@ import (
 	"sync/atomic"
 )
 
-// Install outside the HTTPS, container and paired-device handlers. The caller
-// supplies no path and can only rescan the original open directory.
+// 此入口独立于 HTTPS、容器和已配对设备的处理器。
+// 调用方不能提供路径，只能重新扫描最初打开的目录。
 func localRefresh(next http.Handler, refresh func() bool) http.Handler {
 	var busy atomic.Bool
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -27,8 +27,8 @@ dependencies {
 
 android.compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 
-// Generate notices from the actual packaged dependencies for each build type.
-// Keep the Gradle artifact paths outside the APK's asset directory.
+// 按每种构建类型实际打包的依赖生成声明。
+// Gradle 工件路径须位于 APK 资源目录之外。
 android.buildTypes.all { type ->
     def variant = type.name
     def cap = variant.capitalize()

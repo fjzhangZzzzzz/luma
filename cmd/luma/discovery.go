@@ -41,8 +41,8 @@ func validDiscoveryURL(raw string) bool {
 	return u.Path == "" || path.Clean(u.Path) == u.Path
 }
 
-// Only a configured document can contribute candidates. Never request
-// resources named by the document or expose the provider URL in errors.
+// 只从已配置的文档提取候选项。禁止请求文档中指定的资源，
+// 错误信息中也不得暴露服务商 URL。
 func discover(ctx context.Context, db *sql.DB, endpoint string, rules ...ratingRule) error {
 	if endpoint == "" {
 		return nil

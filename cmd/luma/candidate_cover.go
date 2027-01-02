@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// Mount only on the loopback review handler. A feed cannot supply a path or URL.
+// 只挂载到回环审核处理器。订阅源不能指定路径或 URL。
 func candidateCovers(db *sql.DB, root *os.Root, base string, next http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -63,7 +63,7 @@ func candidateCovers(db *sql.DB, root *os.Root, base string, next http.Handler) 
 				data = cleanCover(sidecar(root, code+".jpg", 4<<20))
 			}
 		}
-		// A broken or inaccessible local override must never trigger disclosure.
+		// 本地替代封面损坏或不可访问时，绝不能因此泄露信息。
 		if !localOnly && missing && status == "pending" && base != "" {
 			data = cache.get(r.Context(), strings.TrimSuffix(base, "/")+"/"+code+".jpg")
 		}
@@ -92,7 +92,7 @@ func cleanCover(raw []byte) []byte {
 	if e != nil {
 		return nil
 	}
-	// Re-encode pixels only. Never retain provider metadata in the cache.
+	// 只对像素重新编码，缓存中不得保留服务商元数据。
 	var out bytes.Buffer
 	if jpeg.Encode(&out, img, &jpeg.Options{Quality: 88}) != nil || out.Len() > 4<<20 {
 		return nil
@@ -179,8 +179,8 @@ func fetchCover(ctx context.Context, url string) []byte {
 	return cleanCover(raw)
 }
 
-// Each private catalog snapshot shares a decode limit across all posters.
-// Only use the local override, even when a remote review provider is enabled.
+// 每份私有目录快照中的所有海报共用一个解码上限。
+// 即使启用了远程审核服务，也只使用本地替代封面。
 func privatePoster(root *os.Root) func(*item, string, int64, int64) {
 	if root == nil {
 		return nil

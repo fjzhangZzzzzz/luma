@@ -19,8 +19,8 @@ const privateFolder = ".luma-private"
 
 var errPrivateScope = errors.New("incompatible library scope")
 
-// The reserved directory is skipped by ordinary recursive scans. Also reject
-// explicit roots inside it, including aliases via symlinks.
+// 常规递归扫描会跳过保留目录。显式指定的根目录若位于其中也须拒绝，
+// 包括通过符号链接指向其中的路径。
 func privatePath(name string) (bool, error) {
 	abs, err := filepath.Abs(name)
 	if err != nil {
@@ -53,8 +53,8 @@ func validPrivateRoot(folder, db string) bool {
 	return err == nil && filepath.Base(dir) == privateFolder && filepath.Base(filepath.Clean(folder)) == privateFolder
 }
 
-// Check the binding in the same transaction that indexes the library. A
-// restored private database must not become a family database on the next run.
+// 在建立媒体库索引的同一事务内检查绑定关系。
+// 恢复后的私有数据库不能在下次运行时变成家庭数据库。
 func checkLibraryScope(tx *sql.Tx, private bool) error {
 	var marked, used bool
 	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='private_library'),
@@ -71,8 +71,8 @@ func checkLibraryScope(tx *sql.Tx, private bool) error {
 	return err
 }
 
-// Enrich only the dedicated catalog, after normal catalog translation.
-// Candidate text never consumes a network translation budget.
+// 完成常规目录翻译后，只为专用目录补充信息。
+// 候选文本不占用网络翻译额度。
 func privateImportDetails(db *sql.DB, items []item, endpoint, model string, covers *os.Root) error {
 	if err := initQueue(db); err != nil {
 		return err
@@ -113,8 +113,8 @@ func privateLibraryUI(next http.Handler) http.Handler {
 	})
 }
 
-// Private sessions have a separate password, cookie name and session table.
-// No plaintext fallback or second listener is created.
+// 私有会话使用独立的密码、Cookie 名称和会话表。
+// 不提供明文回退，也不创建第二个监听器。
 func privateWeb(next http.Handler, addr, password string) (http.Handler, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil || host != "127.0.0.1" {
@@ -138,7 +138,7 @@ func privateWeb(next http.Handler, addr, password string) (http.Handler, error) 
 	}), nil
 }
 
-// Nested folders require explicit opt-in. Signed streams stay in memory.
+// 嵌套文件夹须显式启用。签名流只保留在内存中。
 func (s *previewSource) libraryItems(recursive bool) ([]item, error) {
 	if recursive {
 		return remoteTree(s.base, s.dir, s.token)
@@ -171,7 +171,7 @@ const privateScorePattern = `([0-9](?:\.[0-9]+)?|10(?:\.0+)?)`
 
 var privateScorePrefix = regexp.MustCompile(`^\[` + privateScorePattern + `(?: ` + privateScorePattern + `)?\] (` + feedCode.String() + `)`)
 
-// These display hints never participate in candidate qualification.
+// 这些展示提示不参与候选资格判定。
 func privateFilenameRatings(name, code string) []candidateRating {
 	m := privateScorePrefix.FindStringSubmatch(name)
 	if m == nil || !strings.EqualFold(m[3], code) {
@@ -191,8 +191,8 @@ func privateFilenameRatings(name, code string) []candidateRating {
 	return out
 }
 
-// A unique filename match offers playback only. It does not establish delivery,
-// change approval, or create import evidence.
+// 文件名唯一匹配时只提供播放功能，不能据此确认交付、
+// 更改审批结果或生成导入依据。
 func matchPrivateCloud(tx *sql.Tx, items []item) error {
 	byCode := map[string]*item{}
 	for i := range items {

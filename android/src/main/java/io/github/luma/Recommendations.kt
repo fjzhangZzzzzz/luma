@@ -24,7 +24,7 @@ internal data class Suggestion(val id: String, val title: String, val score: Dou
 private data class Feature(val kind: String, val name: String)
 private class Signal(var frequency: Int = 0, var weight: Int = 0)
 
-// Match the cast and theme signals in cmd/luma/recommend.js. A tag counts once per title.
+// 演员和主题信号与 cmd/luma/recommend.js 保持一致，每个标签每部作品只计一次。
 internal fun suggestions(items: List<PreferenceItem>): List<Suggestion> {
     val profile = mutableMapOf<Feature, Signal>()
     val eligible = items.filterNot { it.recommendationExcluded }
@@ -70,8 +70,8 @@ internal fun suggestions(items: List<PreferenceItem>): List<Suggestion> {
     }
 }
 
-// An empty response is authoritative. Failure of this optional endpoint must not invalidate
-// a successful state write, interrupt playback, or expose titles outside the active library.
+// 以空响应为准。此可选接口失败时，必须保留成功写入的状态，
+// 并确保播放不中断、当前库以外的作品不外泄。
 internal fun recommendations(profile: Map<String, PreferenceItem>, fetch: () -> String): List<Suggestion> {
     return try {
         val rows = JSONArray(fetch())
@@ -128,7 +128,7 @@ private fun PreferenceItem.storyVote() = when {
     else -> 0
 }
 
-// Re-tokenize one synopsis at a time to avoid retaining a full document matrix on TV.
+// 逐篇重新分词，避免电视常驻完整文档矩阵。
 private class StoryProfile(items: List<PreferenceItem>) {
     private val frequency = mutableMapOf<String, Int>()
     private val weights = mutableMapOf<String, Double>()

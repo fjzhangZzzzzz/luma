@@ -11,7 +11,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Reviewed exact release coordinates. Never infer terms from a group prefix.
+# 只使用已审核的精确发布坐标，不按组名前缀推断许可条款。
 REVIEWED_APACHE = frozenset("""
 androidx.annotation:annotation-experimental:1.3.1
 androidx.annotation:annotation-jvm:1.6.0

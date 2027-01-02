@@ -1,11 +1,11 @@
-// Classic script. Cue text is for textContent, never innerHTML. No DOM, file or network access.
+// 传统脚本。字幕文本只交给 textContent，禁用 innerHTML，不访问 DOM、文件或网络。
 function parseSubtitles(text) {
  const maxBytes=2*1024*1024
  const invalid=()=>{throw new Error('字幕格式无效')}
  const tooLarge=()=>{throw new RangeError('字幕超过大小或数量限制')}
  if(typeof text!=='string')invalid()
  if(text.length>maxBytes)tooLarge()
- // Check byte and line bounds before allocating the line array, including for CR-only files.
+ // 分配行数组前检查字节数和行数上限，包括仅用回车换行的文件。
  let bytes=0,lineSize=0,lineCount=1,previousCR=false
  for(const ch of text){
   const cp=ch.codePointAt(0)
@@ -39,7 +39,7 @@ function parseSubtitles(text) {
   return ms/1000
  }
  function plain(line){
-  // Drop WebVTT cue tags, SubRip formatting and common positioning overrides.
+  // 移除 WebVTT 字幕标签、SubRip 格式和常见定位指令。
   const entities={amp:'&',lt:'<',gt:'>',nbsp:' ',quot:'"',apos:"'"}
   return line.replace(/&(?:amp|lt|gt|nbsp|quot|apos);/g,v=>entities[v.slice(1,-1)])
    .replace(/<(?:\/?[a-zA-Z!]|[0-9]{2}:)[^<>]*>/g,'').replace(/\{\\[^{}]*\}/g,'')

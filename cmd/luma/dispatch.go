@@ -45,8 +45,8 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 		if db == nil || !validDiscoveryURL(endpoint) || len(key) > 4096 || !regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`).MatchString(key) {
 			return errors.New("invalid dispatch configuration")
 		}
-		// SQLite reports an empty main filename for both temporary databases and
-		// memory databases, including URI forms. Neither can retain replay guards.
+		// SQLite 对临时数据库和内存数据库都返回空的主数据库文件名，
+		// 即使用 URI 指定也一样。两者都无法持久保存防重放记录。
 		if !persistentDispatchDB(db) {
 			return errors.New("dispatch requires a persistent database")
 		}
@@ -83,7 +83,7 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 		}
 		defer tx.Rollback()
 		now := time.Now()
-		// Leave the outbound request its full timeout before allowing operator confirmation.
+		// 为出站请求留足整个超时时间后才允许操作员确认。
 		result, err := tx.Exec(`UPDATE dispatch_outbox SET status='accepted',at=?
  WHERE candidate=? AND source_id=? AND target=? AND request_id=? AND status='unknown' AND at<=?
  AND EXISTS(SELECT 1 FROM candidates WHERE id=? AND status='approved')`, now.UnixMilli(), v.ID, v.SourceID, v.Target, receipt, now.Add(-30*time.Second).UnixMilli(), v.ID)
@@ -137,7 +137,7 @@ func registerDispatch(mux *http.ServeMux, db *sql.DB, endpoint, key string) erro
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+key)
 		req.Header.Set("Idempotency-Key", requestID)
-		// A fresh connection, no proxy, no redirects, no automatic replay of POST.
+		// 使用新连接，禁用代理、重定向和 POST 自动重放。
 		req.GetBody = nil
 		c := &http.Client{Timeout: 10 * time.Second,
 			Transport:     &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 32 << 10},
@@ -161,8 +161,8 @@ func (v dispatchRequest) matches(p planEntry) bool {
 	return p.ID == v.ID && p.Revision == v.Revision && !p.Blocked && p.SourceID == v.SourceID && p.Target == v.Target
 }
 
-// Revalidate the approved plan and durably record an uncertain result before
-// issuing the one external request. No process restart can replay this entry.
+// 重新验证已批准的计划，持久记录结果未知的状态后才发出唯一一次外部请求。
+// 进程重启也不得重放该条目。
 func reserveDispatch(db *sql.DB, v dispatchRequest, requestID string) int {
 	tx, e := db.Begin()
 	if e != nil {
@@ -217,7 +217,7 @@ func acceptWithReceipt(db *sql.DB, id int64, scope, taskID, filename string) boo
 	return e == nil && tx.Commit() == nil
 }
 
-// An irreversible confirmation must be unambiguous, including duplicate keys.
+// 不可逆操作的确认必须明确无歧义，重复键也要拒绝。
 func (v *dispatchRequest) decode(d *json.Decoder) bool {
 	fields := map[string]any{"id": &v.ID, "sourceId": &v.SourceID, "target": &v.Target, "confirm": &v.Confirm}
 	fields["revision"] = &v.Revision

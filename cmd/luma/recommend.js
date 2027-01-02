@@ -1,6 +1,6 @@
 function recommend(items){
- // Build one sparse profile from explicit story ratings. Other feedback stays
- // scoped to its existing fields. Skip tokenization until a story vote exists.
+ // 仅用明确的剧情评价构建稀疏偏好向量。其他反馈只影响原有字段。
+ // 没有剧情评价时跳过分词。
  const storyVote=x=>x.p.reason!=='story'?0:x.p.rating==='like'?1:x.p.rating==='dislike'?-1:0
  const story=items.some(storyVote)?storyProfile(items,storyVote):null
  const weights=new Map(),frequency=new Map()
@@ -32,9 +32,9 @@ function recommend(items){
  if(story)for(const x of items)story(x)
 }
 
-// Binary TF-IDF cosine. Each distinct term contributes once per synopsis.
-// Summing normalized rated vectors before scoring costs two sparse passes,
-// without comparing each candidate against every rated title.
+// 使用二值 TF-IDF 余弦相似度，每篇简介中的同一词只计一次。
+// 评分前先将归一化的已评价向量相加，只需两次稀疏遍历，
+// 无需将每个候选与所有已评价作品逐一比较。
 function storyProfile(items,vote){
  const stop=new Set('the and for from that this with into are was were has her his their they who when after while about through but one two she him its 的是 一个 一名 他的 她的 他们 自己 发现 为了 故事'.split(' '))
  const docs=new Map(),frequency=new Map(),profile=new Map()
@@ -79,8 +79,8 @@ function storyProfile(items,vote){
  }
 }
 
-// A failed refresh must invalidate stale scores after a feedback correction.
-// An older response (including failure) cannot replace the newest result.
+// 反馈修正后若刷新失败，必须使旧分数失效。
+// 较早的响应即使失败也不能覆盖最新结果。
 function rankingLoader(apply){
  let epoch=0
  return async function(){
@@ -98,7 +98,7 @@ function rankingLoader(apply){
     rows.set(row.id,{...row,order:rows.size})
    }
    next=rows
-  }catch{ /* null selects local ranking */ }
+  }catch{ /* 返回 null 时采用本地排序 */ }
   if(ticket===epoch)apply(next)
  }
 }

@@ -11,8 +11,8 @@ var (
 	errRelinkConflict = errors.New("unsafe or conflicting owner relink")
 )
 
-// Pairing tables may not exist on a library that has never enabled devices.
-// Check both records independently, including stale or malformed scopes.
+// 从未启用设备功能的媒体库可能没有配对表。
+// 独立检查两条记录，包括过期或格式错误的权限范围。
 func checkRelinkGuests(tx *sql.Tx, oldID, newID string) error {
 	var scopes, guests bool
 	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='device_scopes'),
@@ -53,8 +53,8 @@ func checkRelinkGuests(tx *sql.Tx, oldID, newID string) error {
 	return rows.Err()
 }
 
-// A relink moves only owner state. Never redirect an old URL or authorize a
-// device for the new path. Each destination can later be moved forward once.
+// 重新关联只迁移所有者状态。不得重定向旧 URL 或授权设备访问新路径。
+// 每个目标之后还可再向前迁移一次。
 func relinkOwner(db *sql.DB, oldID, newID string, apply bool) error {
 	if oldID == newID || !selectedMediaID.MatchString(oldID) || !selectedMediaID.MatchString(newID) {
 		return errRelinkConflict
@@ -70,8 +70,8 @@ func relinkOwner(db *sql.DB, oldID, newID string, apply bool) error {
 	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS owner_relinks(old_id TEXT PRIMARY KEY,new_id TEXT NOT NULL UNIQUE)`); err != nil {
 		return err
 	}
-	// A shared work favorite already follows the work. Never overwrite it with
-	// a stale per-file flag. Legacy rows without a known work cannot join one.
+	// 共享收藏已随作品关联，不得用过期的逐文件标记覆盖。
+	// 无法确定所属作品的旧记录不能加入共享收藏。
 	var s state
 	var work string
 	err = tx.QueryRow(`SELECT o.favorite,o.rating,o.reason,o.position,o.duration,o.updated,COALESCE(a.work,'')

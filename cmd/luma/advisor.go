@@ -38,8 +38,8 @@ func advisorText(s, key string) bool {
 	return utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) < 0 && !advisorSensitive.MatchString(s) && (key == "" || !strings.Contains(s, key))
 }
 
-// Consume exactly one object. Reject repeated keys instead of silently letting
-// the last confirmation or score override an earlier one.
+// 只读取一个对象。拒绝重复键，
+// 防止最后一次确认或评分悄然覆盖之前的值。
 func advisorObject(d *json.Decoder, fields map[string]any) bool {
 	start, e := d.Token()
 	if e != nil || start != json.Delim('{') {
@@ -86,7 +86,7 @@ func advisorCandidates(ctx context.Context, db *sql.DB, key string, excerpts boo
 			args = append(args, id)
 		}
 	}
-	// Do not disclose the local ranking order to the model.
+	// 不得向模型透露本地排序。
 	rows, e := tx.QueryContext(ctx, query+" ORDER BY c.id DESC LIMIT 12", args...)
 	if e != nil {
 		return nil, nil, e
@@ -107,7 +107,7 @@ func advisorCandidates(ctx context.Context, db *sql.DB, key string, excerpts boo
 			}
 			v.Quality = p.Height
 		}
-		// The catalog code and database identity never become model fields.
+		// 目录代码和数据库标识不得作为字段发送给模型。
 		if !advisorText(v.Title, key) {
 			v.Title = ""
 		}
@@ -206,7 +206,7 @@ func registerAdvisor(mux *http.ServeMux, db *sql.DB, endpoint, model, key string
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		// A stale client selection must never fall back to different titles.
+		// 客户端选择已过期时不得改用其他影片。
 		if selected != nil && len(selected) != len(ids) {
 			w.WriteHeader(409)
 			return
@@ -226,8 +226,8 @@ func registerAdvisor(mux *http.ServeMux, db *sql.DB, endpoint, model, key string
 		var callID int64
 		e = db.QueryRowContext(ctx, "SELECT result FROM advisor_calls WHERE digest=? AND result IS NOT NULL ORDER BY id DESC LIMIT 1", digest[:]).Scan(&result)
 		if e == sql.ErrNoRows {
-			// Reserve the call before sending. Errors, timeouts and restarts cannot
-			// bypass the rolling budget. No DB connection stays open during HTTP.
+			// 发送前预扣调用额度，防止出错、超时或重启绕过滚动限额。
+			// 发起 HTTP 请求期间不占用数据库连接。
 			e = db.QueryRowContext(ctx, "INSERT INTO advisor_calls(at,digest) SELECT ?,? WHERE (SELECT count(*) FROM advisor_calls)<? RETURNING id", now, digest[:], advisorHourly).Scan(&callID)
 			if e == sql.ErrNoRows {
 				w.WriteHeader(429)
@@ -259,8 +259,8 @@ func registerAdvisor(mux *http.ServeMux, db *sql.DB, endpoint, model, key string
 	return nil
 }
 
-// Modern GPT and o-series chat models reject max_tokens. Keep legacy
-// providers compatible without retrying a potentially billable request.
+// 新版 GPT 和 o 系列聊天模型拒绝 max_tokens 参数。
+// 兼容旧服务时避免重试可能计费的请求。
 var completionBudgetModel = regexp.MustCompile(`(?i)^(?:gpt-(?:[5-9]|[1-9][0-9]+)|o[1-9][0-9]*)(?:[.-]|$)`)
 
 func advisorBudgetField(model string) string {

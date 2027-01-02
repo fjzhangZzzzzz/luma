@@ -107,8 +107,8 @@ func server(items []item, db *sql.DB) http.Handler {
 	return mediaServer(items, db, "", "", "")
 }
 
-// The public HTTPS and paired device handlers never receive this marker.
-// Mark only the final loopback UI so a rescan also uses the current index.
+// 公网 HTTPS 和已配对设备的处理器始终不会收到此标记。
+// 只标记最终的回环界面处理器，确保重新扫描时也使用当前索引。
 type insightsAdmin struct{}
 
 func localInsights(next http.Handler) http.Handler {
@@ -860,7 +860,7 @@ func main() {
 	scanInterval := max(*rescan, *cloudRescan)
 	if scanInterval > 0 || *localRescan {
 		var live atomic.Pointer[http.Handler]
-		// Keep the initial interface separate from the wrapper below.
+		// 初始接口与下方的包装器保持分离。
 		initial := handler
 		live.Store(&initial)
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*live.Load()).ServeHTTP(w, r) })

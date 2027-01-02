@@ -1,4 +1,4 @@
-// Command fixture serves a single synthetic test clip to one LAN peer for five minutes.
+// Command fixture 在五分钟内仅向一台局域网设备提供一段合成测试片。
 package main
 
 import (

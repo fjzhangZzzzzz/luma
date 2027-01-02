@@ -6,8 +6,8 @@ import (
 	"os"
 )
 
-// Read files before starting the write transaction. A review completed
-// during filesystem I/O takes precedence when saveCandidateFeatures runs.
+// 启动写事务前先读取文件。若文件读写期间审核已完成，
+// saveCandidateFeatures 执行时以审核结果为准。
 func importCandidateNFO(db *sql.DB, root string, rules ...ratingRule) error {
 	info, err := os.Lstat(root)
 	if err != nil || !info.IsDir() {

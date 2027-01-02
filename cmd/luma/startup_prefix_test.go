@@ -95,8 +95,8 @@ func TestPrefixMissDiagnostics(t *testing.T) {
 	}
 }
 
-// Exercise an actual TCP close during probing, followed by a tail lookup
-// and a second read near the beginning on a fresh connection.
+// 在探测期间实际关闭 TCP 连接，随后查询末尾数据，
+// 再通过新连接第二次读取靠近开头的数据。
 func TestLoopbackPrefixReopen(t *testing.T) {
 	data := bytes.Repeat([]byte("synthetic-video"), 1100000)
 	var calls atomic.Int32

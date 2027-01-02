@@ -2,8 +2,8 @@ package main
 
 import "strings"
 
-// A pre-view choice is weaker than a viewing verdict. Keep it local to
-// pending recommendations and never use it to qualify a version.
+// 观看前的选择弱于观看后的评价。它只影响待处理的推荐，
+// 不能用于判定版本是否符合条件。
 func applyCandidateInterests(rows []shortlistEntry, interests map[int64]candidateInterest) {
 	type evidence struct{ net, count int }
 	signals := map[rankFeature]evidence{}
@@ -21,7 +21,7 @@ func applyCandidateInterests(rows []shortlistEntry, interests map[int64]candidat
 		}
 		return out
 	}
-	// Common catalog labels say little about an individual's taste.
+	// 常见的目录标签很难反映个人偏好。
 	frequency := map[rankFeature]int{}
 	if len(rows) >= 20 {
 		for i := range rows {
@@ -72,7 +72,7 @@ func applyCandidateInterests(rows []shortlistEntry, interests map[int64]candidat
 			bucket.net += v.net
 			bucket.count += v.count
 		}
-		// Shrink sparse evidence and cap the combined effect below one point.
+		// 降低稀疏样本的权重，将总影响控制在一分以内。
 		delta := 0.5*float64(cast.net)/float64(1+cast.count) + 0.25*float64(genre.net)/float64(1+genre.count)
 		r.Score += delta
 		if delta > 0 {

@@ -213,7 +213,7 @@ func changeQueue(db *sql.DB, r *http.Request, w http.ResponseWriter) int {
 		if e != nil {
 			return 500
 		}
-		// Dispatch may have taken effect even when its outcome is unknown.
+		// 即使结果未知，派发也可能已经生效。
 		if dispatched || (old == "pending") == (v.Action == "undo") {
 			return 409
 		}

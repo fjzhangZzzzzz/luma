@@ -173,8 +173,8 @@ func (a *webAccess) login(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(303)
 }
 
-// An authenticated browser shares family playback state, not the private
-// review console. New management routes must never become remote by default.
+// 已认证的浏览器可共享家庭播放状态，无权访问私有审核台。
+// 新增管理路由默认禁止远程访问。
 func familyWebRoute(method, route string) bool {
 	if method == http.MethodPost {
 		return route == "/api/v1/state"
@@ -197,7 +197,7 @@ func familyWebRoute(method, route string) bool {
 func (a *webAccess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Frame-Options", "DENY")
-	// Browser form submissions need a non-null Origin for login and logout.
+	// 浏览器表单提交登录和退出请求时，Origin 不能为 null。
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if r.TLS == nil || !strings.EqualFold(r.Host, a.host) || (r.URL.IsAbs() && (r.URL.Scheme != "https" || !strings.EqualFold(r.URL.Host, a.host) || r.URL.User != nil)) || r.URL.RawPath != "" || path.Clean(r.URL.Path) != r.URL.Path {
@@ -251,8 +251,8 @@ func (a *webAccess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
-	// Report a relative lifetime so the browser need not share the server clock.
-	// This check never refreshes a session or opens the media database.
+	// 返回相对有效期，避免依赖浏览器与服务器的时钟同步。
+	// 此检查不会续期会话或打开媒体数据库。
 	if r.URL.Path == "/api/v1/session" && r.Method == "GET" {
 		w.Header().Set("X-Luma-Session-Millis", strconv.FormatInt(max(0, grant.expires.Sub(a.now()).Milliseconds()), 10))
 		w.WriteHeader(http.StatusNoContent)

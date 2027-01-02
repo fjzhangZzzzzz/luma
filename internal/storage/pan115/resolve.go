@@ -16,7 +16,7 @@ var _ Source = (*sdk.Client)(nil)
 
 var ErrUnavailable = errors.New("playback URL unavailable")
 
-// Resolve returns a short-lived URL for the requesting player. Never log it.
+// Resolve 为发起请求的播放器返回短期有效的 URL。严禁将该 URL 写入日志。
 func Resolve(ctx context.Context, src Source, code, agent string) (string, error) {
 	if strings.TrimSpace(code) == "" || strings.TrimSpace(agent) == "" || strings.ContainsAny(agent, "\r\n") {
 		return "", ErrUnavailable

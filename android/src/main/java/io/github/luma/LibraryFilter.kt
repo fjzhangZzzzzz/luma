@@ -29,7 +29,7 @@ internal data class Episode(val series: String, val season: Int, val episode: In
     }
 }
 
-// Never jump a gap, pick a cut arbitrarily or cross a season boundary.
+// 不跳过缺集、不随意选择剪辑版本、不跨季播放。
 internal fun nextEpisodes(rows: Map<String, Episode>): Map<String, String> {
     val slots = rows.entries.filter {
         it.value.series.isNotBlank() && it.value.season > 0 && it.value.episode > 0

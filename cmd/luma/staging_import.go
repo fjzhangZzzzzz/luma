@@ -56,8 +56,8 @@ func stagingImport(next http.Handler, db *sql.DB, source *previewSource, library
 	})
 }
 
-// Reject previously indexed paths even if the file disappeared. Reusing an ID
-// would otherwise transfer guest permissions and progress to unrelated bytes.
+// 即使文件已消失，也要拒绝曾经编入索引的路径。
+// 否则复用 ID 会把访客权限和播放进度转移到无关内容上。
 const canImport = `SELECT 1 FROM dispatch_outbox d JOIN candidates c ON c.id=d.candidate
  JOIN preview_decisions p ON p.candidate=d.candidate
  WHERE d.candidate=? AND c.status='approved' AND d.status='accepted'
@@ -148,8 +148,8 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, source *previewSour
 		}
 	}
 	defer src.Close()
-	// The temporary name cannot be indexed. A short write, cancellation or
-	// failed precondition leaves the source and any existing target intact.
+	// 临时文件名不能编入索引。若写入不完整、操作取消或前置条件不满足，
+	// 源文件和已有目标文件均保持不变。
 	tmp := ".luma-" + rand.Text() + ".part"
 	out, err := library.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -178,7 +178,7 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, source *previewSour
 		return 500
 	}
 	defer tx.Rollback()
-	// Re-check approval and insert the audit event within a single SQLite write.
+	// 在同一 SQLite 写事务中复核审批并插入审计事件。
 	params := append([]any{v.id, time.Now().UnixMilli()}, args...)
 	result, err := tx.ExecContext(ctx, `INSERT INTO candidate_events(candidate,action,status,at)
  SELECT ?,'staged-import','approved',? WHERE EXISTS (`+canImport+`)`, params...)
@@ -201,7 +201,7 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, source *previewSour
 	if code := publishCopy(library, tmp, v.target); code != 204 {
 		return code
 	}
-	// Never undo a published file. After a crash its presence prevents replay.
+	// 不得回滚已发布的文件。崩溃后可凭文件的存在防止重放。
 	if tx.Commit() != nil {
 		return 202
 	}
@@ -209,8 +209,8 @@ func (v stagedCopy) publish(ctx context.Context, db *sql.DB, source *previewSour
 }
 
 func publishCopy(library *os.Root, tmp, target string) int {
-	// Use a trusted, stable local directory. Only the completed private copy
-	// is linked, never the receiver's source. Link fails if a target appeared.
+	// 使用可信且稳定的本地目录。只为已完成的私有副本创建硬链接，
+	// 不得链接接收端的源文件。若目标已存在，链接创建会失败。
 	dir, e := library.Stat(".")
 	pathInfo, err := os.Stat(library.Name())
 	if e != nil || err != nil || !os.SameFile(dir, pathInfo) {

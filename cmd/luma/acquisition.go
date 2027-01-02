@@ -2,8 +2,8 @@ package main
 
 import "database/sql"
 
-// A filename match offers a preview. It does not prove delivery or change
-// the provider record. Recompute on each read so deleted files disappear.
+// 文件名匹配只提供试看，不能证明已交付，也不会改变服务商记录。
+// 每次读取时重新计算，确保已删除的文件不再显示。
 type acquisitionMatch struct {
 	MediaID   string `json:"mediaId,omitempty"`
 	Ambiguous bool   `json:"ambiguous,omitempty"`

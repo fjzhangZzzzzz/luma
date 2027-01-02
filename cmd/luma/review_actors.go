@@ -88,8 +88,8 @@ func registerReviewActors(mux *http.ServeMux, db *sql.DB) {
 	})
 }
 
-// Break ties only. Center ratings on the midpoint of the 0–10 scale,
-// discount sparse samples, and give each reporting source equal weight.
+// 仅用于同分排序。以 0–10 分量表的中点为基准调整评分，
+// 降低稀疏样本的权重，并赋予每个提供评分的来源相同权重。
 func ratingTieBreak(ratings candidateRatings) float64 {
 	var total float64
 	var n int

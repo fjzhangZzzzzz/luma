@@ -7,7 +7,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 
-// Fixed messages only. Never pass media metadata, URLs, headers or exception text.
+// 仅使用固定消息，禁止传入媒体资料、网址、请求头或异常文本。
 internal object PlaybackChecks {
     private const val TAG = "LumaCheck"
 
@@ -55,7 +55,7 @@ internal object PlaybackChecks {
     }
 }
 
-// One instance per playback. A reopened HTTP range counts as another request.
+// 每次播放使用独立实例。重新打开 HTTP 字节区间计为新请求。
 internal class StreamTimings {
     @Volatile var requests = 0
         private set

@@ -73,8 +73,8 @@ func indexScopedLibrary(db *sql.DB, items []item, private bool) error {
 			return err
 		}
 	}
-	// Carry a previous shared favorite only when the same file still matches
-	// its original synopsis group and that group resolves to one work.
+	// 只有同一文件仍匹配原简介分组，且该组唯一对应一部作品时，
+	// 才沿用之前的共享收藏。
 	if _, err = tx.Exec(`WITH unambiguous AS (
  SELECT legacy FROM upgraded_works JOIN active USING(id)
  GROUP BY legacy HAVING COUNT(DISTINCT work)=1)

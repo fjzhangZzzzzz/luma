@@ -1,7 +1,7 @@
 package io.github.luma
 
-// Confined to the main looper. Only an established playback session uses this
-// check: during pairing a 401 from the same endpoint still means pending.
+// 仅在主线程中检查已建立的播放会话。
+// 配对期间同一端点返回 401 仍表示等待中。
 internal class PlaybackLink(
     private val schedule: (Runnable, Long) -> Unit,
     private val cancel: (Runnable) -> Unit,
@@ -20,7 +20,7 @@ internal class PlaybackLink(
                 probe { status ->
                     busy = false
                     if (session !== this) {
-                        // A resume or version switch waited for the old request.
+                        // 续播或切换版本时已等待旧请求结束。
                         session?.run()
                     } else if (status == 401) {
                         stop()

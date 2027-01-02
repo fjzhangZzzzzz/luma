@@ -24,8 +24,8 @@ type localSetup struct {
 
 var invalidSetupPath = errors.New("choose a local filesystem path with an existing directory and no symbolic links")
 
-// Reject URLs, SQLite URI parameters, UNC/device paths and drive-relative
-// paths before doing filesystem I/O. Resolve relative wizard answers once.
+// 访问文件系统前，先拒绝 URL、SQLite URI 参数、UNC 路径、设备路径
+// 和相对驱动器的路径。向导中输入的相对路径只解析一次。
 func setupPath(raw string) (string, error) {
 	volume := filepath.VolumeName(raw)
 	if raw == "" || !utf8.ValidString(raw) || strings.IndexFunc(raw, unicode.IsControl) >= 0 ||
@@ -44,7 +44,7 @@ func setupPath(raw string) (string, error) {
 }
 
 func setupDirectory(dir string) error {
-	// Check ancestors in order so a nested symlink is never followed.
+	// 逐级检查上层目录，避免跟随嵌套的符号链接。
 	parent := filepath.Dir(dir)
 	if parent != dir {
 		if e := setupDirectory(parent); e != nil {

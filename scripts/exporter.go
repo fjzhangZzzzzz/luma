@@ -1,4 +1,4 @@
-// Package scripts bundles the offline catalog exporter with the server.
+// Package scripts 将离线目录导出工具随服务端一起打包。
 package scripts
 
 import (
@@ -9,7 +9,7 @@ import (
 //go:embed jellyfin_catalog.py
 var exporter string
 
-// WriteExporter creates a private copy without opening any media or database.
+// WriteExporter 创建私有副本，期间不打开媒体或数据库。
 func WriteExporter() error {
 	f, err := os.OpenFile("jellyfin_catalog.py", os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 	if err != nil {

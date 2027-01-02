@@ -1,50 +1,54 @@
-# Luma functional roadmap
+# Luma 路线图
 
-The first usable release should let someone find a title, play it, switch devices, rate it and see how that feedback changes later recommendations. Keep the Jellyfin Web visual baseline. Prioritize changes that unblock this workflow over cosmetic refinements.
+[产品目标](PRODUCT.md) · [工程约束](AGENTS.md) · [术语](GLOSSARY.md) · [开源调研](docs/research/discovery-and-feedback.md)
 
-## Production milestones
+## 当前优先验收的日常流程
 
-1. **Read-only pilot**. Use a dedicated ordinary movie folder. Verify discovery, seek, subtitles, TV feedback and desktop resume after restart. Keep Jellyfin available throughout. Disable the pilot on a wrong match or an access leak.
-2. **Household rollout**. Require authenticated access, device revocation and profile isolation before LAN exposure. Exercise a signed client without ADB, a database restore and a rollback. Add episodic content after identity tests pass.
-3. **Personalization**. Compare recommendations before and after feedback. Separate playback defects from taste. Keep private libraries disabled until isolation is verified across search, artwork, logs and recommendations.
-4. **Automation**. Start with reviewable suggestions. Validate duplicate handling, retry safety and an audit trail before enabling any provider writes. Ship reproducible release artifacts and upgrade instructions.
+用户打开首页，能发现一部真实新增的作品，读懂中文简介与推荐理由，选择可播版本或查看获取方案，试看后评价，在下一次推荐中看到反馈的影响。**完整流程尚未验收。** 以下已有能力描述代码覆盖范围。实际环境需另行验证。
 
-## 1. A playable library
+| 顺序 | 当前缺口 | 下一项可复核的证据 |
+| --- | --- | --- |
+| 1 | 定时刷新已存在，真实新增来源尚未稳定验证 | 用已授权来源连续取得两次快照，区分失败、空结果、重复与新增。重放后保留既有决定。 |
+| 2 | 资料覆盖不足，首页可能反复检查已翻译的固定位置 | 对同一批作品核对资料匹配、冲突、缺失和实际可见的中文简介。缓存命中后继续检查后续符合条件的作品。 |
+| 3 | 需要同时展示可播作品和新发现，验证偏好学习 | 在相同候选中比较评价前后的前十二项、可播数和推荐理由。用后续真实评价检验改善程度。 |
+| 4 | 真实获取、入库、试看和反馈仍缺联合验收 | 已有版本可直接试看。缺少版本时展示选择依据，按授权核验任务回执和入库结果，重放通知不重复获取。 |
 
-**Today** · The server scans local, OpenList and signed STRM media, can refresh a dedicated STRM library on a timer and accepts a private Jellyfin catalog. Series metadata drives episode navigation. File IDs still depend on source paths. Metadata-matched films share favorites and offer explicit version selection with separate positions.
+前三项可并行。遇到外部来源不可用时保留失败证据，继续推进已有作品的体验。里程碑复核时参考发现与获取 40%、个性化 30%、客户端 20%、维护 10%。比例用于发现偏离，不计工时配额。优先解决阻断观看的故障。
 
-**Next** · Record stable external identifiers when available, with manual review for ambiguous matches. Support repeatable imports, refreshing expired links, rescans and explicit version selection. Start with local media and OpenList. Keep direct 115 integration optional until independent application authorization is available.
+## P0 · 媒体接入与身份
 
-**Acceptance** · Import two versions of one film and two episodes with the same filename in different directories. Rename a file and replace a version. Favorites stay with the title, episodes retain independent positions and mismatched cuts require confirmation. An expired link recovers without exposing credentials. A failed scan cannot remove records.
+支持扫描本地、OpenList 和签名 STRM，定期刷新专用 STRM 库并导入私有 Jellyfin 目录。剧集资料用于选集。文件身份依赖路径，同一作品可以共享收藏、手选版本并保留独立进度。
 
-## 2. Everyday clients and private access
+验收使用同一影片两个版本和不同目录的同名剧集，检查改名、版本变动、过期链接刷新与扫描失败。收藏跟随作品，剧集进度独立，不同剪辑需确认，失败不丢记录或泄露凭据。优先使用稳定外部标识，歧义留待核对。115 直连 SDK 等独立应用授权具备后再评估。
 
-**Today** · Loopback administration pairs up to eight devices with either family access or an independent guest list and history. Android supports phone and TV with saved sessions and audio/subtitle controls. An optional authenticated TLS web listener is separate from the device API. Web supports local UTF-8 SRT and WebVTT, including timing corrections. Compatibility playback can resume or jump beyond the buffer on seekable sources.
+## P1 · 日常播放与隔离
 
-**Next** · Authenticate the host UI before supporting LAN access. Add trusted transport, persistent revocable device sessions, per-profile library boundaries and private search, recommendation and artwork results. Bring audio and subtitle controls into the actual player. Verify both Android phone and TV release builds. Evaluate alternate decoders, remux and transcoding against demonstrated failures.
+回环管理端支持最多八台设备，家庭访问和访客清单、历史分别管理。可选认证 TLS Web 入口与设备接口分离。Android 手机与电视支持保存会话、音轨和字幕选择。Web 支持本地 UTF-8 SRT、WebVTT 与时间校正。可寻址的兼容播放支持续播及跨缓冲区跳转。
 
-**Acceptance** · Pair without debugging tools, resume a long title on a second device and revoke it. Check midstream expiry, a cold seek outside the buffer, embedded and external subtitles, multichannel audio and HDR fallback. Verify a restricted profile cannot retrieve another profile's files, images, history or suggestions by URL.
+验收手机和电视正式版独立配对、跨端长片续播、撤销、中途过期、冷跳转、内外挂字幕、多声道与 HDR 回退。验证受限身份无法从链接取到其他资料、文件、图片、历史或推荐。按真实失败决定是否扩展解码、转封装和转码。
 
-## 3. Learning from feedback
+## P2 · 资料与个性化
 
-**Today** · Web and Android share server rankings based on actor, genre and explicit story feedback, with local fallbacks. Plot translation is opt-in and cached. The latest rating and reason are persisted. The preview and playback databases remain separate.
+Web 和 Android 共用演员、题材和明确剧情反馈排序，支持本地回退。保存最新评价和原因。预览库和播放库独立。可选翻译支持缓存，审核保留原文、来源评分及人数。
 
-**Next** · Store explicit feedback separately from inferred signals and technical issues. Add opt-in translation and structured metadata enrichment with source, model, cost limits and cache invalidation. Review now preserves raw descriptions, source scores and vote counts alongside confirmed candidate translations. Keep the library usable offline.
+验收时区分明确评价、推断信号和技术问题。字幕投诉不能降低演员或题材权重。纠正评价后跨端理由一致。跟踪已评价推荐中的喜欢比例、重复跳过和新作发现，同时报告样本量。核对资料来源、模型、费用限制、缓存失效和离线可用性。
 
-**Acceptance** · The same profile sees consistent reasons across clients. A subtitle complaint never penalizes cast or genre. Correcting a vote changes the next ranking. Measure likes per rated suggestion, recurring dismissals and discovery of new titles. Report sample sizes.
+## P3 · 发现、获取与入库
 
-## 4. Discovery and acquisition
+本地或 HTTPS 订阅进入审核队列。已有榜单、RSS 和 Atom 入口。演员偏好、分来源评分及人数参与筛选，可配置 720p 例外。审核与提交共用版本选择。可从接收端清单或独立订阅获取库存。
 
-**Today** · Optional local or HTTPS feeds populate a review queue with explainable local ranking before acquisition. Pending review and dispatch share a version chooser. Local actor preferences and vote-weighted rating tie-breaks refine the shortlist. Private receiver manifests can supply an inventory directly. Optional source-specific thresholds use both ratings and vote counts for the 720p exception. A local operator can reconcile an uncertain dispatch using a receiver receipt without replaying it. Approval and undo are audited. A complete live inventory can be subscribed separately. Loopback review supports local and read-only OpenList staging. An optional verified receiver downloads allowlisted direct files into private local staging. A separate OpenList mode submits operator-approved 115 Open tasks and queries individual receipts. A separate confirmation can copy a kept file into a local library. Local refresh and preview decisions support review without restarting the server. Archive hides the matched work from recommendations. Upgrade records intent only. Optional candidate advice is review-only. No provider download or file mutation runs automatically.
+回环审核支持本地及只读 OpenList 暂存区。可选接收端支持允许范围内的直链或经确认的 115 Open 任务。通过单项回执核对不确定结果，批准和撤销留痕。另行确认后可将保留文件复制到本地库。刷新与试看无需重启。归档隐藏匹配推荐，升级只记录意愿。模型只提供建议。
 
-**Next** · Verify permitted catalog providers and production storage with scoped credentials. Treat the agent as a planner with scoped tools. Enforce quotas, deduplication, approval boundaries and a durable operation history outside the model.
+验收覆盖同一界面内的试看和反馈、重复任务、上游失败、服务重启、拒绝后持续排除和主动重新考虑。模型之外执行限额、去重、权限检查和操作记录。不得因失败重试覆盖文件或重复获取。当前未授权自动下载、入库或替换。
 
-**Acceptance** · A candidate can reach preview and feedback without a second UI. A duplicate job, failed provider or restart cannot overwrite a file or repeat an acquisition. A rejected candidate stays out of ordinary recommendations unless explicitly reconsidered.
+## P4 · 分发与恢复
 
-## 5. Distribution and recovery
+已有 Android 发布构建和离线服务端归档工具。恢复演练覆盖索引、进度、评价与撤权。详见[分发清单](docs/distribution.md)和[发布手册](docs/release.md)。
 
-**Today** · Source builds include a release Android client and offline server archive tooling. The restoration drill checks indexing, playback state, ratings and revoked access. Distribution inventory is tracked separately.
+正式验收要求全新环境可独立安装，无外部模型时能恢复，升级和恢复保留映射、权限与反馈。保留五个服务端目标的原生恢复与升级验证，逐步扩展 Linux amd64 之外的独立干净构建验证。快速试用仅构建当前使用的平台。
 
-**Next** · Retain native restore and upgrade coverage for all five server targets and extend independent clean-build verification beyond Linux amd64.
+## 待讨论的边界
 
-**Acceptance** · A new installation can be configured without private infrastructure. Upgrade and restore preserve library mappings, permissions and feedback. Test recovery with no external model available.
+- 真实榜单无法访问时，哪些来源可替代，哪些只能辅助补充资料？
+- 发现、推荐、提交、入库各自需要什么条件和授权？
+- 已有可播版本时，如何处理画质、字幕升级建议与原文件保留？

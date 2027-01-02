@@ -2,7 +2,7 @@ package io.github.luma
 
 import androidx.media3.common.PlaybackException
 
-// Keep subtitle seeking on the same Media3 path exercised by the debug fixtures.
+// 字幕跳转沿用调试样片验证过的 Media3 路径。
 internal fun android.content.Context.playbackRenderers() = object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
     override fun buildTextRenderers(
         context: android.content.Context,

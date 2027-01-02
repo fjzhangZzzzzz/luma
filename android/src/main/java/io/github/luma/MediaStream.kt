@@ -8,7 +8,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 
-// Bearer credentials must never follow a redirect, even to another HTTPS origin.
+// 即使重定向到另一个 HTTPS 来源，也不得转发访问令牌。
 internal class MediaStream(
     private val server: DeviceServer,
     private val path: String,

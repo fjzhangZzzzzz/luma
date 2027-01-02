@@ -193,7 +193,7 @@ func TestSplitSynopsisDoesNotSpreadFavorite(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer db.Close()
-	// The old per-file favorite predates shared favorites and may be stale.
+	// 逐文件收藏早于共享收藏，旧标记可能已过时。
 	if _, e = db.Exec("UPDATE media SET favorite=1 WHERE id='a'; UPDATE work_favorites SET favorite=1"); e != nil {
 		t.Fatal(e)
 	}

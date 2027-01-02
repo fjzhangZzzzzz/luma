@@ -13,8 +13,8 @@ var releaseYear = regexp.MustCompile("^[1-9][0-9]{3}$")
 var imdbMovie = regexp.MustCompile(`^tt[0-9]{7,12}$`)
 var tmdbMovie = regexp.MustCompile(`^[1-9][0-9]{0,11}$`)
 
-// Prefer a movie's explicit IMDb identity, then TMDB. Conflicting or malformed
-// recognized IDs require correction in the sidecar before sharing favorites.
+// 优先采用影片明确标注的 IMDb 标识，其次采用 TMDB。
+// 已识别的标识若有冲突或格式错误，须先修正伴随文件才能共享收藏。
 func movieIdentity(m metadata) (string, bool) {
 	if m.XMLName.Local != "movie" && len(m.movieKeys) == 0 {
 		return "", false
@@ -43,8 +43,8 @@ func movieIdentity(m metadata) (string, bool) {
 	return "", false
 }
 
-// A translated synopsis must not change
-// the grouping. File IDs remain the sole keys for streams and progress.
+// 翻译简介不能改变作品分组。
+// 媒体流和播放进度仍只以文件 ID 为键。
 func workID(m metadata) string {
 	if m.XMLName.Local != "" && m.XMLName.Local != "movie" || m.Series != "" || m.Season != 0 || m.Episode != 0 {
 		return ""
@@ -67,8 +67,8 @@ func synopsisID(m metadata) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-// Count each work once in both the feature frequencies and the feedback.
-// Conflicting editorial votes cancel. Technical complaints stay file-local.
+// 统计特征频次和反馈时，每部作品只计一次。
+// 相互冲突的内容评价彼此抵消，技术问题反馈只针对具体文件。
 func groupRanking(items []item) func(map[string]state) []recommendation {
 	return scoreWorks(items, nil)
 }

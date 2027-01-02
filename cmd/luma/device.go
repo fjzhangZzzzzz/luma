@@ -22,8 +22,8 @@ const maxDevices = 8
 
 var selectedMediaID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// A selected token never authenticates as an owner if its scope is missing.
-// Existing owner digests retain their original representation.
+// 缺少权限范围时，受限令牌不得用于验证所有者身份。
+// 现有所有者凭据摘要保留原有格式。
 func selectedDigest(digest [32]byte) [32]byte {
 	return sha256.Sum256(append([]byte("luma-selected-v1\x00"), digest[:]...))
 }
@@ -45,7 +45,7 @@ func selectedIDs(ids []string) map[string]bool {
 func requestedScope(w http.ResponseWriter, r *http.Request) ([]string, bool) {
 	scope := r.Header.Values("X-Luma-Scope")
 	if len(scope) == 0 {
-		// Never promote a selected request to owner if an intermediary drops the header.
+		// 即使中间节点丢弃了请求头，也不得把受限请求提升为所有者请求。
 		return nil, r.ContentLength == 0 && len(r.TransferEncoding) == 0
 	}
 	if len(scope) != 1 || scope[0] != "selected" || len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Type") != "application/json" {
@@ -71,8 +71,8 @@ const removeDeviceScope = `remove_device_scope BEFORE DELETE ON linked_devices
  DELETE FROM device_scopes WHERE device=OLD.id;
  END`
 
-// Keep existing credentials valid across the single-device schema upgrade.
-// AUTOINCREMENT prevents stale browser tabs from revoking a newly paired device.
+// 从单设备表结构升级时保留现有凭据的有效性。
+// 使用 AUTOINCREMENT 防止旧浏览器标签页撤销新配对设备。
 func loadPairing(db *sql.DB) (*pairing, error) {
 	tx, e := db.Begin()
 	if e != nil {
@@ -90,7 +90,7 @@ func loadPairing(db *sql.DB) (*pairing, error) {
 	if e = initGuestState(tx); e != nil {
 		return nil, e
 	}
-	// Revoke credentials and their private data atomically, including expiry pruning.
+	// 在同一事务中撤销凭据并删除其私有数据，清理过期凭据时也一样。
 	if _, e = tx.Exec("CREATE TRIGGER IF NOT EXISTS " + removeDeviceScope); e != nil {
 		return nil, e
 	}
@@ -332,8 +332,8 @@ type deviceStream struct {
 	cancel context.CancelFunc
 }
 
-// Registration and revocation share the same lock. Never hold it while
-// serving media or waiting on an upstream network connection.
+// 注册和撤销共用同一把锁。
+// 提供媒体流或等待上游网络连接时不得持有该锁。
 func (p *pairing) authorize(ctx context.Context, digest, restricted [32]byte, stream bool) (int64, sql.NullString, *deviceStream, error) {
 	if stream {
 		p.Lock()
@@ -356,7 +356,7 @@ func (p *pairing) authorize(ctx context.Context, digest, restricted [32]byte, st
 	return id, scope, active, nil
 }
 
-// Caller holds p.Mutex after deleting grants. Zero revokes all devices.
+// 调用方删除授权后仍持有 p.Mutex。传入零表示撤销所有设备。
 func (p *pairing) stopStreams(id int64) {
 	for s := range p.streams {
 		if id == 0 || s.id == id {
@@ -371,7 +371,7 @@ func (p *pairing) releaseStream(s *deviceStream) {
 	p.Unlock()
 }
 
-// Local file reads do not automatically observe request cancellation.
+// 读取本地文件时不会自动感知请求取消。
 type streamWriter struct {
 	http.ResponseWriter
 	ctx context.Context

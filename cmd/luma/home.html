@@ -129,7 +129,7 @@ html.sessionLocked,html.sessionLocked *{visibility:hidden!important}
 @media(max-width:760px){:root{--n:4}.tabs{position:static;transform:none;gap:16px}.brand{font-size:0;gap:0}.libraries{grid-template-columns:repeat(2,1fr)}.cover{margin:auto}.heading .round{display:none}.tile{padding:12px}}
 @media(max-width:610px){:root{--n:3}.tabs{gap:12px;font-size:14px}.tabs button{height:43px}header{height:56px;gap:4px}.flex{gap:0}.rate svg{width:19px}.shelf .card{flex-basis:39%}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.copy .rate button{padding:8px 10px}.tile b{font-size:17px}}
 @media(prefers-reduced-motion:no-preference){.shelf,.cast{scroll-behavior:smooth}.art{transition:box-shadow .16s}}
-/* Poster rows and library tiles */
+/* 海报行与媒体库卡片 */
 .heading{margin:1.35em 0 .65em;gap:8px}
 .heading h2{font-weight:500;letter-spacing:.015em}
 .heading .flex{margin-left:auto;gap:4px}
@@ -175,7 +175,7 @@ progress{z-index:3;height:4px;pointer-events:none}
  .tile img{transition:transform .24s}
  .tile:hover img{transform:scale(1.035)}
 }
-/* Backdrop, overlapping poster and information ribbon */
+/* 背景图、叠放海报和信息栏 */
 #watch{position:relative}
 #playerTools{padding:12px 0;max-width:100%}
 #jumpForm,#captionControls[open]{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -612,7 +612,7 @@ function card(x,why,wide=false){
   mark.innerHTML=icon(k);badge.append(mark)
  }
  a.append(badge)
- // A compatible stream can have a resume point before its duration is known.
+ // 兼容播放流可能在总时长已知前就有续播位置。
  if(x.p.t>0&&x.p.d>0){const bar=el('progress');bar.value=Math.min(1,x.p.t/x.p.d);a.append(bar)}
  b.append(a,el('b','',title(x)),el('small','',[x.year,x.p.t?seconds(x.p.t):'',!x.year?source(x):''].filter(Boolean).join(' · ')))
  if(privateLibrary){
@@ -1222,7 +1222,7 @@ function compatibleSource(url,resume){
    const response=await fetch(url,{signal})
    if(!response.ok||!response.body)throw Error()
    const reader=response.body.getReader()
-   // Inspect the FFmpeg initialization segment before declaring optional AAC.
+   // 声明可选的 AAC 音轨前先检查 FFmpeg 初始化片段。
    const init=new Uint8Array(262144),header=new DataView(init.buffer)
    let size=0,offset=0,tail
    for(;;){
@@ -2168,7 +2168,7 @@ $('rescan').onclick=async()=>{
   button.disabled=false
   return
  }
- // Do not interrupt playback if the user left the dialog during the scan.
+ // 扫描期间若用户已离开对话框，保持播放不中断。
  if(current||!$('candidates').open){
   status.textContent='扫描已完成，请刷新页面查看最新片库。'
   button.disabled=false
@@ -2363,7 +2363,7 @@ for(const id of ['link','unlink'])$(id).onclick=async()=>{
  $('pairFields').disabled=true;$('unlink').disabled=true
  try{
   if(guest){
-   // Recheck the capability and playable IDs before sending a code to a possibly restarted server.
+   // 服务器可能已重启，发送配对码前重新检查功能支持和可播标识。
    const snapshot=await fetch('/api/v1/library',{cache:'no-store'})
    if(!snapshot.ok||snapshot.headers.get('X-Luma-Guest')!=='1'){
     $('result').textContent='无法确认访客片单支持，未配对。请刷新页面后重试。';return
@@ -2382,7 +2382,7 @@ for(const id of ['link','unlink'])$(id).onclick=async()=>{
  }catch{$('result').textContent='未能确认结果，请核对已连接设备后重试'}
  finally{$('pairFields').disabled=false;$('unlink').disabled=false}
 }
-// Only server-ranked cards in the local Web recommendation shelf and its full list qualify.
+// 仅本机 Web 推荐栏及其完整列表中由服务端排序的卡片符合条件。
 let insightAvailable=false,insightEnabled=false,insightEpoch=0,exposureObserver,exposureTimer
 const exposed=new Set(),visibleSince=new Map()
 function canMeasure(){
@@ -2426,7 +2426,7 @@ function flushExposure(){
  const ticket=insightEpoch
  postInsights({action:'show',ids}).then(r=>{
   if(ticket===insightEpoch&&r.status===409){insightEnabled=false;stopMeasuring()}
- }).catch(()=>{}) // Never retry or interrupt playback for an uncertain observation.
+ }).catch(()=>{}) // 观测结果不明确时不重试，也不中断播放。
 }
 function watchRecommendations(){
  stopMeasuring()

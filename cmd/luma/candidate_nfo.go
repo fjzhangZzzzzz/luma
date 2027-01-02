@@ -18,7 +18,7 @@ func parseCandidateNFO(raw []byte) (candidateFeatures, error) {
 		return candidateFeatures{}, errCandidate
 	}
 	raw = bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
-	// Check the entire document, including directives inside ignored elements.
+	// 检查整份文档，包括被忽略元素内的指令。
 	d := xml.NewDecoder(bytes.NewReader(raw))
 	depth, seen := 0, false
 	for {
@@ -47,7 +47,7 @@ func parseCandidateNFO(raw []byte) (candidateFeatures, error) {
 		}
 	}
 
-	// Only named ratings carry provenance. Ignore the legacy movie/rating.
+	// 只有具名评分才能追溯来源，忽略旧版 movie/rating。
 	var movie struct {
 		Actors  []string `xml:"actor>name"`
 		Genres  []string `xml:"genre"`
@@ -101,7 +101,7 @@ func parseCandidateNFO(raw []byte) (candidateFeatures, error) {
 		}
 		ratings = append(ratings, r)
 	}
-	// Reuse the feed's source, duplicate, count and vote checks.
+	// 复用订阅源的来源、重复项、计数和投票校验规则。
 	if len(ratings) > 0 {
 		encoded, err := json.Marshal(ratings)
 		if err != nil || json.Unmarshal(encoded, &out.Ratings) != nil {

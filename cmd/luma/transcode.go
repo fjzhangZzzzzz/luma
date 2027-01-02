@@ -16,8 +16,8 @@ import (
 	"time"
 )
 
-// Never pass the media URL, client headers, proxy environment, or a source
-// filename to the child. Only container demuxers may read the loopback stream.
+// 禁止向子进程传递媒体 URL、客户端请求头、代理环境变量或源文件名。
+// 只有容器解复用器可以读取回环流。
 func mediaCommand(ctx context.Context, binary, source string, options ...string) *exec.Cmd {
 	args := []string{
 		"-nostdin", "-hide_banner", "-loglevel", "error",
@@ -52,7 +52,7 @@ func compatibleCommand(ctx context.Context, binary, source string, startMS int64
 	return cmd
 }
 
-// Do not let upstream redirects or cookies reach FFmpeg.
+// 禁止将上游重定向或 Cookie 传给 FFmpeg。
 type startupTiming struct {
 	prefix    prefixStats
 	started   time.Time
@@ -146,8 +146,8 @@ func registerTranscode(mux *http.ServeMux, items []item, ffmpeg string) {
 	})
 }
 
-// Let one seek wait briefly for the previous process to exit. Serialize
-// admission so later requests cannot jump ahead or form an unbounded queue.
+// 允许一次跳转请求短暂等待上个进程退出。
+// 按顺序放行请求，防止后续请求插队或无限排队。
 type transcodeGate struct {
 	active  chan struct{}
 	waiting chan struct{}
@@ -182,8 +182,8 @@ func (g *transcodeGate) acquire(ctx context.Context) bool {
 
 func (g *transcodeGate) release() { <-g.active }
 
-// Rebuilding the library replaces handlers while existing streams can
-// still be playing. Both generations must share the same FFmpeg limit.
+// 重建媒体库会替换处理器，此时已有媒体流可能仍在播放。
+// 新旧处理器必须共用同一个 FFmpeg 并发上限。
 var compatibilityGate = newTranscodeGate()
 
 func transcodeSources(items []item) map[string]http.HandlerFunc {
@@ -271,7 +271,7 @@ func registerCompatible(mux *http.ServeMux, sources map[string]http.HandlerFunc,
 		}
 		w.Header().Set("Content-Type", "video/mp4")
 		w.Header().Set("Server-Timing", timing.header())
-		// Flush small startup fragments too, even when they do not fill the HTTP buffer.
+		// 启动阶段的小片段即使未填满 HTTP 缓冲区也要立即发出。
 		controller := http.NewResponseController(w)
 		for sent := 0; ; {
 			if _, err = w.Write(buf[:n]); err != nil {
