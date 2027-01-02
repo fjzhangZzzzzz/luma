@@ -255,6 +255,8 @@ Web 和已配对 Android 客户端请求 `GET /api/v1/recommendations`。排名�
 
     [{"sourceId":"source_1","target":"DEMO-123.mkv","infoHash":"<authorized info hash>","deliveredName":"Original.mkv"}]
 
+离线预览和任务清单可填入 `bytes` 表示目标视频的精确字节数。请勿使用整包大小或四舍五入后的估计值。提交成功后按回执保存该值，暂存文件大小不符时禁止试看与入库，文件留在原处。旧清单未声明时无法核对，仍需人工审核。该字段不限制服务商流量。
+
 若要共用版本清单和允许列表，每行须同时包含 `height` 和 `subtitles`。可用 `magnet` 代替 `infoHash`。磁力链接须包含一个十六进制 v1 BTIH 主题。Luma 丢弃其他所有参数，未提供来源 ID 时生成稳定 ID。切勿提交清单或链接到版本库。
 
     [{"target":"DEMO-123.mkv","height":1080,"subtitles":true,"magnet":"magnet:?xt=urn:btih:<authorized 40 hex digits>"}]

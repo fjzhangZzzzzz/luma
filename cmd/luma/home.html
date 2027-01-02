@@ -2041,10 +2041,10 @@ function offlineProgress(id){
 }
 function downloadButton(id,plan,file,mode){
  const offline=mode==='openlist115'
- const size=file.bytes.toLocaleString('zh-CN')+' 字节'
- const prompt=offline?'确认通过 OpenList 向 115 Open 提交一条已获授权的磁力链接？目标为 '+plan.target+'。任务会消耗 115 云端配额，文件可能保留原名，不会自动入库。':
+ const size=file.bytes?file.bytes.toLocaleString('zh-CN')+' 字节':'大小未知'
+ const prompt=offline?'确认通过 OpenList 向 115 Open 提交一条已获授权的磁力链接？目标为 '+plan.target+'（'+size+'）。任务会消耗 115 云端配额，文件可能保留原名，不会自动入库。':
   '确认下载 '+plan.target+'（'+size+'）？仅保存到本地暂存目录，校验通过后仍需手动入库。'
- const send=btn(offline?'提交 115 离线任务':'下载到本地暂存目录 · '+size,async()=>{
+ const send=btn(offline?'提交 115 离线任务 · '+size:'下载到本地暂存目录 · '+size,async()=>{
   if(downloading.has(id)||!confirm(prompt))return
   downloading.add(id)
   send.disabled=true
@@ -2172,7 +2172,8 @@ async function queueUpdate(change,focusId){
      if(record.receiver==='openlist115'&&receiver==='openlist115')row.append(offlineProgress(x.id))
      if(record.taste)row.append(previewTastePanel(record))
      if(record.imported)row.append(el('p','muted','已完成复制，暂存原件保留。'))
-     if(record.staged?.canDecide===true)row.append(stagedPreview(record))
+     if(record.sizeMismatch)row.append(el('p','','交付大小与清单不符，已暂停试看和入库。文件保留在暂存区。'))
+     else if(record.staged?.canDecide===true)row.append(stagedPreview(record))
      if(record.ambiguous)row.append(el('p','','发现多个同名文件，请先核对版本'))
      else if(record.mediaId){
       const file=items.find(v=>v.id===record.mediaId&&v.name===record.target&&v.stream)
@@ -2188,7 +2189,7 @@ async function queueUpdate(change,focusId){
     if(receiver!==libraryReceiver)row.append(el('p','muted','接收端已变化，请刷新页面核对。'))
     else if(downloading.has(x.id))row.append(el('p','',offline?'正在提交至 115…':'正在下载并校验…'),btn('刷新核对',()=>queueUpdate(null,x.id)))
     else if(!files)row.append(el('p','muted','下载清单不可用，请刷新页面核对。'))
-    else if(file&&Number.isSafeInteger(file.bytes)&&(offline?file.bytes===0:file.bytes>0)&&typeof file.sha256==='string'&&(offline?/^[!-~]+$/:/^[a-f0-9]{64}$/i).test(file.sha256))row.append(downloadButton(x.id,plan,file,receiver))
+    else if(file&&Number.isSafeInteger(file.bytes)&&(offline?file.bytes>=0:file.bytes>0)&&typeof file.sha256==='string'&&(offline?/^[!-~]+$/:/^[a-f0-9]{64}$/i).test(file.sha256))row.append(downloadButton(x.id,plan,file,receiver))
     else row.append(el('p','muted',offline?'未找到与计划匹配的授权磁力链接。':'未找到与计划匹配的可信文件。'))
    }else if(dispatchEnabled&&plan&&!plan.blocked){
     const send=btn('确认派发',async()=>{

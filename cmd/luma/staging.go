@@ -34,11 +34,16 @@ func (s *previewSource) valid(base, dir string) bool {
 
 // 快照只在本次请求内有效。签名播放链接不得写入 SQLite 或 JSON。
 func (s *previewSource) snapshot(ctx context.Context, db *sql.DB, candidate int64, observe ...func(string, string, int64)) (map[string]item, error) {
+	return s.checkedSnapshot(ctx, db, candidate, nil, observe...)
+}
+func (s *previewSource) checkedSnapshot(ctx context.Context, db *sql.DB, candidate int64, mismatches map[string]bool, observe ...func(string, string, int64)) (map[string]item, error) {
 	if s == nil || s.root != nil {
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	sizes := map[string]int64{}
+	observe = append(observe, func(id, _ string, n int64) { sizes[id] = n })
 	dirs := map[string]bool{}
 	files, err := remoteListing(ctx, s.base, s.dir, s.token, func(name string) error {
 		if video(name) && validRemoteSegment(name) && validSTRMPath(name) && !strings.HasPrefix(name, ".") {
@@ -53,24 +58,25 @@ func (s *previewSource) snapshot(ctx context.Context, db *sql.DB, candidate int6
 	for _, f := range files {
 		result[f.Name] = f
 	}
-	if len(dirs) == 0 {
-		return result, nil
-	}
+
 	// 有些 115 任务会把单个文件放在同名目录中交付。
 	// 只检查匹配且已接受的回执，不遍历其他云端文件夹。
-	rows, err := db.QueryContext(ctx, `SELECT o.filename FROM offline_receipts o JOIN dispatch_outbox d USING(candidate)
+	rows, err := db.QueryContext(ctx, `SELECT o.filename,coalesce(z.expected,0) FROM offline_receipts o JOIN dispatch_outbox d USING(candidate) LEFT JOIN offline_sizes z USING(candidate)
  JOIN candidates c ON c.id=o.candidate WHERE o.scope=? AND d.status='accepted' AND c.status='approved'
  AND (?=0 OR o.candidate=?) AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=o.candidate AND e.action='staged-import')`, s.scope(), candidate, candidate)
 	if err != nil {
 		return nil, err
 	}
+	expected := map[string]int64{}
 	var names []string
 	for rows.Next() {
 		var name string
-		if err = rows.Scan(&name); err != nil {
+		var size int64
+		if err = rows.Scan(&name, &size); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		expected[name] = size
 		if dirs[name] {
 			names = append(names, name)
 		}
@@ -83,10 +89,19 @@ func (s *previewSource) snapshot(ctx context.Context, db *sql.DB, candidate int6
 		seen := map[string]bool{}
 		children, err := remoteListing(ctx, s.base, s.dir+"/"+name, s.token, nil, true, seen, observe...)
 		if err != nil {
-			return result, err
+			return nil, err
 		}
 		if len(seen) == 1 && len(children) == 1 && children[0].Name == name {
 			result[name] = children[0]
+		}
+	}
+	// 暂存文件按回执声明核对，重启后也不得用新清单覆盖旧任务的预期。
+	for name, want := range expected {
+		if f, ok := result[name]; ok && want > 0 && sizes[f.ID] != want {
+			delete(result, name)
+			if mismatches != nil {
+				mismatches[name] = true
+			}
 		}
 	}
 	return result, nil

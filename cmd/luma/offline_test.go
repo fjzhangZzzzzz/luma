@@ -83,7 +83,7 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 			dir := t.TempDir()
 			db, mux := setupDispatch(t, filepath.Join(dir, "db.sqlite"), "")
 			cfg := filepath.Join(dir, "offline.json")
-			if err := os.WriteFile(cfg, []byte(`[{"sourceId":"opaque_1","target":"TEST-1.mkv","infoHash":"`+hash+`"}]`), 0600); err != nil {
+			if err := os.WriteFile(cfg, []byte(`[{"sourceId":"opaque_1","target":"TEST-1.mkv","bytes":4294967296,"infoHash":"`+hash+`"}]`), 0600); err != nil {
 				t.Fatal(err)
 			}
 			x, err := newOfflineReceiver(cfg, &previewSource{base: srv.URL, dir: "/incoming", token: "read-only"}, writeToken, 1024)
@@ -124,6 +124,10 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 			}
 			post(digest, tc.status)
 			if tc.status == 204 {
+				var expected int64
+				if err := db.QueryRow("SELECT expected FROM offline_sizes WHERE candidate=1").Scan(&expected); err != nil || expected != 4294967296 {
+					t.Fatal("大小未随回执冻结", err)
+				}
 				for _, id := range []string{"1", "2"} {
 					req := httptest.NewRequest("GET", "http://127.0.0.1:18096/api/v1/receiver/status?id="+id, nil)
 					req.RemoteAddr = "127.0.0.1:9000"
@@ -202,6 +206,20 @@ func TestMagnetManifestPreview(t *testing.T) {
 	write(`,"infoHash":"` + hash + `"`)
 	if previewOfflineInventory(db, file) == nil {
 		t.Fatal("ambiguous source")
+	}
+	for _, invalid := range []string{"0", "-1", "1.5", "9007199254740992", "null"} {
+		write(`,"bytes":` + invalid)
+		if previewOfflineInventory(db, file) == nil {
+			t.Fatal("接受了无效大小")
+		}
+	}
+	write(`,"bytes":4294967296`)
+	if previewOfflineInventory(db, file) != nil {
+		t.Fatal("带大小的清单")
+	}
+	var n int64
+	if err := db.QueryRow("SELECT bytes FROM temp.plan_sizes").Scan(&n); err != nil || n != 4294967296 {
+		t.Fatal(n, err)
 	}
 	write("")
 	if previewOfflineInventory(db, file) != nil {
