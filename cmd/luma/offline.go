@@ -89,7 +89,7 @@ func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchR
 	}
 	receipt := "openlist115:" + identify(kind, "", file.url)
 	var reserved bool
-	if err := db.QueryRowContext(parent, "SELECT EXISTS(SELECT 1 FROM dispatch_outbox WHERE candidate=? OR source_id=? OR target=? OR request_id=?) OR EXISTS(SELECT 1 FROM offline_receipts WHERE scope=? AND filename=? COLLATE NOCASE)", v.ID, v.SourceID, v.Target, receipt, x.cloud.scope(), file.filename).Scan(&reserved); err != nil {
+	if err := db.QueryRowContext(parent, "SELECT EXISTS(SELECT 1 FROM dispatch_outbox WHERE candidate=? OR source_id=? OR target=? OR request_id=?) OR EXISTS(SELECT 1 FROM offline_receipts LEFT JOIN offline_packages USING(candidate) WHERE scope=? AND (filename COLLATE NOCASE IN (?,?) OR folder COLLATE NOCASE IN (?,?)))", v.ID, v.SourceID, v.Target, receipt, x.cloud.scope(), file.filename, file.folder, file.filename, file.folder).Scan(&reserved); err != nil {
 		return 500
 	}
 	if reserved {
@@ -104,7 +104,7 @@ func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchR
 		return 502
 	}
 	for name := range names {
-		if strings.EqualFold(name, v.Target) || strings.EqualFold(name, file.filename) {
+		if strings.EqualFold(name, v.Target) || strings.EqualFold(name, file.filename) || (file.folder != "" && strings.EqualFold(name, file.folder)) {
 			return 409
 		}
 	}
@@ -121,7 +121,7 @@ func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchR
 		return 502
 	}
 	// OpenList 已将任务加入队列。须等后续暂存区清单确认后才能播放。
-	if !acceptCheckedDelivery(db, v.ID, x.cloud.scope(), task, file.filename, file.Bytes, file.expectedSHA) {
+	if !acceptCheckedDelivery(db, v.ID, x.cloud.scope(), task, file.filename, file.Bytes, file.expectedSHA, file.folder, file.videoBytes) {
 		return 502
 	}
 	return 204

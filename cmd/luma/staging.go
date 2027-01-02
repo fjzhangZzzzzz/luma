@@ -37,6 +37,9 @@ func (s *previewSource) valid(base, dir string) bool {
 func (s *previewSource) snapshot(ctx context.Context, db *sql.DB, candidate int64, observe ...func(string, string, int64)) (map[string]item, error) {
 	return s.checkedSnapshot(ctx, db, candidate, nil, observe...)
 }
+func validPackageFolder(name string) bool {
+	return validRemoteSegment(name) && validSTRMPath(name) && !strings.HasPrefix(name, ".") && !strings.Contains(name, ":") && strings.TrimSpace(name) == name
+}
 func (s *previewSource) checkedSnapshot(ctx context.Context, db *sql.DB, candidate int64, mismatches map[string]bool, observe ...func(string, string, int64)) (map[string]item, error) {
 	if s == nil || s.root != nil {
 		return nil, nil
@@ -47,7 +50,7 @@ func (s *previewSource) checkedSnapshot(ctx context.Context, db *sql.DB, candida
 	observe = append(observe, func(id, _ string, n int64) { sizes[id] = n })
 	dirs := map[string]bool{}
 	files, err := remoteListing(ctx, s.base, s.dir, s.token, func(name string) error {
-		if video(name) && validRemoteSegment(name) && validSTRMPath(name) && !strings.HasPrefix(name, ".") {
+		if validPackageFolder(name) {
 			dirs[name] = true
 		}
 		return nil
@@ -62,7 +65,7 @@ func (s *previewSource) checkedSnapshot(ctx context.Context, db *sql.DB, candida
 
 	// 有些 115 任务会把单个文件放在同名目录中交付。
 	// 只检查匹配且已接受的回执，不遍历其他云端文件夹。
-	rows, err := db.QueryContext(ctx, `SELECT o.filename,coalesce(z.expected,0) FROM offline_receipts o JOIN dispatch_outbox d USING(candidate) LEFT JOIN offline_sizes z USING(candidate)
+	rows, err := db.QueryContext(ctx, `SELECT o.filename,coalesce(z.expected,0),coalesce(p.folder,''),coalesce(p.video_bytes,0) FROM offline_receipts o LEFT JOIN offline_packages p USING(candidate) JOIN dispatch_outbox d USING(candidate) LEFT JOIN offline_sizes z USING(candidate)
  JOIN candidates c ON c.id=o.candidate WHERE o.scope=? AND d.status='accepted' AND c.status='approved'
  AND (?=0 OR o.candidate=?) AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=o.candidate AND e.action='staged-import')`, s.scope(), candidate, candidate)
 	if err != nil {
@@ -70,15 +73,29 @@ func (s *previewSource) checkedSnapshot(ctx context.Context, db *sql.DB, candida
 	}
 	expected := map[string]int64{}
 	var names []string
+	folders := map[string]string{}
+	totals := map[string]int64{}
 	for rows.Next() {
-		var name string
-		var size int64
-		if err = rows.Scan(&name, &size); err != nil {
+		var name, folder string
+		var size, videoBytes int64
+		if err = rows.Scan(&name, &size, &folder, &videoBytes); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		if folder != "" {
+			// 有目录回执时拒绝同名根文件，且不得沿用新清单的预期。
+			delete(result, name)
+			if !validPackageFolder(folder) || !dirs[folder] || videoBytes <= 0 || videoBytes > size {
+				continue
+			}
+			expected[name] = videoBytes
+			folders[name] = folder
+			totals[name] = size
+			names = append(names, name)
+			continue
+		}
 		expected[name] = size
-		if dirs[name] {
+		if dirs[name] && video(name) {
 			names = append(names, name)
 		}
 	}
@@ -88,11 +105,33 @@ func (s *previewSource) checkedSnapshot(ctx context.Context, db *sql.DB, candida
 	}
 	for _, name := range names {
 		seen := map[string]bool{}
-		children, err := remoteListing(ctx, s.base, s.dir+"/"+name, s.token, nil, true, seen, observe...)
+		folder := folders[name]
+		packaged := folder != ""
+		if !packaged {
+			folder = name
+		}
+		var total int64
+		valid := true
+		children, err := remoteEntries(ctx, s.base, s.dir+"/"+folder, s.token, nil, true, seen, func(child string, size int64, dir bool) {
+			if dir || !validRemoteSegment(child) || size < 0 || size > (1<<53-1)-total {
+				valid = false
+				return
+			}
+			if child != name && !packageAttachment(child) {
+				valid = false
+			}
+			total += size
+		}, observe...)
 		if err != nil {
 			return nil, err
 		}
-		if len(seen) == 1 && len(children) == 1 && children[0].Name == name {
+		if packaged && (!valid || total != totals[name] || len(children) != 1 || children[0].Name != name) {
+			if mismatches != nil {
+				mismatches[name] = true
+			}
+			continue
+		}
+		if (packaged || len(seen) == 1) && len(children) == 1 && children[0].Name == name {
 			result[name] = children[0]
 		}
 	}
@@ -249,4 +288,12 @@ func serveStagedFile(w http.ResponseWriter, r *http.Request, db *sql.DB, source 
 		w.Header().Set("Content-Type", "video/quicktime")
 	}
 	http.ServeContent(w, r, name, info.ModTime(), f)
+}
+
+func packageAttachment(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".jpg", ".jpeg", ".png", ".webp", ".txt", ".nfo", ".srt", ".ass", ".ssa", ".vtt", ".sub":
+		return true
+	}
+	return false
 }

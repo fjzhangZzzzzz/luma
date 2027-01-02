@@ -23,11 +23,13 @@ type indexRecord struct {
 	Approx string `xml:"https://sukebei.nyaa.si/xmlns/nyaa size"`
 }
 type fileEvidence struct {
-	packageSize int64
-	directory   bool
-	Videos      int   `json:"videos,omitempty"`
-	VideoBytes  int64 `json:"videoBytes,omitempty"`
-	Captions    int   `json:"captions,omitempty"`
+	packageSize      int64
+	folder, filename string
+	unsupported      bool
+	directory        bool
+	Videos           int   `json:"videos,omitempty"`
+	VideoBytes       int64 `json:"videoBytes,omitempty"`
+	Captions         int   `json:"captions,omitempty"`
 }
 
 func inspectIndexFiles(data []byte, hash, code string) (fileEvidence, error) {
@@ -62,6 +64,10 @@ func inspectIndexFiles(data []byte, hash, code string) (fileEvidence, error) {
 	}
 	var result fileEvidence
 	result.directory = info.Length == 0
+	if result.directory {
+		result.folder = info.Name
+	}
+	seen := map[string]bool{}
 	for _, f := range info.Files {
 		if len(f.Path) == 0 || f.Length < 0 || f.Length > 1<<53-1 {
 			return empty, errDiscovery
@@ -71,6 +77,11 @@ func inspectIndexFiles(data []byte, hash, code string) (fileEvidence, error) {
 		}
 		result.packageSize += f.Length
 		name := f.Path[len(f.Path)-1]
+		key := strings.ToLower(name)
+		if len(f.Path) != 1 || !validRemoteSegment(name) || seen[key] || (!video(name) && !packageAttachment(name)) {
+			result.unsupported = true
+		}
+		seen[key] = true
 		switch strings.ToLower(path.Ext(name)) {
 		case ".srt", ".ass", ".ssa", ".vtt", ".sub":
 			result.Captions++
@@ -79,6 +90,7 @@ func inspectIndexFiles(data []byte, hash, code string) (fileEvidence, error) {
 			v, ok := syndicationCandidate(name, candidateFeatures{})
 			if ok && v.Code == code && !strings.ContainsAny(name, "/\\:") {
 				result.VideoBytes = f.Length
+				result.filename = name
 			}
 		}
 	}

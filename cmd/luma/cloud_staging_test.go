@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -265,5 +266,65 @@ func TestCloudReceiptNestedDelivery(t *testing.T) {
 	check(1, 0)
 	if childReads.Load() != 5 {
 		t.Fatal("unexpected child reads")
+	}
+}
+
+func TestPackageDelivery(t *testing.T) {
+	db, _ := setupDispatch(t, filepath.Join(t.TempDir(), "db.sqlite"), "")
+	if _, e := db.Exec("UPDATE candidates SET status='approved'"); e != nil {
+		t.Fatal(e)
+	}
+	var extra atomic.Value
+	extra.Store(`{"name":"poster.jpg","size":2}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Path string }
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			t.Error("请求格式")
+			return
+		}
+		switch req.Path {
+		case "/incoming":
+			fmt.Fprint(w, `{"code":200,"data":{"total":3,"content":[{"name":"Bundle","is_dir":true},{"name":"Unknown","is_dir":true},{"name":"Original.mkv","size":10,"modified":"2026-01-01T00:00:00Z"}]}}`)
+		case "/incoming/Bundle":
+			fmt.Fprintf(w, `{"code":200,"data":{"total":2,"content":[{"name":"Original.mkv","size":10,"modified":"2026-01-01T00:00:00Z"},%s]}}`, extra.Load())
+		default:
+			t.Error("越界访问")
+		}
+	}))
+	defer srv.Close()
+	s := &previewSource{base: srv.URL, dir: "/incoming", token: "readonly"}
+	file := filepath.Join(t.TempDir(), "plan.json")
+	raw := `[{"sourceId":"opaque_1","infoHash":"` + strings.Repeat("ab", 20) + `","target":"TEST-1.mkv","deliveredName":"Original.mkv","deliveredFolder":"Bundle","bytes":12,"videoBytes":10}]`
+	for _, bad := range []string{strings.Replace(raw, "Bundle", "../else", 1), strings.Replace(raw, "Bundle", "bad%2fname", 1), strings.Replace(raw, "10}", "13}", 1), strings.Replace(raw, `,"videoBytes":10`, "", 1), raw} {
+		if e := os.WriteFile(file, []byte(bad), 0600); e != nil {
+			t.Fatal(e)
+		}
+		x, e := loadReceiver(file, &receiver{cloud: s}, 1)
+		if bad != raw {
+			if e == nil {
+				t.Fatal("未拒绝目录或容量冲突")
+			}
+			continue
+		}
+		if e != nil {
+			t.Fatal(e)
+		}
+		v := x.files["opaque_1"]
+		req := dispatchRequest{ID: 1, Confirm: true, dispatchPayload: dispatchPayload{SourceID: "opaque_1", Target: "TEST-1.mkv"}}
+		if reserveDispatch(db, req, rand.Text()) != 0 || !acceptCheckedDelivery(db, 1, s.scope(), "job1", v.filename, v.Bytes, "", v.folder, v.videoBytes) {
+			t.Fatal("回执")
+		}
+	}
+	files, e := s.snapshot(t.Context(), db, 1)
+	if e != nil || len(files) != 1 || files["Original.mkv"].ID == "" {
+		t.Fatal("未找到唯一正片", e)
+	}
+	for _, bad := range []string{`{"name":"poster.jpg","size":3}`, `{"name":"trailer.mp4","size":2}`, `{"name":"nested","size":2,"is_dir":true}`, `{"name":"other.exe","size":2}`} {
+		extra.Store(bad)
+		mismatch := map[string]bool{}
+		files, e = s.checkedSnapshot(t.Context(), db, 1, mismatch)
+		if e != nil || len(files) != 0 || !mismatch["Original.mkv"] {
+			t.Fatal("拒绝异常包且不能退回根目录副本", e)
+		}
 	}
 }
