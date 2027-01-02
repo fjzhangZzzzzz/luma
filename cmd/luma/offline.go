@@ -131,7 +131,7 @@ func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchR
 		return 502
 	}
 	// OpenList 已将任务加入队列。须等后续暂存区清单确认后才能播放。
-	if !acceptDelivery(db, v.ID, x.cloud.scope(), reply.Data.Tasks[0].ID, file.filename, file.Bytes) {
+	if !acceptCheckedDelivery(db, v.ID, x.cloud.scope(), reply.Data.Tasks[0].ID, file.filename, file.Bytes, file.expectedSHA) {
 		return 502
 	}
 	return 204

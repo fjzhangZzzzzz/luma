@@ -32,6 +32,7 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 			manifest := `[{"sourceId":"opaque_1","target":"TEST-1.mkv","bytes":4294967296,"infoHash":"` + hash + `"}]`
 			if tc.name == "https" {
 				link = "https://media.example/TEST-1.mkv"
+				manifest = strings.Replace(manifest, `"bytes":`, `"sha256":"`+strings.Repeat("b", 64)+`","bytes":`, 1)
 				manifest = strings.Replace(strings.Replace(manifest, "infoHash", "httpsURL", 1), hash, link, 1)
 			}
 			var lists, writes atomic.Int32
@@ -131,6 +132,12 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 			}
 			post(digest, tc.status)
 			if tc.status == 204 {
+				if tc.name == "https" {
+					var frozen string
+					if err := db.QueryRow("SELECT sha256 FROM offline_digests WHERE candidate=1").Scan(&frozen); err != nil || frozen != strings.Repeat("b", 64) {
+						t.Fatal("回执未冻结文件摘要")
+					}
+				}
 				var expected int64
 				if err := db.QueryRow("SELECT expected FROM offline_sizes WHERE candidate=1").Scan(&expected); err != nil || expected != 4294967296 {
 					t.Fatal("大小未随回执冻结", err)

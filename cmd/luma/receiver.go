@@ -20,10 +20,11 @@ import (
 
 type delivery struct {
 	dispatchPayload
-	Bytes    int64  `json:"bytes"`
-	SHA      string `json:"sha256"`
-	url      string
-	filename string
+	Bytes       int64  `json:"bytes"`
+	SHA         string `json:"sha256"`
+	url         string
+	filename    string
+	expectedSHA string
 }
 
 type receiver struct {
@@ -72,6 +73,7 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 			fields["infoHash"] = &v.url
 			fields["magnet"] = &magnet
 			fields["httpsURL"] = &direct
+			fields["sha256"] = &v.expectedSHA
 			fields["deliveredName"] = &v.filename
 		} else {
 			fields["bytes"] = &v.Bytes
@@ -88,6 +90,10 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 			delete(fields, "bytes")
 			_, missingMagnet := fields["magnet"]
 			_, missingHash := fields["infoHash"]
+			if _, missing := fields["sha256"]; !missing && (!deliveryHash.MatchString(v.expectedSHA) || v.Bytes <= 0) {
+				return nil, os.ErrInvalid
+			}
+			delete(fields, "sha256")
 			_, missingDirect := fields["httpsURL"]
 			delete(fields, "httpsURL")
 			if !missingDirect {
@@ -140,6 +146,9 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 			}
 			names[strings.ToLower(v.filename)] = true
 			v.SHA = identify("openlist115", x.cloud.base+x.cloud.dir, fmt.Sprintf("%s/%s/%d", v.url, v.filename, v.Bytes))
+			if v.expectedSHA != "" {
+				v.SHA = identify("offline-check", v.SHA, v.expectedSHA)
+			}
 			budget--
 		} else {
 			if !validDiscoveryURL(v.url) || !deliveryHash.MatchString(v.SHA) || v.Bytes <= 0 || v.Bytes > budget {
