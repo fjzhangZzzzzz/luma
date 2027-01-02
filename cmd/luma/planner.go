@@ -239,6 +239,8 @@ func readPlanTx(tx *sql.Tx) ([]planEntry, error) {
 	return plansForStatus(tx, "approved")
 }
 
+const titleConflictReason = "发行方标题不同，作品身份待核"
+
 // 待处理预览与最终派发决策共用同一套选择逻辑。
 // 只有 readPlanTx 向派发流程返回可执行的计划。
 func plansForStatus(tx *sql.Tx, status string) ([]planEntry, error) {
@@ -248,9 +250,6 @@ func plansForStatus(tx *sql.Tx, status string) ([]planEntry, error) {
 	var present bool
 	if e = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='plan_versions')").Scan(&present); e != nil {
 		return nil, e
-	}
-	if status == "pending" && !present {
-		return nil, nil
 	}
 	var revision sql.NullString
 	if present {
@@ -308,9 +307,13 @@ func plansForStatus(tx *sql.Tx, status string) ([]planEntry, error) {
 		if e = rows.Scan(&q.ID, &q.Code, &q.Classic, &q.Qualified, &q.Story, &conflict); e != nil {
 			return nil, e
 		}
+		// 未配置版本来源时仅展示已知身份冲突，不改变其他候选的排序。
+		if status == "pending" && !present && !conflict {
+			continue
+		}
 		entry := choosePlan(q, versions[q.Code], counts, existing[q.Code])
 		if conflict {
-			entry = planEntry{ID: q.ID, Code: q.Code, Blocked: true, Reason: "发行方标题不同，作品身份待核"}
+			entry = planEntry{ID: q.ID, Code: q.Code, Blocked: true, Reason: titleConflictReason}
 		} else if revision.Valid && revision.String == "" {
 			entry = planEntry{ID: q.ID, Code: q.Code, Blocked: true, Reason: "版本清单暂不可用，请稍后重新核对"}
 		} else if !entry.Blocked {

@@ -37,6 +37,18 @@ func TestPublisherIdentityBlocksPlan(t *testing.T) {
 	if err := recordTitleMismatch(db, item, titleMismatch{"另一标题"}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec("DROP TABLE IF EXISTS temp.plan_versions"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := plansForStatus(tx, "pending")
+	tx.Rollback()
+	if err != nil || len(preview) != 1 || !preview[0].Blocked || preview[0].Reason != titleConflictReason {
+		t.Fatal(preview, err)
+	}
 	if _, err := db.Exec("UPDATE candidates SET status='approved' WHERE code=?", item.Code); err != nil {
 		t.Fatal(err)
 	}
