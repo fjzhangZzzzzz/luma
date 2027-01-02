@@ -23,6 +23,7 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 	}{
 		{"accepted", 204, 1},
 		{"duplicate-task", 204, 1},
+		{"package", 204, 1},
 		{"https", 204, 1},
 		{"business-error", 502, 1},
 		{"redirect", 502, 1},
@@ -32,12 +33,15 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			link := "magnet:?xt=urn:btih:" + hash
 			manifest := `[{"sourceId":"opaque_1","target":"TEST-1.mkv","bytes":4294967296,"infoHash":"` + hash + `"}]`
+			if tc.name == "package" {
+				manifest = strings.Replace(manifest, `"bytes":`, `"deliveredFolder":"bundle","deliveredName":"film.mkv","videoBytes":4000000000,"bytes":`, 1)
+			}
 			if tc.name == "https" {
 				link = "https://media.example/TEST-1.mkv"
 				manifest = strings.Replace(manifest, `"bytes":`, `"sha256":"`+strings.Repeat("b", 64)+`","bytes":`, 1)
 				manifest = strings.Replace(strings.Replace(manifest, "infoHash", "httpsURL", 1), hash, link, 1)
 			}
-			var lists, writes atomic.Int32
+			var lists, writes, refreshes atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "POST" || (r.URL.RawQuery != "" && r.URL.Path != "/api/task/offline_download/info") || r.Header.Get("Cookie") != "" || r.Header.Get("Origin") != "" {
 					t.Error("unexpected provider request")
@@ -54,16 +58,29 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 					return
 				}
 				var body struct {
+					Refresh      bool
 					Path, Tool   string
 					URLs         []string
 					DeletePolicy string `json:"delete_policy"`
 				}
-				if json.NewDecoder(r.Body).Decode(&body) != nil || body.Path != "/incoming" {
+				if json.NewDecoder(r.Body).Decode(&body) != nil || (body.Path != "/incoming" && !(tc.name == "package" && body.Refresh && body.Path == "/incoming/bundle")) {
 					t.Error("invalid provider payload")
 				}
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/fs/list":
+					if body.Refresh {
+						if r.Header.Get("Authorization") != writeToken || len(body.URLs) != 0 {
+							t.Error("刷新身份或参数不符")
+						}
+						refreshes.Add(1)
+						if tc.name == "package" && body.Path == "/incoming" {
+							fmt.Fprint(w, `{"code":200,"data":{"total":2,"content":[{"name":"other","is_dir":true},{"name":"bundle","is_dir":true}]}}`)
+							return
+						}
+						fmt.Fprint(w, `{"code":200,"data":{"total":0,"content":[]}}`)
+						return
+					}
 					lists.Add(1)
 					if writes.Load() != 0 || r.Header.Get("Authorization") != "read-only" || len(body.URLs) != 0 {
 						t.Error("unexpected listing request")
@@ -148,7 +165,20 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 				if err := db.QueryRow("SELECT expected FROM offline_sizes WHERE candidate=1").Scan(&expected); err != nil || expected != 4294967296 {
 					t.Fatal("大小未随回执冻结", err)
 				}
+				wantRefresh := int32(1)
+				if tc.name == "package" {
+					wantRefresh = 2
+				}
 				for _, id := range []string{"1", "2"} {
+					refresh := httptest.NewRequest("POST", "http://127.0.0.1:18096/api/v1/receiver/refresh", strings.NewReader(id))
+					refresh.RemoteAddr = "127.0.0.1:9000"
+					refresh.Header.Set("Origin", "http://127.0.0.1:18096")
+					refresh.Header.Set("Content-Type", "application/json")
+					rec := httptest.NewRecorder()
+					handler.ServeHTTP(rec, refresh)
+					if rec.Code != map[string]int{"1": 204, "2": 404}[id] || refreshes.Load() != wantRefresh || rec.Body.Len() != 0 {
+						t.Fatal("刷新范围", rec.Code, refreshes.Load())
+					}
 					req := httptest.NewRequest("GET", "http://127.0.0.1:18096/api/v1/receiver/status?id="+id, nil)
 					req.RemoteAddr = "127.0.0.1:9000"
 					w := httptest.NewRecorder()

@@ -187,6 +187,20 @@ test('新增预演排除历史和已有作品，历史想看不占首批额度',
  assert.equal(v.bytes,10)
 })
 
+test('115 主动刷新只核对原回执，刷新失败时不使用旧缓存报告成功',async()=>{
+ const calls=[]
+ const ctx={el:()=>({setAttribute(){},append(...children){this.children=children}}),btn:(label,click)=>({click}),
+ fetch:async(url,options)=>{calls.push([url,options.method,options.body]);return {ok:calls.length===1}},
+ queueUpdate:async(change,id)=>calls.push([change,id])}
+ vm.runInNewContext(html.slice(html.indexOf('function offlineProgress('),html.indexOf('function downloadButton(')),ctx)
+ const panel=ctx.offlineProgress({id:5})
+ await panel.children[1].click()
+ assert.deepEqual(calls,[['/api/v1/receiver/refresh','POST','5'],[null,5]])
+ await panel.children[1].click()
+ assert.equal(calls.length,3)
+ assert.match(panel.children[2].textContent,/未重新提交/)
+ assert.equal(ctx.offlineProgress({id:5,imported:true}).children.length,2)
+})
 test('115 任务失败与暂存文件匹配可以同时成立',async()=>{
  const ctx={el:()=>({setAttribute(){},append(...children){this.children=children}}),btn:(label,click)=>({click}),fetch:async()=>({ok:true,json:async()=>({state:'failed',progress:0})})}
  vm.runInNewContext(html.slice(html.indexOf('function offlineProgress('),html.indexOf('function downloadButton(')),ctx)

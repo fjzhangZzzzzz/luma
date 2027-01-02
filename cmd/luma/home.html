@@ -2272,7 +2272,18 @@ function offlineProgress(record){
   finally{check.disabled=false}
  })
  status.setAttribute('role','status')
- panel.append(check,btn('刷新文件',()=>queueUpdate(null,id)),status)
+ const refresh=btn('刷新文件',async()=>{
+  refresh.disabled=true
+  status.textContent='正在刷新暂存目录…'
+  try{
+   const result=await fetch('/api/v1/receiver/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(id),cache:'no-store',redirect:'error'})
+   if(!result.ok)throw Error()
+   await queueUpdate(null,id)
+  }catch{status.textContent='无法刷新暂存目录，请稍后核对。未重新提交任务。'}
+  finally{refresh.disabled=false}
+ })
+ if(record.imported)panel.append(check,status)
+ else panel.append(check,refresh,status)
  return panel
 }
 function downloadButton(id,plan,file,mode){

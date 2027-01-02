@@ -176,6 +176,49 @@ func (s *previewSource) scope() string {
 	return identify("offline", s.base, s.dir)
 }
 
+// OpenList 仅允许具有目录写权限的身份刷新缓存。这里限定为已受理回执的目录，
+// 不传回目录内容；后续文件匹配和试看仍由只读身份完成。
+func (x *receiver) refreshDelivery(w http.ResponseWriter, r *http.Request, db *sql.DB) {
+	w.Header().Set("Cache-Control", "no-store")
+	s := x.cloud
+	if s == nil || x.writeToken == "" || !localJSONPost(r) {
+		w.WriteHeader(403)
+		return
+	}
+	var id int64
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128))
+	if dec.Decode(&id) != nil || id <= 0 || dec.Decode(new(any)) != io.EOF {
+		w.WriteHeader(400)
+		return
+	}
+	var folder string
+	if db.QueryRowContext(r.Context(), `SELECT coalesce(nullif(p.folder,''),o.filename)
+ FROM offline_receipts o JOIN dispatch_outbox d USING(candidate)
+ LEFT JOIN offline_packages p USING(candidate) JOIN candidates c ON c.id=o.candidate
+ WHERE o.candidate=? AND o.scope=? AND d.status='accepted' AND c.status='approved'
+ AND NOT EXISTS(SELECT 1 FROM candidate_events e WHERE e.candidate=o.candidate AND e.action='staged-import')`, id, s.scope()).Scan(&folder) != nil || !validPackageFolder(folder) {
+		w.WriteHeader(404)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	found := false
+	_, err := remoteEntries(ctx, s.base, s.dir, x.writeToken, func(name string) error {
+		if name == folder {
+			found = true
+		}
+		return nil
+	}, false, true, nil, nil)
+	if err == nil && found {
+		_, err = remoteEntries(ctx, s.base, strings.TrimSuffix(s.dir, "/")+"/"+folder, x.writeToken, nil, false, true, nil, nil)
+	}
+	if err != nil {
+		w.WriteHeader(502)
+		return
+	}
+	w.WriteHeader(204)
+}
+
 // 只查询本实例创建的任务，禁止查询整个账户的队列。
 // 不得返回服务商路径、原始状态、名称、任务 ID 或服务商错误。
 func (x *receiver) offlineStatus(w http.ResponseWriter, r *http.Request, db *sql.DB) {

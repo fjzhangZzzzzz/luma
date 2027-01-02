@@ -201,6 +201,9 @@ func decodeReceiver(f io.Reader, x *receiver, budget int64) (*receiver, error) {
 func (x *receiver) wrap(next http.Handler, db *sql.DB) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/api/v1/receiver/refresh":
+			x.refreshDelivery(w, r, db)
+			return
 		case "/api/v1/receiver/status":
 			x.offlineStatus(w, r, db)
 			return

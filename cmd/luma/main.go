@@ -243,9 +243,9 @@ func remotePage(base, dir, token string, onDir func(string) error) ([]item, erro
 }
 
 func remoteListing(parent context.Context, base, dir, token string, onDir func(string) error, staging bool, seen map[string]bool, observe ...func(string, string, int64)) ([]item, error) {
-	return remoteEntries(parent, base, dir, token, onDir, staging, seen, nil, observe...)
+	return remoteEntries(parent, base, dir, token, onDir, staging, false, seen, nil, observe...)
 }
-func remoteEntries(parent context.Context, base, dir, token string, onDir func(string) error, staging bool, seen map[string]bool, entry func(string, int64, bool), observe ...func(string, string, int64)) ([]item, error) {
+func remoteEntries(parent context.Context, base, dir, token string, onDir func(string) error, staging, refresh bool, seen map[string]bool, entry func(string, int64, bool), observe ...func(string, string, int64)) ([]item, error) {
 	u, e := url.Parse(base)
 	if e != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "127.0.0.1")) || !strings.HasPrefix(dir, "/") || path.Clean(dir) != dir {
 		return nil, unavailable
@@ -258,7 +258,7 @@ func remoteEntries(parent context.Context, base, dir, token string, onDir func(s
 	}
 	total := -1
 	for n := 1; n <= 100; n++ {
-		b, _ := json.Marshal(map[string]any{"path": dir, "page": n, "per_page": 100, "refresh": false})
+		b, _ := json.Marshal(map[string]any{"path": dir, "page": n, "per_page": 100, "refresh": refresh && n == 1})
 		req, e := http.NewRequestWithContext(ctx, "POST", base+"/api/fs/list", strings.NewReader(string(b)))
 		if e != nil {
 			return nil, unavailable
