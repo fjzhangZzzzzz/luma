@@ -270,6 +270,9 @@ func (x *receiver) offlineStatus(w http.ResponseWriter, r *http.Request, db *sql
 	// 只返回固定类别，避免原始错误携带来源地址和凭据。
 	if states[state] == "failed" && strings.Contains(reply.Data.Error, "任务已存在") && duplicate115.MatchString(reply.Data.Error) {
 		result["reason"] = "duplicate"
+	} else if states[state] == "failed" && (reply.Data.Error == "failed to get status of "+task+", retried 6 times" || reply.Data.Error == "failed to download "+task+", error: the task has been deleted") {
+		// 保留 OpenList 的终态，同时标明云端交付仍待核实。仅按当前回执匹配。
+		result["reason"] = "status_unavailable"
 	}
 	json.NewEncoder(w).Encode(result)
 }
