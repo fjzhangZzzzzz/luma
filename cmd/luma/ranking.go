@@ -384,7 +384,7 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string, private bool)
 	}
 	all := append([]item(nil), items...)
 	if private {
-		if err := fillImportEvidence(tx, all); err != nil {
+		if err := fillImportEvidence(tx, all, nil); err != nil {
 			return nil, err
 		}
 	}
@@ -487,30 +487,34 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string, private bool)
 }
 
 // Only mutate a private ranking copy. Never publish review metadata to the library.
-func fillImportEvidence(tx *sql.Tx, items []item) error {
-	rows, err := tx.Query(`SELECT i.media_id,i.bytes,i.modified,f.features FROM import_evidence i
- JOIN candidate_features f ON f.candidate=i.candidate
+func fillImportEvidence(tx *sql.Tx, items []item, poster func(*item, string, int64, int64)) error {
+	rows, err := tx.Query(`SELECT i.media_id,i.bytes,i.modified,c.code,coalesce(f.features,'{}') FROM import_evidence i
+ LEFT JOIN candidate_features f ON f.candidate=i.candidate
  JOIN candidates c ON c.id=i.candidate WHERE c.status='approved'`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	local := map[string]*metadata{}
+	local := map[string]*item{}
 	for i := range items {
 		if items[i].details.matchesImport != nil {
-			local[items[i].ID] = &items[i].details
+			local[items[i].ID] = &items[i]
 		}
 	}
 	for rows.Next() {
-		var id, raw string
+		var id, code, raw string
 		var size, modified int64
-		if err := rows.Scan(&id, &size, &modified, &raw); err != nil {
+		if err := rows.Scan(&id, &size, &modified, &code, &raw); err != nil {
 			return err
 		}
-		m := local[id]
-		if m == nil || !m.matchesImport(size, modified) {
+		x := local[id]
+		if x == nil || !x.details.matchesImport(size, modified) {
 			continue
 		}
+		if poster != nil {
+			poster(x, code, size, modified)
+		}
+		m := &x.details
 		var f candidateFeatures
 		if err := json.Unmarshal([]byte(raw), &f); err != nil {
 			return err

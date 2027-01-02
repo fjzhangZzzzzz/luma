@@ -733,7 +733,7 @@ func main() {
 	if translateCatalog(context.Background(), db, items, *endpoint, *model, os.Getenv("LUMA_TRANSLATE_KEY"), *limit) != nil {
 		log.Print("Translation incomplete; keeping original plot where needed")
 	}
-	if *privateLibrary && privateImportDetails(db, items, *endpoint, *model) != nil {
+	if *privateLibrary && privateImportDetails(db, items, *endpoint, *model, coverRoot) != nil {
 		log.Fatal("Cannot load private import details")
 	}
 	if *feedURL != "" || *versionsURL != "" || *every > 0 {
@@ -790,7 +790,7 @@ func main() {
 			if translateCatalog(context.Background(), db, next, *endpoint, *model, "", 0) != nil {
 				log.Print("Translation cache unavailable")
 			}
-			if *privateLibrary && privateImportDetails(db, next, *endpoint, *model) != nil {
+			if *privateLibrary && privateImportDetails(db, next, *endpoint, *model, coverRoot) != nil {
 				return false
 			}
 			candidate := mediaServer(next, db, *ffmpeg, *dispatchURL, dispatchKey)

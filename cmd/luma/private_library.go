@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -69,7 +70,7 @@ func checkLibraryScope(tx *sql.Tx, private bool) error {
 
 // Enrich only the dedicated catalog, after normal catalog translation.
 // Candidate text never consumes a network translation budget.
-func privateImportDetails(db *sql.DB, items []item, endpoint, model string) error {
+func privateImportDetails(db *sql.DB, items []item, endpoint, model string, covers *os.Root) error {
 	if err := initQueue(db); err != nil {
 		return err
 	}
@@ -81,7 +82,7 @@ func privateImportDetails(db *sql.DB, items []item, endpoint, model string) erro
 	if err = checkLibraryScope(tx, true); err != nil {
 		return err
 	}
-	if err = fillImportEvidence(tx, items); err != nil {
+	if err = fillImportEvidence(tx, items, privatePoster(covers)); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
