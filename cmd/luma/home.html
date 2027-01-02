@@ -2477,10 +2477,10 @@ async function queueUpdate(change,focusId){
      else row.append(el('p','','派发结果未知，请在接收端核实，禁止重复发送'))
      if(!record.receiver&&record.status==='unknown'&&record.canReconcile===true)row.append(receiptPanel(record))
     }else{
-     row.append(el('p','',record.receiver==='openlist115'?'OpenList 已受理，等待核对 115 交付结果。文件可能保留原名，不会自动入库。':record.receiver==='verified'?'本地下载已确认':record.reconciled===true?'接收端已受理 · 人工回执核对':'接收端已受理 · 直接确认'))
+     row.append(el('p','',record.imported?'入库记录已确认':record.receiver==='openlist115'?'OpenList 已受理，等待核对 115 交付结果。文件可能保留原名，不会自动入库。':record.receiver==='verified'?'本地下载已确认':record.reconciled===true?'接收端已受理 · 人工回执核对':'接收端已受理 · 直接确认'))
      if(record.receiver==='openlist115'&&receiver==='openlist115')row.append(offlineProgress(record))
      if(record.taste)row.append(previewTastePanel(record))
-     if(record.imported)row.append(el('p','muted','已完成复制，暂存原件保留。'))
+     if(record.imported&&!record.mediaId)row.append(el('p','muted','入库记录存在，请刷新片库核对文件。'))
      if(record.sizeMismatch)row.append(el('p','','交付内容或大小与清单不符，已暂停试看和入库。文件保留在暂存区。'))
      else if(record.staged?.canDecide===true)row.append(stagedPreview(record))
      if(record.ambiguous)row.append(el('p','','发现多个同名文件，请先核对版本'))

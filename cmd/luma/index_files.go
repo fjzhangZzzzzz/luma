@@ -68,6 +68,8 @@ func inspectIndexFiles(data []byte, hash, code string) (fileEvidence, error) {
 		result.folder = info.Name
 	}
 	seen := map[string]bool{}
+	var extras int64
+	var clips int
 	for _, f := range info.Files {
 		if len(f.Path) == 0 || f.Length < 0 || f.Length > 1<<53-1 {
 			return empty, errDiscovery
@@ -87,6 +89,11 @@ func inspectIndexFiles(data []byte, hash, code string) (fileEvidence, error) {
 			result.Captions++
 		case ".mkv", ".mp4", ".avi", ".mov", ".ts", ".m2ts", ".wmv", ".webm", ".m4v", ".mpg", ".mpeg", ".flv", ".rm", ".rmvb", ".vob", ".m2v", ".mts":
 			result.Videos++
+			if promotionalClip(name, f.Length) {
+				clips++
+				extras += f.Length
+				continue
+			}
 			v, ok := syndicationCandidate(name, candidateFeatures{})
 			if ok && v.Code == code && !strings.ContainsAny(name, "/\\:") {
 				result.VideoBytes = f.Length
@@ -94,7 +101,7 @@ func inspectIndexFiles(data []byte, hash, code string) (fileEvidence, error) {
 			}
 		}
 	}
-	if result.Videos != 1 {
+	if result.Videos-clips != 1 || extras > result.VideoBytes/20 {
 		result.VideoBytes = 0
 	}
 	return result, nil

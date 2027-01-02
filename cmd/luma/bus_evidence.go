@@ -116,7 +116,7 @@ func storeBusEvidence(db *sql.DB, code, title string, v fileEvidence, hash strin
 // 复用正式清单解析。未核实的画质保留为 0，草案不登记为可派发来源。
 func packagePreview(code, hash string, v fileEvidence) (*receiver, bool) {
 	hash = strings.ToLower(hash)
-	if !infoHashPattern.MatchString(hash) || v.unsupported || v.Videos != 1 || v.VideoBytes <= 0 || v.packageSize < v.VideoBytes || !video(v.filename) {
+	if !infoHashPattern.MatchString(hash) || v.unsupported || v.Videos < 1 || v.VideoBytes <= 0 || v.packageSize < v.VideoBytes || !video(v.filename) {
 		return nil, false
 	}
 	item, ok := syndicationCandidate(v.filename, candidateFeatures{})

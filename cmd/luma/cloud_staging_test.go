@@ -276,6 +276,7 @@ func TestPackageDelivery(t *testing.T) {
 	}
 	var extra atomic.Value
 	extra.Store(`{"name":"poster.jpg","size":2}`)
+	var withClip atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Path string }
 		if json.NewDecoder(r.Body).Decode(&req) != nil {
@@ -286,6 +287,10 @@ func TestPackageDelivery(t *testing.T) {
 		case "/incoming":
 			fmt.Fprint(w, `{"code":200,"data":{"total":3,"content":[{"name":"Bundle","is_dir":true},{"name":"Unknown","is_dir":true},{"name":"Original.mkv","size":10,"modified":"2026-01-01T00:00:00Z"}]}}`)
 		case "/incoming/Bundle":
+			if withClip.Load() {
+				fmt.Fprint(w, `{"code":200,"data":{"total":2,"content":[{"name":"sample.mp4","size":2,"modified":"2026-01-01T00:00:00Z"},{"name":"Original.mkv","size":100,"modified":"2026-01-01T00:00:00Z"}]}}`)
+				return
+			}
 			fmt.Fprintf(w, `{"code":200,"data":{"total":2,"content":[{"name":"Original.mkv","size":10,"modified":"2026-01-01T00:00:00Z"},%s]}}`, extra.Load())
 		default:
 			t.Error("越界访问")
@@ -326,5 +331,13 @@ func TestPackageDelivery(t *testing.T) {
 		if e != nil || len(files) != 0 || !mismatch["Original.mkv"] {
 			t.Fatal("拒绝异常包且不能退回根目录副本", e)
 		}
+	}
+	withClip.Store(true)
+	if _, e = db.Exec("UPDATE offline_sizes SET expected=102 WHERE candidate=1; UPDATE offline_packages SET video_bytes=100 WHERE candidate=1"); e != nil {
+		t.Fatal(e)
+	}
+	files, e = s.snapshot(t.Context(), db, 1)
+	if e != nil || len(files) != 1 || files["Original.mkv"].ID == "" {
+		t.Fatal("小样片不能覆盖正片或进入交付清单", e)
 	}
 }
