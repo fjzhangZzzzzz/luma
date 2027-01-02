@@ -594,17 +594,37 @@ function shelf(root,label,list,key,custom){
 }
 let localCovers=false,discoveryHomeEpoch=0
 const interestHint='偏好会影响相似作品的排序，不会通过审核或创建任务。在审核页再次点击可撤销。'
-async function saveInterest(x,choice){
+async function saveInterest(x,choice,scope=""){
  const response=await fetch('/api/v1/review/interest',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({id:x.id,choice,version:x.interest.version})})
+  body:JSON.stringify({id:x.id,choice,scope,version:x.interest.version})})
  if(response.status===409){alert('偏好已更新，请核对后重试。');return false}
  if(response.status!==204)throw Error()
  clearAdvice()
  return true
 }
+function interestScope(x){
+ const select=el('select')
+ select.setAttribute('aria-label','反馈影响范围')
+ for(const [value,label] of [['','演员和题材'],['item','仅这部'],['cast','演员'],['genre','题材']]){
+  const option=el('option','',label)
+  option.value=value;select.append(option)
+ }
+ select.value=x.interest.scope||''
+ select.onchange=async()=>{
+  select.disabled=true
+  try{
+   await saveInterest(x,x.interest.choice,select.value)
+   if($('candidates').open)await queueUpdate()
+   else if($('discoveryHome'))await loadDiscoveryHome($('discoveryHome'))
+  }catch{select.value=x.interest.scope||'';alert('无法确认反馈范围，请刷新核对。')}
+  finally{select.disabled=false}
+ }
+ return select
+}
 function interestButtons(x){
  const group=el('div','interest')
  group.title=interestHint
+ if(x.interest.choice)group.append(interestScope(x))
  for(const [value,label] of [['want','想看'],['skip','没兴趣']]){
   const selected=x.interest.choice===value
   const button=btn(label,async()=>{
@@ -696,7 +716,7 @@ async function loadDiscoveryHome(root,change=null){
   const undo=btn('撤销',async()=>{
    undo.disabled=true
    try{
-    await saveInterest(fresh,change.x.interest.choice)
+    await saveInterest(fresh,change.x.interest.choice,change.x.interest.scope)
     if($('candidates').open)await queueUpdate()
     else if(root.isConnected)await loadDiscoveryHome(root)
    }catch{alert('撤销结果未确认，请刷新核对。')}
@@ -704,6 +724,7 @@ async function loadDiscoveryHome(root,change=null){
   })
   undo.id='undoInterest'
   notice.append(el('span','',fresh.summary.code+' · '+({want:'已加入想看',skip:'已移出推荐','':'已清除偏好'}[change.choice])),undo)
+  if(fresh.interest.choice)notice.append(el("span","muted","影响范围"),interestScope(fresh))
   root.append(notice)
  }
  if(pending.length){showHomeAdvice(root,pending,ticket);shelf(root,'候选推荐',pending,null,discoveryCard);return}

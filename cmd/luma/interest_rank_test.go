@@ -78,3 +78,32 @@ func TestPendingInterestMixedSignals(t *testing.T) {
 		t.Fatal("independent features or deduplication failed")
 	}
 }
+
+func TestInterestScopeAndCommonLabels(t *testing.T) {
+	for scope, expected := range map[string]int{"item": 0, "cast": 1, "genre": 2, "": 3} {
+		rows := make([]shortlistEntry, 20)
+		for i := range rows {
+			rows[i].ID = int64(i + 1)
+			rows[i].Summary = &reviewSummary{Genres: []string{"common"}}
+		}
+		for _, i := range []int{0, 1} {
+			rows[i].Summary.Actors = []string{"shared"}
+		}
+		for _, i := range []int{0, 2} {
+			rows[i].Summary.Genres = append(rows[i].Summary.Genres, "rare")
+		}
+		applyCandidateInterests(rows, map[int64]candidateInterest{1: {Choice: "want", Scope: scope}})
+		mask := 0
+		for i, row := range rows {
+			if row.Score != 0 {
+				if i == 0 {
+					t.Fatal("self")
+				}
+				mask |= 1 << (i - 1)
+			}
+		}
+		if mask != expected {
+			t.Fatalf("scope %q changed %d", scope, mask)
+		}
+	}
+}

@@ -90,6 +90,9 @@ func initQueue(db *sql.DB) error {
  CREATE TABLE IF NOT EXISTS candidate_interest(
  candidate INTEGER PRIMARY KEY REFERENCES candidates(id),
  choice TEXT NOT NULL CHECK(choice IN ('want','skip','')),version INTEGER NOT NULL CHECK(version>0));
+ CREATE TABLE IF NOT EXISTS candidate_interest_scope(
+ candidate INTEGER PRIMARY KEY REFERENCES candidate_interest(candidate) ON DELETE CASCADE,
+ version INTEGER NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('cast','genre','item')));
  CREATE TABLE IF NOT EXISTS preview_taste(
  candidate INTEGER PRIMARY KEY REFERENCES candidates(id), rating TEXT NOT NULL,
  reason TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>0));

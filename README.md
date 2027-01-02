@@ -392,7 +392,7 @@ retains its ID.
 
 ### Reviewing evidence
 
-Before watching, mark a pending candidate as wanted or uninteresting.
+Before watching, mark a pending candidate as wanted or uninteresting. The follow-up selector lets you apply this signal to cast, genres, both (default), or just this item. Item-only feedback leaves other candidates unchanged. With at least 20 pending items, genre labels found on more than 10% of them are ignored for interest propagation.
 Undo the latest home choice directly, or use the wanted, skipped and
 unmarked shortcuts to review pending items later. The preference filter
 combines with search and rating filters. Only visible eligible rows count
