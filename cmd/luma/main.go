@@ -390,6 +390,11 @@ func main() {
 			}
 			fmt.Println("Created jellyfin_catalog.py. Run python3 jellyfin_catalog.py --help for usage.")
 			return
+		case "check-device-tls":
+			if err := checkDeviceTLS(os.Args[2:], os.Stdout); err != nil {
+				log.Fatal(err)
+			}
+			return
 		case "backup", "restore":
 			if err := runBackupCommand(os.Args[1:]); err != nil {
 				log.Fatal(err)

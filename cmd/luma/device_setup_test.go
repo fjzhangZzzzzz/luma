@@ -72,3 +72,24 @@ func TestDeviceSetup(t *testing.T) {
 		})
 	}
 }
+
+func TestDeviceExpiryOnlyOnLocalLibrary(t *testing.T) {
+	cert, key, _ := deviceTestCert(t)
+	srv, err := deviceTLS(http.NotFoundHandler(), "192.168.80.10:18443", "192.168.80.12", cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := deviceSetup(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }), srv)
+	for _, admin := range []bool{true, false} {
+		r := httptest.NewRequest("GET", "http://127.0.0.1:18096/api/v1/library", nil)
+		r.RemoteAddr = "127.0.0.1:45678"
+		if admin {
+			r = r.WithContext(context.WithValue(r.Context(), insightsAdmin{}, true))
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if (w.Header().Get("X-Luma-Device-Expires") != "") != admin {
+			t.Fatal("unexpected expiry disclosure")
+		}
+	}
+}

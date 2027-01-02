@@ -18,11 +18,16 @@ import (
 
 func deviceTestCert(t *testing.T) (string, string, *x509.CertPool) {
 	t.Helper()
+	return deviceTestIdentity(t, x509.ExtKeyUsageServerAuth, time.Now().Add(time.Hour))
+}
+
+func deviceTestIdentity(t *testing.T, usage x509.ExtKeyUsage, expiry time.Time) (string, string, *x509.CertPool) {
+	t.Helper()
 	pub, priv, e := ed25519.GenerateKey(rand.Reader)
 	if e != nil {
 		t.Fatal(e)
 	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(10), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.ParseIP("192.168.80.10"), net.ParseIP("fd12::1")}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(10), NotBefore: time.Now().Add(-time.Minute), NotAfter: expiry, IPAddresses: []net.IP{net.ParseIP("192.168.80.10"), net.ParseIP("fd12::1")}, ExtKeyUsage: []x509.ExtKeyUsage{usage}}
 	cert, e := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
 	if e != nil {
 		t.Fatal(e)
@@ -153,6 +158,50 @@ func TestDeviceTLS(t *testing.T) {
 		}
 		if !permit && e == nil {
 			t.Fatal("unauthorized connection reached HTTP")
+		}
+	}
+}
+
+func TestDeviceCertificateRotation(t *testing.T) {
+	const addr = "192.168.80.10:18443"
+	const peer = "192.168.80.12"
+	for _, tc := range []struct {
+		usage      x509.ExtKeyUsage
+		expiration time.Time
+	}{
+		{x509.ExtKeyUsageClientAuth, time.Now().Add(time.Hour)},
+		{x509.ExtKeyUsageServerAuth, time.Now().Add(-10 * time.Second)},
+	} {
+		cert, key, _ := deviceTestIdentity(t, tc.usage, tc.expiration)
+		if _, e := deviceTLS(http.NotFoundHandler(), addr, peer, cert, key); e == nil {
+			t.Fatal("accepted expired or client-only certificate")
+		}
+	}
+	_, _, old := deviceTestCert(t)
+	cert, key, fresh := deviceTestCert(t)
+	srv, e := deviceTLS(http.NotFoundHandler(), addr, peer, cert, key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	ln, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	done := make(chan error, 1)
+	go func() { done <- srv.ServeTLS(deviceTestListener{ln}, "", "") }()
+	defer func() {
+		srv.Close()
+		if err := <-done; err != http.ErrServerClosed {
+			t.Fatal(err)
+		}
+	}()
+	for _, roots := range []*x509.CertPool{old, fresh} {
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", ln.Addr().String(), &tls.Config{RootCAs: roots, ServerName: "192.168.80.10"})
+		if conn != nil {
+			conn.Close()
+		}
+		if (err == nil) != (roots == fresh) {
+			t.Fatalf("unexpected trust after rotation: %v", err)
 		}
 	}
 }
