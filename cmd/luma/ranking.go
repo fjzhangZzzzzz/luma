@@ -317,6 +317,7 @@ type shortlistVersion struct {
 }
 
 type reviewSummary struct {
+	HasPlot         bool             `json:"hasPlot,omitempty"`
 	FirstImportedAt int64            `json:"firstImportedAt,omitempty"`
 	Code            string           `json:"code,omitempty"`
 	Title           string           `json:"title,omitempty"`
@@ -476,7 +477,7 @@ func rankShortlist(db *sql.DB, items []item, favorites []string, private bool, c
 		}
 		if private {
 			lanes[q.ID] = reviewLane(q, matches[q.ID], features, cast[q.ID] != "")
-			summaries[q.ID] = &reviewSummary{FirstImportedAt: firstImportedAt, Code: q.Code, Title: q.Title, Height: q.Height, Actors: features.Actors, Genres: features.Genres, Ratings: features.Ratings}
+			summaries[q.ID] = &reviewSummary{HasPlot: features.Plot != "", FirstImportedAt: firstImportedAt, Code: q.Code, Title: q.Title, Height: q.Height, Actors: features.Actors, Genres: features.Genres, Ratings: features.Ratings}
 		}
 		ratings[q.ID] = ratingTieBreak(features.Ratings)
 		review[id] = q.ID

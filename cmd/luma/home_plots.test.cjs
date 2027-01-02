@@ -51,6 +51,9 @@ test('最近发现按首次导入时间排序，忽略无依据的作品并保�
  const rows=Array.from({length:16},(_,id)=>({id,summary:{firstImportedAt:id===0?200:id===15?undefined:100}}))
  assert.deepEqual(Array.from(recent(rows),x=>x.id),[0,14,13,12,11,10,9,8,7,6,5,4])
  assert.equal(rows[1].id,1)
+ rows[1].summary.hasPlot=true
+ rows[1].summary.firstImportedAt=95
+ assert.deepEqual(Array.from(recent(rows),x=>x.id).slice(0,3),[0,1,14])
 })
 
 test('想看预览排除已有作品和未选择项，未知用量单列',()=>{
