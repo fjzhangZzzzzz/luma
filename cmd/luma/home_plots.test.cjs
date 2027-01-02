@@ -88,3 +88,15 @@ test('已评价馆藏从想看直接续播，未匹配作品仅能查看候选',
  nodes.find(n=>n.text==='查看候选资料').click()
  assert.deepEqual(events,[['详情',media],['播放',media],['审核',1]])
 })
+
+test('预演区分当日容量、并发、超限和待核，不计入已有馆藏',()=>{
+ const ctx={}
+ vm.runInNewContext(html.slice(html.indexOf('function previewBudget('),html.indexOf('function previewLimitsEditor(')),ctx)
+ const row=(estimatedBytes,blocked=false,owned=false)=>({owned,x:{version:{estimatedBytes,blocked,height:1080}}})
+ const rows=[row(5,false,true),row(2,true),row(0),row(11),row(6),row(5),row(4),row(1)]
+ const plan=ctx.previewBudget(rows,{tasks:2,bytes:10,parallel:1})
+ assert.deepEqual([...plan.outcomes],['','资料待核','资料待核','单项超过每日上限','模拟首批','延后 · 剩余额度不足','等待并发空位','延后 · 任务数已满'])
+ assert.equal(plan.bytes,10)
+ assert.equal(plan.tasks,2)
+ assert.equal(ctx.previewBudget(rows,{tasks:2,bytes:10}).tasks,0)
+})
