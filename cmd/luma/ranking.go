@@ -241,6 +241,7 @@ func scoreLibrary(items []item, review map[string]int64) func(map[string]state) 
 }
 
 func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
+	registerFeedbackImpact(mux, items, db)
 	registerPaste(mux, db)
 	registerPreviewTaste(mux, db)
 	registerReviewActors(mux, db)
@@ -369,6 +370,10 @@ func candidateShortlist(db *sql.DB, items []item) ([]shortlistEntry, error) {
 }
 
 func rankedShortlist(db *sql.DB, items []item, favorites []string, private bool) ([]shortlistEntry, error) {
+	return rankShortlist(db, items, favorites, private, nil)
+}
+
+func rankShortlist(db *sql.DB, items []item, favorites []string, private bool, comparison *feedbackComparison) ([]shortlistEntry, error) {
 	preferred := map[string]bool{}
 	for _, name := range favorites {
 		preferred[strings.ToLower(name)] = true
@@ -459,6 +464,15 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string, private bool)
 	if e != nil {
 		return nil, e
 	}
+	if comparison != nil {
+		for _, x := range items {
+			if x.ID == comparison.id || states[x.ID].Rating != "" {
+				if code := x.details.PrivateCode; code != "" {
+					comparison.omit[code] = true
+				}
+			}
+		}
+	}
 	for id := range hidden {
 		delete(states, id)
 	}
@@ -470,7 +484,12 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string, private bool)
 	for id := range review {
 		states[id] = state{}
 	}
-	for _, row := range scoreWorks(all, review)(states) {
+	score := scoreWorks(all, review)
+	current := score(states)
+	if comparison != nil {
+		comparison.compare(states, score, current, review)
+	}
+	for _, row := range current {
 		id := review[row.ID]
 		if name := cast[id]; name != "" {
 			row.Score += 2

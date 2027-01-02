@@ -206,6 +206,9 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 .tags{display:flex;gap:6px 14px;flex-wrap:wrap;color:#c2c2c2;margin-top:16px}
 .tags button:hover{text-decoration:underline}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;align-items:center}
+#feedbackImpact:empty{display:none}
+#feedbackImpact{font-size:.9em;color:#b5dbef}
+#feedbackImpact button{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chips button{padding:7px 13px;border-radius:18px;background:#262626;font-size:14px}
 .chips button[aria-pressed=true]{background:#005d7d;color:white}
 .cast button{flex:0 0 116px;overflow-wrap:anywhere}
@@ -428,7 +431,8 @@ function write(action,x,fields={}){
   const r=await fetch('/api/v1/state',{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive:true})
   if(!r.ok)throw Error()
   if(action!=='progress'&&action!=='clear')refreshRanking()
- }).catch(()=>{$('warning').textContent='保存失败，请刷新后检查服务器记录。'})
+  return true
+ }).catch(()=>{$('warning').textContent='保存失败，请刷新后检查服务器记录。';return false})
  return queue
 }
 function save(force=true){
@@ -500,6 +504,40 @@ function rebuild(anchor){
   control?.focus({preventScroll:true})
  }
 }
+let impactEpoch=0
+async function feedbackImpact(x,saved){
+ const panel=$('feedbackImpact')
+ if(!privateLibrary||current!==x||!panel)return
+ const epoch=++impactEpoch
+ const live=()=>epoch===impactEpoch&&current===x&&panel.isConnected
+ panel.replaceChildren()
+ if(!x.p.rating)return
+ if(saved&&!(await saved))return
+ if(!live())return
+ if(['quality','subtitles','duplicate'].includes(x.p.reason)){
+  panel.textContent='这条评价只记录版本问题，不影响演员、题材或剧情偏好。'
+  return
+ }
+ try{
+  const r=await fetch('/api/v1/feedback-impact/'+encodeURIComponent(x.id),{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)})
+  if(!r.ok)throw Error()
+  const {up,down,examples}=await r.json()
+  if(!live())return
+  if(![up,down].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error()
+  if(!up&&!down){
+   panel.textContent='当前没有其他候选因这条评价改变分数。'
+   return
+  }
+  panel.append(el('span','','这条评价让 '+[up&&up+' 部候选加分',down&&down+' 部候选减分'].filter(Boolean).join('、')+'。'))
+  if(!examples?.length)return
+  for(const example of examples){
+   const label=(example.direction==='up'?'↑ ':'↓ ')+example.label
+   panel.append(btn(label,()=>{video.pause();clearReviewFilters();openReview(example.id)}))
+  }
+ }catch{
+  if(live())panel.textContent='暂时无法计算本次评价的影响。'
+ }
+}
 function change(x,a,r){
  const p=x.p
  const favorite=a==='favorite'
@@ -507,7 +545,9 @@ function change(x,a,r){
  const fields=favorite?{favorite:!p.favorite}:r?{rating:p.rating,reason:p.reason===r?'':r}:{rating:p.rating===a?'':a}
  const action=favorite?'favorite':r?'reason-only':'rating-only'
  function apply(v){
-  Object.assign(p,v);update(x);write(action,x,v)
+  Object.assign(p,v);update(x)
+  const saved=write(action,x,v)
+  if(!favorite)feedbackImpact(x,saved)
   if(favorite&&x.workId)for(const y of items)if(y!==x&&y.workId===x.workId){y.p.favorite=v.favorite;update(y)}
   if(!current)rebuild(document.activeElement)
  }
@@ -1030,7 +1070,13 @@ function detail(x,focus,candidateId){
  }
  reasonsBox.prepend(el('small','','评价原因'))
  copy.append(reasonsBox)
+ if(privateLibrary){
+  const impact=el('div','chips')
+  impact.id='feedbackImpact';impact.setAttribute('role','status')
+  copy.append(impact)
+ }
  root.append(panel)
+ if(privateLibrary)feedbackImpact(x,queue)
  if(x.series){
   const episodes=items.filter(y=>y.series===x.series).sort((a,b)=>(a.season||0)-(b.season||0)||(a.episode||0)-(b.episode||0))
   const section=el('section',''),seasons=el('div','chips'),list=el('div','chips')
