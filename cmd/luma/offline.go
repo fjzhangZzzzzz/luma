@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -98,10 +99,18 @@ func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchR
 	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 	defer cancel()
 	s := x.cloud
-	// 检查目录中的所有条目，包括文件夹和未完成的视频。
+	// 提交前强制刷新，避免暂存缓存漏掉刚落地的同名文件或目录。
+	fresh := map[string]bool{}
+	if _, err := remoteEntries(ctx, s.base, s.dir, x.writeToken, nil, false, true, fresh, nil); err != nil {
+		return 502
+	}
+	// 只读身份必须能看到相同的目录项，否则暂缓提交。
 	names := map[string]bool{}
 	if _, err := remoteListing(ctx, s.base, s.dir, s.token, nil, true, names); err != nil {
 		return 502
+	}
+	if !maps.Equal(fresh, names) {
+		return 409
 	}
 	for name := range names {
 		if strings.EqualFold(name, v.Target) || strings.EqualFold(name, file.filename) || (file.folder != "" && strings.EqualFold(name, file.folder)) {

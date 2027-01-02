@@ -30,6 +30,7 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 		{"redirect", 502, 1},
 		{"missing-task", 502, 1},
 		{"existing", 409, 0},
+		{"stale", 409, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			link := "magnet:?xt=urn:btih:" + hash
@@ -80,6 +81,14 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 							t.Error("刷新身份或参数不符")
 						}
 						refreshes.Add(1)
+						if writes.Load() == 0 {
+							if tc.name == "existing" || tc.name == "stale" {
+								fmt.Fprint(w, `{"code":200,"data":{"total":1,"content":[{"name":"TEST-1.mkv"}]}}`)
+							} else {
+								fmt.Fprint(w, `{"code":200,"data":{"total":0,"content":[]}}`)
+							}
+							return
+						}
 						if tc.name == "package" && body.Path == "/incoming" {
 							fmt.Fprint(w, `{"code":200,"data":{"total":2,"content":[{"name":"other","is_dir":true},{"name":"bundle","is_dir":true}]}}`)
 							return
@@ -156,7 +165,7 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 				t.Fatal(err)
 			}
 			post(strings.Repeat("0", 64), 409)
-			if lists.Load() != 0 || writes.Load() != 0 {
+			if refreshes.Load() != 0 || lists.Load() != 0 || writes.Load() != 0 {
 				t.Fatal("provider contacted before confirmation")
 			}
 			post(digest, tc.status)
@@ -171,9 +180,9 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 				if err := db.QueryRow("SELECT expected FROM offline_sizes WHERE candidate=1").Scan(&expected); err != nil || expected != 4294967296 {
 					t.Fatal("大小未随回执冻结", err)
 				}
-				wantRefresh := int32(1)
+				wantRefresh := int32(2)
 				if tc.name == "package" {
-					wantRefresh = 2
+					wantRefresh = 3
 				}
 				for _, id := range []string{"1", "2"} {
 					refresh := httptest.NewRequest("POST", "http://127.0.0.1:18096/api/v1/receiver/refresh", strings.NewReader(id))
@@ -210,7 +219,7 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 			post(digest, 409)
 			wantLists := int32(1)
 			// 预检发现冲突时不占用名额。再次确认时会重新检查目录。
-			if tc.name == "existing" {
+			if tc.name == "existing" || tc.name == "stale" {
 				wantLists = 2
 			}
 			if lists.Load() != wantLists || writes.Load() != tc.writes {
