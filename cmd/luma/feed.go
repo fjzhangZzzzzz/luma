@@ -19,6 +19,12 @@ import (
 var errFeed = errors.New("invalid or unreadable local candidate feed")
 
 func importFeeds(db *sql.DB, root string, rules ...ratingRule) error {
+	return importDocuments(db, root, false, rules...)
+}
+func importCharts(db *sql.DB, root string) error {
+	return importDocuments(db, root, true)
+}
+func importDocuments(db *sql.DB, root string, charts bool, rules ...ratingRule) error {
 	info, e := os.Lstat(root)
 	if e != nil || !info.IsDir() {
 		return errFeed
@@ -35,8 +41,21 @@ func importFeeds(db *sql.DB, root string, rules ...ratingRule) error {
 	if e = initQueue(db); e != nil {
 		return e
 	}
+	var failed bool
 	for _, f := range files {
-		if strings.HasPrefix(f.Name(), ".") || !strings.EqualFold(path.Ext(f.Name()), ".json") {
+		ext := strings.ToLower(path.Ext(f.Name()))
+		if strings.HasPrefix(f.Name(), ".") || (charts && ext != ".html" && ext != ".htm") || (!charts && ext != ".json") {
+			continue
+		}
+		if charts {
+			if !f.Type().IsRegular() {
+				failed = true
+				continue
+			}
+			data, err := listingJSON(sidecar(dir, f.Name(), maxDiscoveryBytes))
+			if err != nil || importFeed(db, data) != nil {
+				failed = true
+			}
 			continue
 		}
 		if !f.Type().IsRegular() {
@@ -45,6 +64,9 @@ func importFeeds(db *sql.DB, root string, rules ...ratingRule) error {
 		if e = importFeed(db, sidecar(dir, f.Name(), 4<<20), rules...); e != nil {
 			return e
 		}
+	}
+	if failed {
+		return errFeed
 	}
 	return nil
 }
@@ -173,6 +195,15 @@ func importFeed(db *sql.DB, data []byte, rules ...ratingRule) error {
 		if e == nil {
 			if _, e = tx.Exec("INSERT INTO candidate_events(candidate,action,status,at) VALUES(?,'import','pending',?)", id, time.Now().UnixMilli()); e != nil {
 				return e
+			}
+		}
+		if e == sql.ErrNoRows {
+			code := queueSeparator.ReplaceAllString(strings.ToUpper(strings.TrimSpace(in.Code)), "-")
+			title := strings.TrimSpace(in.Title)
+			if title != "" && !strings.EqualFold(title, code) {
+				if _, e = tx.Exec(`UPDATE candidates SET title=? WHERE code=? AND status='pending' AND (title='' OR title=code COLLATE NOCASE)`, title, code); e != nil {
+					return e
+				}
 			}
 		}
 		if e = saveCandidateFeatures(tx, in.Code, in.candidateFeatures, rules...); e != nil {

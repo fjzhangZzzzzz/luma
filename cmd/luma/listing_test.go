@@ -7,6 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -116,5 +119,49 @@ func TestListingPreviewBoundToPageAndQueue(t *testing.T) {
 	again, err := planListing(tx, listingCardFixture+listingCardFixture)
 	if err != nil || again.Preview == plan.Preview || len(again.Items) != 0 || again.Duplicates != 1 {
 		t.Fatal("queue change missed")
+	}
+}
+
+func TestChartDirectoryRefresh(t *testing.T) {
+	db, err := openStore(":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = initQueue(db); err != nil {
+		t.Fatal(err)
+	}
+	if err = importFeed(db, []byte(`[{"code":"TEST-123","title":"TEST-123","height":1080}]`)); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	write := func(name, page string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(page), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.htm", "unavailable")
+	write("b.HTML", listingCardFixture)
+	if !errors.Is(importCharts(db, dir), errFeed) {
+		t.Fatal("missing partial failure")
+	}
+	write("a.htm", strings.ReplaceAll(listingCardFixture, "Sun &amp; Moon", "New title"))
+	if err = importCharts(db, dir); err != nil {
+		t.Fatal(err)
+	}
+	var count, height int
+	var title string
+	if err = db.QueryRow("SELECT count(*),title,height FROM candidates").Scan(&count, &title, &height); err != nil || count != 1 || !strings.Contains(title, "Sun & Moon") || height != 1080 {
+		t.Fatalf("merge %d %q %d %v", count, title, height, err)
+	}
+	if _, err = db.Exec("UPDATE candidates SET status='archived',title=code"); err != nil {
+		t.Fatal(err)
+	}
+	if err = importCharts(db, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.QueryRow("SELECT title FROM candidates").Scan(&title); err != nil || title != "TEST-123" {
+		t.Fatal("review changed")
 	}
 }
