@@ -244,6 +244,7 @@ func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
 	registerPaste(mux, db)
 	registerPreviewTaste(mux, db)
 	registerReviewActors(mux, db)
+	registerInterest(mux, db)
 	registerRatingRecheck(mux, db)
 	mux.HandleFunc("GET /api/v1/shortlist", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -353,13 +354,14 @@ func reviewLane(q queueItem, version *shortlistVersion, f candidateFeatures, fav
 }
 
 type shortlistEntry struct {
-	Lane       string            `json:"lane,omitempty"`
-	Summary    *reviewSummary    `json:"summary,omitempty"`
-	Version    *shortlistVersion `json:"version,omitempty"`
-	ID         int64             `json:"id"`
-	Score      float64           `json:"score"`
-	Why        []string          `json:"why"`
-	Suggestion string            `json:"suggestion"`
+	Interest   *candidateInterest `json:"interest,omitempty"`
+	Lane       string             `json:"lane,omitempty"`
+	Summary    *reviewSummary     `json:"summary,omitempty"`
+	Version    *shortlistVersion  `json:"version,omitempty"`
+	ID         int64              `json:"id"`
+	Score      float64            `json:"score"`
+	Why        []string           `json:"why"`
+	Suggestion string             `json:"suggestion"`
 }
 
 func candidateShortlist(db *sql.DB, items []item) ([]shortlistEntry, error) {
@@ -479,9 +481,24 @@ func rankedShortlist(db *sql.DB, items []item, favorites []string, private bool)
 		}
 		result = append(result, shortlistEntry{Lane: lanes[id], Summary: summaries[id], ID: id, Score: row.Score, Why: row.Why, Suggestion: tiers[id], Version: matches[id]})
 	}
+	if private {
+		interests, err := readInterests(db)
+		if err != nil {
+			return nil, err
+		}
+		applyCandidateInterests(result, interests)
+	}
 	priority := map[string]int{"approve": 2, "review": 1, "archive": 0}
 	sort.Slice(result, func(i, j int) bool {
 		a, b := result[i], result[j]
+		if a.Interest != nil && b.Interest != nil {
+			if (a.Interest.Choice == "skip") != (b.Interest.Choice == "skip") {
+				return b.Interest.Choice == "skip"
+			}
+			if a.Suggestion == b.Suggestion && (a.Interest.Choice == "want") != (b.Interest.Choice == "want") {
+				return a.Interest.Choice == "want"
+			}
+		}
 		if a.Suggestion != b.Suggestion {
 			return priority[a.Suggestion] > priority[b.Suggestion]
 		}

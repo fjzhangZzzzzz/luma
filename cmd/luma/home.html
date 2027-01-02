@@ -231,6 +231,10 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
  .card .rate svg{width:19px;height:19px}
  .art:after{display:none}
 }
+.interest{display:flex;gap:4px;flex-wrap:wrap;margin:5px 0}
+.interest button{min-width:0;padding:5px;font-size:13px;min-height:36px}
+.card .interest button{flex:auto;padding-inline:2px}
+.interest button[aria-pressed=true]{background:#006c91;color:white}
 </style>
 <header>
 <button class="brand" onclick="go('home')" aria-label="Luma 首页">Luma</button>
@@ -580,6 +584,30 @@ function shelf(root,label,list,key,custom){
  root.append(h,line)
 }
 let localCovers=false,discoveryHomeEpoch=0
+const interestHint='偏好会影响相似作品的排序，不会通过审核或创建任务。在审核页再次点击可撤销。'
+function interestButtons(x){
+ const group=el('div','interest')
+ group.title=interestHint
+ for(const [value,label] of [['want','想看'],['skip','没兴趣']]){
+  const selected=x.interest.choice===value
+  const button=btn(label,async()=>{
+   for(const b of group.children)b.disabled=true
+   try{
+    const response=await fetch('/api/v1/review/interest',{method:'POST',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({id:x.id,choice:selected?'':value,version:x.interest.version})})
+    if(response.status===409)alert('偏好已更新，请核对后重试。')
+    else if(response.status!==204)throw Error()
+   }catch{alert('无法确认偏好是否保存，请刷新核对。')}
+   finally{for(const b of group.children)b.disabled=false}
+   clearAdvice()
+   if($('candidates').open)await queueUpdate()
+   else if(privateLibrary&&$('discoveryHome'))await loadDiscoveryHome($('discoveryHome'))
+  })
+  button.setAttribute('aria-pressed',String(selected))
+  group.append(button)
+ }
+ return group
+}
 function discoveryCard(x){
  const c=el('div','card'),b=btn('',()=>openReview(x.id),'open')
  const s=x.summary,name=s.title||s.code
@@ -591,6 +619,7 @@ function discoveryCard(x){
  c.append(b)
  const hint=x.why[0]||s.actors?.slice(0,2).join('、')||s.genres?.slice(0,2).join('、')
  if(hint)c.append(el('span','why',hint))
+ if(x.interest)c.append(interestButtons(x))
  return c
 }
 async function loadDiscoveryHome(root){
@@ -599,7 +628,8 @@ async function loadDiscoveryHome(root){
  if(!root.isConnected||ticket!==discoveryHomeEpoch||!privateLibrary)return
  root.querySelectorAll('.shelf').forEach(line=>rowObserver.unobserve(line))
  root.replaceChildren()
- const pending=Array.from(rows?.values()||[]).filter(x=>x.summary?.code)
+ const pending=Array.from(rows?.values()||[]).filter(x=>x.summary?.code&&x.interest?.choice!=='skip')
+ if(pending.some(x=>x.interest))root.append(el('p','muted',interestHint))
  if(pending.length){shelf(root,'候选推荐',pending,null,discoveryCard);return}
  const h=el('div','heading')
  h.append(el('h2','',rows?'发现新作品':'候选暂时不可用'),btn('打开候选审核',()=>openReview()))
@@ -1535,6 +1565,7 @@ async function queueUpdate(change,focusId){
   if(!available)$('matchedOnly').checked=false
   const order=advice.size?'模型优先 · 其余按本地顺序':local?'本地排序':'本地排序不可用 · 仍可手动审核'
   note.textContent=pending.length+' 部待审核'+(available?'（其中 '+matched+' 部有匹配版本）':'')+' · 共 '+rows.length+' 部 · '+order+(stagingOffline?' · 暂存目录不可用，请稍后刷新':'')
+  if(pending.some(x=>local?.get(x.id)?.interest))note.textContent+='。'+interestHint
   const rank=x=>x.status!=='pending'?Infinity:advice.get(x.id)?.index??(advice.size+(local?.get(x.id)?.index??rows.length))
   rows.sort((a,b)=>rank(a)-rank(b))
   for(const x of rows){
@@ -1611,6 +1642,7 @@ async function queueUpdate(change,focusId){
     })
     row.append(send)
    }
+   if(x.status==='pending'&&local?.get(x.id)?.interest)row.append(interestButtons(local.get(x.id)))
    if(!sent.has(x.id))for(const action of x.status==='pending'?['approve','archive']:['undo']){
     row.append(btn({approve:'选入库',archive:'选归档',undo:'撤销'}[action],()=>queueUpdate({action,id:x.id}),''))
    }
