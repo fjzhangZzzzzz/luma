@@ -263,3 +263,26 @@ func TestPrivatePosterRequiresMatchingImport(t *testing.T) {
 	}
 	get(true, "same-origin", 404)
 }
+
+func TestPublisherCoverScope(t *testing.T) {
+	const link = "https://cdn.up-timely.com/image/2/content/12345/abcdefgh123.jpg"
+	for _, src := range []string{link, "https://example.invalid/image/2/content/12345/abcdefgh123.jpg", link + "?track=1"} {
+		art := map[string]string{}
+		_, err := parseListingArt([]byte(`<div class="c-card"><a href="https://attackers.net/works/detail/test123"><img data-src="`+src+`"/></a></div>`), publisherReleases, art)
+		if err != nil || (art["TEST-123"] == link) != (src == link) {
+			t.Fatal("封面来源校验失败", err)
+		}
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	var data bytes.Buffer
+	if jpeg.Encode(&data, image.NewRGBA(image.Rect(0, 0, 4, 6)), nil) != nil {
+		t.Fatal("测试图片")
+	}
+	if savePublisherJPEG(root, "TEST-123", data.Bytes()) != nil || savePublisherJPEG(root, "TEST-123", data.Bytes()) == nil || savePublisherJPEG(root, "../bad", data.Bytes()) == nil || savePublisherJPEG(root, "TEST-234", []byte("bad")) == nil {
+		t.Fatal("封面发布校验失败")
+	}
+}

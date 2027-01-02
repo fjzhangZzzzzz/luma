@@ -441,6 +441,7 @@ func main() {
 	ffmpeg := flag.String("ffmpeg", "", "absolute path to a trusted ffmpeg for optional web compatibility playback")
 	catalogRoot := flag.String("catalog", "", "STRM or private OpenList metadata and artwork directory")
 	coverURL := flag.String("candidate-cover-url", "", "optional trusted JPEG base URL for pending candidate codes")
+	publisherCovers := flag.Bool("publisher-covers", false, "从公开发行页低频补齐本机私有封面")
 	covers := flag.String("candidate-covers", "", "private local review JPEG directory")
 	charts := flag.String("listing-dir", "", "trusted folder of saved public HTML charts")
 	feeds := flag.String("feeds", "", "private candidate JSON directory imported at startup")
@@ -843,6 +844,10 @@ func main() {
 	if *privateLibrary && privateImportDetails(db, items, *endpoint, *model, coverRoot) != nil {
 		log.Fatal("Cannot load private import details")
 	}
+	if *publisherCovers && (!*privateLibrary || coverRoot == nil || len(listing) == 0) {
+		log.Fatal("发行页封面需要私有库、封面目录和发行页")
+	}
+	var artwork publisherArtwork
 	var discovery *discoveryMonitor
 	if *charts != "" || *candidateNFO != "" || len(listing) != 0 || len(xmlFeed) != 0 || len(feedURL) != 0 || *versionsURL != "" || *feeds != "" || *versions != "" {
 		var nextHints time.Time
@@ -896,9 +901,16 @@ func main() {
 					}
 				}
 			}
+			var art map[string]string
+			if *publisherCovers {
+				art = map[string]string{}
+			}
 			failed = append(failed, listing.refresh("listing", func(endpoint string) error {
-				return discoverListingDetails(context.Background(), db, endpoint, publisherQuota(listing, endpoint, *publisherLimit), collect)
+				return discoverListingDetails(context.Background(), db, endpoint, publisherQuota(listing, endpoint, *publisherLimit), collect, art)
 			})...)
+			if len(art) > 0 {
+				artwork.start(db, coverRoot, art)
+			}
 			if len(codes) > 0 {
 				nextHints = time.Now().Add(12 * time.Hour)
 
@@ -917,7 +929,7 @@ func main() {
 		}}
 		if len(listing) == 1 && isPublisher(listing[0]) {
 			discovery.retryListing = func() error {
-				return discoverListingDetails(context.Background(), db, listing[0], *publisherLimit, nil)
+				return discoverListingDetails(context.Background(), db, listing[0], *publisherLimit, nil, nil)
 			}
 		}
 		discovery.poll(false, false)
