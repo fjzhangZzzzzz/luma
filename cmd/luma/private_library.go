@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"errors"
+	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -75,4 +76,28 @@ func privateLibraryUI(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// Private sessions have a separate password, cookie name and session table.
+// No plaintext fallback or second listener is created.
+func privateWeb(next http.Handler, addr, password string) (http.Handler, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || host != "127.0.0.1" {
+		return nil, errPrivateScope
+	}
+	h, err := authenticatedWeb(privateLibraryUI(next), addr, password)
+	if err != nil {
+		return nil, err
+	}
+	a := h.(*webAccess)
+	a.private = true
+	a.cookie = "__Host-luma-private-" + port
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peer, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil || !net.ParseIP(peer).IsLoopback() {
+			w.WriteHeader(403)
+			return
+		}
+		a.ServeHTTP(w, r)
+	}), nil
 }

@@ -377,6 +377,8 @@ type streamWriter struct {
 	ctx context.Context
 }
 
+func (w streamWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func (w streamWriter) Write(b []byte) (int, error) {
 	if err := w.ctx.Err(); err != nil {
 		return 0, err

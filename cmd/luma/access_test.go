@@ -151,3 +151,68 @@ func TestWebAccessBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateSessionRevocation(t *testing.T) {
+	const host = "127.0.0.1:19333"
+	const origin = "https://" + host
+	started := make(chan struct{})
+	stopped := make(chan bool, 1)
+	h, err := privateWeb(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/queue" {
+			w.WriteHeader(200)
+			return
+		}
+		close(started)
+		<-r.Context().Done()
+		_, err := w.Write([]byte("after logout"))
+		stopped <- err != nil
+	}), host, testWebPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, path string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, origin+path, strings.NewReader(url.Values{"password": {testWebPassword}}.Encode()))
+		r.RemoteAddr = "127.0.0.1:50001"
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if request("GET", "/api/v1/queue", nil).Code != 401 {
+		t.Fatal("unauthenticated review")
+	}
+	login := request("POST", "/login", nil)
+	if login.Code != 303 || len(login.Result().Cookies()) != 1 {
+		t.Fatal("login failed")
+	}
+	cookie := login.Result().Cookies()[0]
+	if cookie.Name == webSessionCookie || !cookie.Secure || !cookie.HttpOnly {
+		t.Fatal("session scope")
+	}
+	other := *cookie
+	other.Name = webSessionCookie
+	if request("GET", "/api/v1/queue", &other).Code != 401 || request("GET", "/api/v1/queue", cookie).Code != 200 {
+		t.Fatal("cookie isolation")
+	}
+	go request("GET", "/api/v1/media/fixture", cookie)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("stream not started")
+	}
+	if request("POST", "/logout", cookie).Code != 303 || request("GET", "/api/v1/queue", cookie).Code != 401 {
+		t.Fatal("session still valid")
+	}
+	select {
+	case rejected := <-stopped:
+		if !rejected {
+			t.Fatal("stream continued")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("stream not canceled")
+	}
+}

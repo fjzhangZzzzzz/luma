@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -23,13 +24,28 @@ const loginPage = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta
 <title>登录 Luma</title><style>body{background:#101114;color:#eee;font:16px system-ui;display:grid;place-items:center;min-height:90vh}form{max-width:20rem;width:85%}input,button{font:inherit;display:block;width:100%;padding:.8rem;border:0;border-radius:.4rem;box-sizing:border-box;margin:.6rem 0 1.2rem}input{color:white;background:#282b30}button{background:#00a4dc;color:white;cursor:pointer}</style>
 <form method="post" action="/login"><h1>Luma</h1><label>访问密码<input type="password" name="password" autocomplete="current-password" required maxlength="512"></label><button>登录</button></form></html>`
 
+type webGrant struct {
+	expires time.Time
+	ctx     context.Context
+	cancel  context.CancelFunc
+}
+
+func (a *webAccess) revoke(key [32]byte) {
+	if grant, ok := a.sessions[key]; ok {
+		grant.cancel()
+		delete(a.sessions, key)
+	}
+}
+
 type webAccess struct {
+	private  bool
+	cookie   string
 	next     http.Handler
 	host     string
 	secret   [32]byte
 	now      func() time.Time
 	mu       sync.Mutex
-	sessions map[[32]byte]time.Time
+	sessions map[[32]byte]webGrant
 	failures []loginFailure
 }
 type loginFailure struct {
@@ -82,11 +98,11 @@ func authenticatedWeb(next http.Handler, host, secret string) (http.Handler, err
 	if len(distinct) < 12 {
 		return nil, invalid
 	}
-	return &webAccess{next: next, host: host, secret: sha256.Sum256([]byte(secret)), now: time.Now, sessions: make(map[[32]byte]time.Time)}, nil
+	return &webAccess{cookie: webSessionCookie, next: next, host: host, secret: sha256.Sum256([]byte(secret)), now: time.Now, sessions: make(map[[32]byte]webGrant)}, nil
 }
 
-func sessionCookie(token string, expires time.Time, maxAge int) *http.Cookie {
-	return &http.Cookie{Name: webSessionCookie, Value: token, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: expires, MaxAge: maxAge}
+func (a *webAccess) sessionCookie(token string, expires time.Time, maxAge int) *http.Cookie {
+	return &http.Cookie{Name: a.cookie, Value: token, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: expires, MaxAge: maxAge}
 }
 
 func (a *webAccess) login(w http.ResponseWriter, r *http.Request) {
@@ -131,27 +147,28 @@ func (a *webAccess) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "密码不正确，请返回重试。", 401)
 		return
 	}
-	if c, e := r.Cookie(webSessionCookie); e == nil {
-		delete(a.sessions, sha256.Sum256([]byte(c.Value)))
+	if c, e := r.Cookie(a.cookie); e == nil {
+		a.revoke(sha256.Sum256([]byte(c.Value)))
 	}
 	expires := now.Add(webSessionTTL)
 	var oldest [32]byte
 	var earliest time.Time
 	for k, v := range a.sessions {
-		if !now.Before(v) {
-			delete(a.sessions, k)
+		if !now.Before(v.expires) {
+			a.revoke(k)
 			continue
 		}
-		if earliest.IsZero() || v.Before(earliest) {
-			oldest, earliest = k, v
+		if earliest.IsZero() || v.expires.Before(earliest) {
+			oldest, earliest = k, v.expires
 		}
 	}
 	if len(a.sessions) >= 32 {
-		delete(a.sessions, oldest)
+		a.revoke(oldest)
 	}
 	token := rand.Text()
-	a.sessions[sha256.Sum256([]byte(token))] = expires
-	http.SetCookie(w, sessionCookie(token, expires, int(webSessionTTL.Seconds())))
+	ctx, cancel := context.WithTimeout(context.Background(), webSessionTTL)
+	a.sessions[sha256.Sum256([]byte(token))] = webGrant{expires, ctx, cancel}
+	http.SetCookie(w, a.sessionCookie(token, expires, int(webSessionTTL.Seconds())))
 	w.Header().Set("Location", "/")
 	w.WriteHeader(303)
 }
@@ -201,24 +218,26 @@ func (a *webAccess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.login(w, r)
 		return
 	}
-	cookies := r.CookiesNamed(webSessionCookie)
+	cookies := r.CookiesNamed(a.cookie)
 	logout := r.URL.Path == "/logout"
 	if logout && r.Method != "POST" {
 		w.WriteHeader(405)
 		return
 	}
+	var grant webGrant
 	valid := false
 	if len(cookies) == 1 {
 		key := sha256.Sum256([]byte(cookies[0].Value))
 		a.mu.Lock()
-		valid = a.now().Before(a.sessions[key])
+		grant = a.sessions[key]
+		valid = a.now().Before(grant.expires) && grant.ctx != nil && grant.ctx.Err() == nil
 		if !valid || logout {
-			delete(a.sessions, key)
+			a.revoke(key)
 		}
 		a.mu.Unlock()
 	}
 	if logout {
-		http.SetCookie(w, sessionCookie("", time.Unix(1, 0), -1))
+		http.SetCookie(w, a.sessionCookie("", time.Unix(1, 0), -1))
 		w.Header().Set("Location", "/login")
 		w.WriteHeader(303)
 		return
@@ -232,11 +251,19 @@ func (a *webAccess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
-	if !familyWebRoute(r.Method, r.URL.Path) {
+	if !a.private && !familyWebRoute(r.Method, r.URL.Path) {
 		w.WriteHeader(403)
 		return
 	}
-	req := r.Clone(r.Context())
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(grant.ctx, cancel)
+	defer stop()
+	if grant.ctx.Err() != nil {
+		w.WriteHeader(401)
+		return
+	}
+	req := r.Clone(ctx)
 	req.Host = "127.0.0.1:18096"
 	req.URL.Host, req.URL.Scheme = "", ""
 	req.RequestURI = req.URL.RequestURI()
@@ -246,5 +273,5 @@ func (a *webAccess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(origin) == 1 {
 		req.Header.Set("Origin", "http://127.0.0.1:18096")
 	}
-	a.next.ServeHTTP(w, req)
+	a.next.ServeHTTP(streamWriter{w, ctx}, req)
 }

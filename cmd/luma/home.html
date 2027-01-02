@@ -1781,7 +1781,15 @@ async function load(){
   $('privacy').textContent='本机私有库 · 仅在可信的单用户电脑上使用'
   $('all').textContent='私有库'
  }
- $('inbox').hidden=location.protocol==='https:'
+ $('inbox').hidden=location.protocol==='https:'&&!privateLibrary
+ if(location.protocol==='https:'){
+  if('BroadcastChannel' in window){
+   const sessions=new BroadcastChannel('luma-session')
+   sessions.onmessage=e=>{if(e.data==='logout')location.replace('/login')}
+   $('signout').addEventListener('submit',()=>sessions.postMessage('logout'))
+  }
+  window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
+ }
  $('signout').hidden=location.protocol!=='https:'
  items=rows;render();refreshRanking()
  if(history.state?.reopenCandidates){
