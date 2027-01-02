@@ -64,8 +64,9 @@ dialog{max-width:min(90vw,450px);background:#202329;color:white;border:0;border-
 #candidate small{color:#bcc5d3}
 #candidateRatings{grid-column:1/-1;border:0;padding:0;margin:0;min-width:0}
 #candidateRatings legend{font-size:.9em;color:#bcc5d3;padding:0}
-.ratingFields{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1.1fr);gap:7px;margin-top:7px}
-.ratingFields input{padding:9px}
+.ratingFields{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 6em minmax(0,1.1fr);gap:7px;margin-top:7px}
+.ratingFields input,.ratingFields select{padding:9px;min-width:0}
+@media(max-width:640px){.ratingFields{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .candidateDetails{margin:10px 0 12px;border-radius:8px;background:#191b20;padding:10px 14px}
 #candidates .coverToggle{float:right;margin:0 0 10px 14px;width:clamp(90px,25%,160px);padding:0;background:#111;border-radius:8px;overflow:hidden;cursor:zoom-in}
 #candidates .coverToggle img{display:block;width:100%;max-height:185px;object-fit:contain}
@@ -294,15 +295,17 @@ h1{font-size:clamp(25px,2.1vw,40px);letter-spacing:.005em;line-height:1.2;font-w
 <input name="genres" placeholder="题材（可选）" aria-label="题材">
 <small>演员和题材可用逗号或顿号分隔，每类最多 32 项。</small>
 <textarea name="plot" rows="2" placeholder="剧情简介（可选，可在候选资料中单独确认翻译）" aria-label="剧情简介"></textarea>
-<fieldset id="candidateRatings"><legend>来源评分（可选，满分 10 分，评价人数未知可留空）</legend>
+<fieldset id="candidateRatings"><legend>来源评分（统一换算为十分制，评价人数未知可留空）</legend>
 <div class="ratingFields">
 <input name="ratingSource1" placeholder="来源 1" aria-label="评分来源 1">
 <input name="ratingScore1" type="number" inputmode="decimal" min="0" max="10" step="any" placeholder="分数" aria-label="分数 1">
+<select name="ratingMax1" aria-label="评分满分 1"><option value="10">十分制</option><option value="5">五分制</option></select>
 <input name="ratingVotes1" type="number" inputmode="numeric" min="0" max="2147483647" step="1" placeholder="人数" aria-label="评价人数 1">
 </div>
 <div class="ratingFields">
 <input name="ratingSource2" placeholder="来源 2" aria-label="评分来源 2">
 <input name="ratingScore2" type="number" inputmode="decimal" min="0" max="10" step="any" placeholder="分数" aria-label="分数 2">
+<select name="ratingMax2" aria-label="评分满分 2"><option value="10">十分制</option><option value="5">五分制</option></select>
 <input name="ratingVotes2" type="number" inputmode="numeric" min="0" max="2147483647" step="1" placeholder="人数" aria-label="评价人数 2">
 </div></fieldset>
 <p><label><input type="checkbox" name="classic">经典</label>
@@ -1728,10 +1731,11 @@ $('candidate').onsubmit=e=>{
   if(ratings.some(r=>r.source.toLowerCase()===source.toLowerCase())){
    $('queueNote').textContent='两个评分来源不能相同。';return
   }
-  if(!score||!Number.isFinite(Number(score))||Number(score)<0||Number(score)>10){
-   $('queueNote').textContent='请填写第 '+i+' 组评分，范围为 0 至 10 分。';return
+  const max=Number(f.get('ratingMax'+i))
+  if(!score||!Number.isFinite(Number(score))||Number(score)<0||Number(score)>max){
+   $('queueNote').textContent='请填写第 '+i+' 组评分，范围为 0 至 '+max+' 分。';return
   }
-  const rating={source,score:Number(score)}
+  const rating={source,score:Number(score),max}
   if(votes){
    if(!Number.isInteger(Number(votes))||Number(votes)<0||Number(votes)>2147483647){
     $('queueNote').textContent='评价人数必须是 0 至 2147483647 的整数，未知请留空。';return
