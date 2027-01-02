@@ -2252,6 +2252,8 @@ function downloadButton(id,plan,file,mode){
    status=response.status
   }catch{}finally{downloading.delete(id)}
   const message=status===204?(offline?'已提交至 115，请到 115 查看下载进度。':'已下载并校验，文件已暂存。'):
+   offline&&status===429?'本库当日额度不足或仍有交付待核，未提交。请核对已有任务。':
+   offline&&status===422?'缺少准确文件大小，未提交。':
    status===409?'计划、来源或目标状态有冲突，请刷新核对。':
    offline?'提交结果未确认，请到 115 核对，勿重复提交。':
    status===502?'下载或校验失败，请手动核对暂存文件和记录，勿重复下载。':

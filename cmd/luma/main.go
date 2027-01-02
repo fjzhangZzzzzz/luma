@@ -472,6 +472,9 @@ func main() {
 	mobileKey := flag.String("device-key", "", "device TLS server private key")
 	offlinePreview := flag.String("offline-preview", "", "read a versioned offline manifest without registering a receiver")
 	offlineFile := flag.String("offline-manifest", "", "private allowlist for explicitly confirmed OpenList 115 Open tasks")
+	dailyTasks := flag.Int64("offline-daily-tasks", 0, "本库每天最多提交的 115 任务数")
+	dailyBytes := flag.Int64("offline-daily-bytes", 0, "本库每天最多提交的 115 视频声明字节数")
+	parallel := flag.Int64("offline-parallel", 0, "本库最多同时等待交付核对的 115 任务数")
 	offlineLimit := flag.Int64("offline-max-tasks", 0, "maximum entries in the offline allowlist")
 	receiverFile := flag.String("receiver-manifest", "", "private allowlist of verified downloads for loopback review")
 	receiverBudget := flag.Int64("receiver-max-bytes", 0, "total allowed bytes across the receiver manifest")
@@ -596,7 +599,11 @@ func main() {
 			log.Fatal("Invalid verified download manifest or budget")
 		}
 	}
-	if *offlineFile != "" || *offlineLimit != 0 {
+	budget := offlineBudget{*dailyTasks, *dailyBytes, *parallel}
+	if !budget.valid() {
+		log.Fatal("115 实际额度需同时设置正数任务数、总字节和并发数")
+	}
+	if *offlineFile != "" || *offlineLimit != 0 || budget.tasks != 0 {
 		if previews == nil || previews.root != nil || downloads != nil || *dispatchURL != "" {
 			log.Fatal("Offline tasks require dedicated OpenList staging without another receiver")
 		}
@@ -605,6 +612,7 @@ func main() {
 		if err != nil {
 			log.Fatal("Invalid offline allowlist, credentials or task budget")
 		}
+		downloads.budget = budget
 	}
 	relinking := *relinkList || *relinkFrom != "" || *relinkTo != "" || *relinkApply
 	if relinking {

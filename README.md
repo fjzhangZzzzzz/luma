@@ -255,7 +255,11 @@ Web 和已配对 Android 客户端请求 `GET /api/v1/recommendations`。排名�
 
 此可选集成面向 OpenList v4.2.10 离线下载 API，默认关闭。仅获取有权取得的媒体。先在操作员管理的 OpenList 实例启用 115 Open 工具。在 115 Open 驱动上使用独立于媒体库的专用单层暂存目录。按下文配置只读暂存。另为可在同一目录写入和添加离线任务的账户提供权限受限的独立 `LUMA_OFFLINE_TOKEN`。两个账户必须将配置路径解析到同一存储。切勿使用全局管理员令牌。
 
-传入 `-offline-manifest /private/offline.json -offline-max-tasks 5` 可在本次启动清单中允许最多五项。此限制只计算条目数，不限制字节数或服务商费用。使用如下私有 JSON 数组，将占位符换成获准来源的 40 位小写十六进制 BitTorrent v1 信息哈希。
+传入 `-offline-manifest /private/offline.json -offline-max-tasks 5` 可在本次启动清单中允许最多五项。此限制只计算清单条目数。需要限制实际提交时，同时设置 `-offline-daily-tasks`、`-offline-daily-bytes` 和 `-offline-parallel` 三个正整数。三者全部为零时保留原有的逐项确认模式。实际限制与首页预演额度独立，均不启用自动下载。
+
+按本库数据库及服务器本地自然日计算。任务按首次预留时间计入当天，重启或换清单不清零。声明大小未知时不提交。当天有未确认大小的历史任务或结果不明的请求时暂停新增。任务在交付审核作出决定之前持续占用并发名额，包括跨日和服务端报错的情况。字节上限针对声明的单视频大小，无法限制提供方整包流量和费用。
+
+使用如下私有 JSON 数组，将占位符换成获准来源的 40 位小写十六进制 BitTorrent v1 信息哈希。
 
     [{"sourceId":"source_1","target":"DEMO-123.mkv","infoHash":"<authorized info hash>","deliveredName":"Original.mkv"}]
 
