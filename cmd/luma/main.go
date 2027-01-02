@@ -870,7 +870,6 @@ func main() {
 		if coverRoot != nil || *coverURL != "" {
 			handler = candidateCovers(db, coverRoot, *coverURL, handler)
 		}
-		handler = localInsights(handler)
 		if previews != nil {
 			local := http.NewServeMux()
 			registerDispatchHistory(local, db, *dispatchURL != "", previews)
@@ -886,6 +885,7 @@ func main() {
 				handler = downloads.wrap(handler, db)
 			}
 		}
+		handler = localInsights(handler)
 		if *localRescan {
 			handler = localRefresh(handler, refresh)
 			if *importLimit > 0 {
