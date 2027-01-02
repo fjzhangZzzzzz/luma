@@ -112,7 +112,7 @@ func (s *previewSource) checkedSnapshot(ctx context.Context, db *sql.DB, candida
 		}
 		var total int64
 		valid := true
-		children, err := remoteEntries(ctx, s.base, s.dir+"/"+folder, s.token, nil, true, seen, func(child string, size int64, dir bool) {
+		children, err := remoteEntries(ctx, s.base, s.dir+"/"+folder, s.token, nil, true, false, seen, func(child string, size int64, dir bool) {
 			if dir || !validRemoteSegment(child) || size < 0 || size > (1<<53-1)-total {
 				valid = false
 				return
