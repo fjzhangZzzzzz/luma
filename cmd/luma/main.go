@@ -925,7 +925,7 @@ func main() {
 				var top string
 				if *weekly != "" {
 					var e error
-					top, e = refreshWeekly(context.Background(), db, *weekly)
+					top, e = refreshWeekly(context.Background(), db, *weekly, *busModule != "")
 					if e != nil {
 						failed = append(failed, discoveryFailure("javdb", e))
 					}
@@ -1161,6 +1161,9 @@ func main() {
 		}
 		if discovery != nil {
 			handler = discovery.wrap(handler)
+		}
+		if *weekly != "" && *busModule != "" {
+			handler = weeklyVersions(handler, db, *busModule, *publicHints)
 		}
 		handler = localInsights(handler)
 		if *localRescan {

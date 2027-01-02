@@ -11,7 +11,7 @@ import (
 )
 
 // 复用 javdbapi 的匿名摘要输出，固定一页，不请求评论、详情或会话。
-func refreshWeekly(parent context.Context, db *sql.DB, bin string) (string, error) {
+func refreshWeekly(parent context.Context, db *sql.DB, bin string, lookup bool) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "ranking", "--period", "weekly", "--type", "censored", "--max-pages", "1", "--output", "console", "--summary-only")
@@ -20,9 +20,10 @@ func refreshWeekly(parent context.Context, db *sql.DB, bin string) (string, erro
 	if e != nil {
 		return "", discoveryIssue("unavailable")
 	}
-	return importWeekly(db, data)
+	return saveWeekly(db, data, lookup)
 }
-func importWeekly(db *sql.DB, data []byte) (string, error) {
+func importWeekly(db *sql.DB, data []byte) (string, error) { return saveWeekly(db, data, false) }
+func saveWeekly(db *sql.DB, data []byte, lookup bool) (string, error) {
 	if len(data) > 2<<20 {
 		return "", errCandidate
 	}
@@ -69,6 +70,23 @@ func importWeekly(db *sql.DB, data []byte) (string, error) {
 	raw, e := json.Marshal(items)
 	if e != nil || initQueue(db) != nil || importFeed(db, raw) != nil {
 		return "", errCandidate
+	}
+	tx, e := db.Begin()
+	if e != nil {
+		return "", e
+	}
+	defer tx.Rollback()
+	if _, e = tx.Exec("CREATE TEMP TABLE IF NOT EXISTS weekly_public(code TEXT PRIMARY KEY,score REAL,votes INTEGER,lookup INTEGER,checked INTEGER);DELETE FROM temp.weekly_public"); e != nil {
+		return "", e
+	}
+	for _, item := range items {
+		r := item.Ratings[0]
+		if _, e = tx.Exec("INSERT INTO temp.weekly_public VALUES(?,?,?,?,unixepoch())", item.Code, r.Score, *r.Votes, lookup); e != nil {
+			return "", e
+		}
+	}
+	if e = tx.Commit(); e != nil {
+		return "", e
 	}
 	return best, nil
 }

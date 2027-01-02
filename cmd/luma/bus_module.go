@@ -14,7 +14,7 @@ import (
 // 上游模块只从公开列表选择作品，进程不接收用户偏好、片库编号或访问令牌。
 const busModuleRunner = `
 import {getMoviesByPage,getMovieDetail,getMovieMagnets} from './javbus-parser.js'
-const {movies}=await getMoviesByPage({})
+const {movies}=process.env.LUMA_DETAIL_ONLY?{movies:[]}:await getMoviesByPage({})
 const list=movies.slice(0,40).map(({id,title})=>({id,title}))
 const id=process.env.LUMA_PUBLIC_PICK||list.find(m=>/^[A-Z]{2,12}-[0-9]{3,5}$/.test(m.id))?.id
 let title='',rows=[]
@@ -31,17 +31,36 @@ process.stdout.write(JSON.stringify({list,id,title,rows}))
 `
 
 func refreshBusModule(ctx context.Context, db *sql.DB, module, top string, check bool) error {
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	return runBusModule(ctx, db, module, top, check, false)
+}
+func runBusModule(ctx context.Context, db *sql.DB, module, top string, check, only bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "--input-type=module", "-e", busModuleRunner)
 	cmd.Dir = filepath.Dir(module)
 	cmd.Env = publicCommandEnv()
+	if only {
+		if !publicCode.MatchString(top) {
+			return errCandidate
+		}
+		cmd.Env = append(cmd.Env, "LUMA_DETAIL_ONLY=1")
+	}
 	if publicCode.MatchString(top) {
 		cmd.Env = append(cmd.Env, "LUMA_PUBLIC_PICK="+top)
 	}
 	data, e := cmd.Output()
 	if e != nil {
 		return discoveryIssue("unavailable")
+	}
+	if only {
+		var batch struct {
+			ID, Title string
+			Rows      []busRow
+		}
+		if len(data) > 2<<20 || json.Unmarshal(data, &batch) != nil || batch.ID != top || len(batch.Rows) > 100 {
+			return errCandidate
+		}
+		return applyBusDetail(ctx, db, batch.ID, batch.Title, batch.Rows, check)
 	}
 	return applyPublicBatch(ctx, db, data, top, check)
 }
@@ -92,15 +111,21 @@ func applyPublicBatch(ctx context.Context, db *sql.DB, data []byte, top string, 
 	if e != nil || initQueue(db) != nil || importFeed(db, feed) != nil {
 		return errCandidate
 	}
-	detail, ok := syndicationCandidate(batch.Title, candidateFeatures{})
-	if (!seen[batch.ID] && (top == "" || batch.ID != top)) || !ok || detail.Code != batch.ID || len(batch.Rows) == 0 {
+	if !seen[batch.ID] && (top == "" || batch.ID != top) {
+		return errCandidate
+	}
+	return applyBusDetail(ctx, db, batch.ID, batch.Title, batch.Rows, check)
+}
+func applyBusDetail(ctx context.Context, db *sql.DB, id, title string, rows []busRow, check bool) error {
+	detail, ok := syndicationCandidate(title, candidateFeatures{})
+	if !ok || detail.Code != id || len(rows) == 0 {
 		return discoveryIssue("versions")
 	}
-	if e := busHints(db, batch.ID, batch.Rows); e != nil {
+	if e := busHints(db, id, rows); e != nil {
 		return e
 	}
 	if check {
-		return crossCheckBus(ctx, db, batch.ID, batch.Rows)
+		return crossCheckBus(ctx, db, id, rows)
 	}
 	return nil
 }
