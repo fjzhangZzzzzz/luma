@@ -433,6 +433,7 @@ func main() {
 	catalogRoot := flag.String("catalog", "", "private STRM metadata and artwork directory")
 	coverURL := flag.String("candidate-cover-url", "", "optional trusted JPEG base URL for pending candidate codes")
 	covers := flag.String("candidate-covers", "", "private local review JPEG directory")
+	charts := flag.String("listing-dir", "", "trusted folder of saved public HTML charts")
 	feeds := flag.String("feeds", "", "private candidate JSON directory imported at startup")
 	versionsURL := flag.String("versions-url", "", "trusted JSON version inventory subscription; alternative to -versions")
 	versions := flag.String("versions", "", "local version inventory for preview only")
@@ -603,7 +604,7 @@ func main() {
 	if *xmlFeed != "" && !validDiscoveryURL(*xmlFeed) {
 		log.Fatal("Invalid RSS or Atom subscription")
 	}
-	if *every != 0 && ((*candidateNFO == "" && *listing == "" && *xmlFeed == "" && *feedURL == "" && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
+	if *every != 0 && ((*charts == "" && *candidateNFO == "" && *listing == "" && *xmlFeed == "" && *feedURL == "" && *versionsURL == "" && *feeds == "" && *versions == "") || *every < 15*time.Minute || *indexOnly) {
 		log.Fatal("Invalid subscription interval")
 	}
 	if *homeTranslations < 0 || *homeTranslations > 12 || (*homeTranslations > 0 && (!*privateLibrary || !*homeAdvisor || *advisorURL == "" || *candidateLimit == 0)) {
@@ -768,7 +769,7 @@ func main() {
 		log.Fatal("Cannot load private import details")
 	}
 	var discovery *discoveryMonitor
-	if *candidateNFO != "" || *listing != "" || *xmlFeed != "" || *feedURL != "" || *versionsURL != "" || *feeds != "" || *versions != "" {
+	if *charts != "" || *candidateNFO != "" || *listing != "" || *xmlFeed != "" || *feedURL != "" || *versionsURL != "" || *feeds != "" || *versions != "" {
 		discovery = &discoveryMonitor{interval: *every, run: func(reload bool) []string {
 			failed := []string{}
 			if reload && *versions != "" && refreshLocalVersions(db, *versions) != nil {
@@ -784,6 +785,9 @@ func main() {
 			}
 			if err := discover(context.Background(), db, *feedURL, rules...); err != nil {
 				failed = append(failed, discoveryFailure("feed", err))
+			}
+			if *charts != "" && importCharts(db, *charts) != nil {
+				failed = append(failed, "localCharts")
 			}
 			if err := discoverListing(context.Background(), db, *listing); err != nil {
 				failed = append(failed, discoveryFailure("listing", err))
