@@ -434,7 +434,7 @@ func main() {
 	strmRoot := flag.String("strm-root", "", "root containing only Movies and TV mounts")
 	strmPrefix := flag.String("strm-prefix", "", "trusted /d/ path ending in / before Movies and TV")
 	ffmpeg := flag.String("ffmpeg", "", "absolute path to a trusted ffmpeg for optional web compatibility playback")
-	catalogRoot := flag.String("catalog", "", "private STRM metadata and artwork directory")
+	catalogRoot := flag.String("catalog", "", "STRM or private OpenList metadata and artwork directory")
 	coverURL := flag.String("candidate-cover-url", "", "optional trusted JPEG base URL for pending candidate codes")
 	covers := flag.String("candidate-covers", "", "private local review JPEG directory")
 	charts := flag.String("listing-dir", "", "trusted folder of saved public HTML charts")
@@ -739,7 +739,10 @@ func main() {
 		flag.Usage()
 		return
 	}
-	if *catalogRoot != "" && (*strmRoot == "" || enrichCatalog(items, *catalogRoot) != nil) {
+	if privateSource != nil && privateCloudCatalog(items, *catalogRoot) != nil {
+		log.Fatal("Invalid private cloud catalog")
+	}
+	if *catalogRoot != "" && privateSource == nil && (*strmRoot == "" || enrichCatalog(items, *catalogRoot) != nil) {
 		log.Fatal("Invalid private STRM catalog")
 	}
 	if *dbPath == "" {
@@ -877,6 +880,9 @@ func main() {
 				next, err = scanMounted(*strmRoot, *strmOrigin, *strmPrefix, *catalogRoot)
 			}
 			if err != nil || len(next) == 0 {
+				return false
+			}
+			if privateSource != nil && privateCloudCatalog(next, *catalogRoot) != nil {
 				return false
 			}
 			if translateCatalog(context.Background(), db, next, *endpoint, *model, "", 0) != nil {

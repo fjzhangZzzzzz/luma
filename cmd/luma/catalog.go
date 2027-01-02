@@ -16,6 +16,7 @@ var catalogID = regexp.MustCompile("^[0-9a-f]{64}$")
 var invalidCatalog = errors.New("invalid offline catalog")
 
 type catalogRow struct {
+	Ratings         candidateRatings
 	MovieKeys       map[string]string
 	Series          string
 	Season, Episode int
@@ -28,6 +29,20 @@ type catalogRow struct {
 }
 
 func enrichCatalog(items []item, root string) error {
+	return applyCatalog(items, root, false)
+}
+
+func privateCloudCatalog(items []item, root string) error {
+	if root == "" {
+		return nil
+	}
+	if reserved, err := privatePath(root); err != nil || !reserved {
+		return invalidCatalog
+	}
+	return applyCatalog(items, root, true)
+}
+
+func applyCatalog(items []item, root string, private bool) error {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return invalidCatalog
@@ -50,6 +65,14 @@ func enrichCatalog(items []item, root string) error {
 		if _, dup := byID[row.ID]; dup || row.Season < 0 || row.Episode < 0 || !catalogID.MatchString(row.ID) {
 			return invalidCatalog
 		}
+		if private {
+			f := candidateFeatures{Actors: row.Actors, Genres: row.Genres, Plot: row.Plot, Ratings: row.Ratings}
+			if row.Series != "" || row.Season != 0 || row.Episode != 0 || len(row.MovieKeys) > 0 || !f.valid() {
+				return invalidCatalog
+			}
+		} else if row.Ratings != nil {
+			return invalidCatalog
+		}
 		for provider, key := range row.MovieKeys {
 			if (provider != "imdb" && provider != "tmdb") || !catalogID.MatchString(key) || row.Series != "" || row.Season != 0 || row.Episode != 0 {
 				return invalidCatalog
@@ -69,10 +92,14 @@ func enrichCatalog(items []item, root string) error {
 	for i := range items {
 		x := &items[i]
 		row, ok := byID[x.ID]
-		if !ok || x.Source != "STRM" {
+		if !ok || (private && x.Source != "OpenList") || (!private && x.Source != "STRM") {
 			continue
 		}
 		m := &x.details
+		if private {
+			// A sidecar describes an existing file, never an approval or acquisition.
+			m.PrivateRatings = row.Ratings
+		}
 		m.movieKeys = row.MovieKeys
 		m.Series, m.Season, m.Episode = row.Series, row.Season, row.Episode
 		if row.Title != "" {

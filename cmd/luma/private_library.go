@@ -234,14 +234,25 @@ func matchPrivateCloud(tx *sql.Tx, items []item) error {
 			return err
 		}
 		x.details.PrivateCode = code
-		x.details.PrivateRatings = f.Ratings
+		if len(f.Ratings) > 0 {
+			x.details.PrivateRatings = f.Ratings
+		}
+		if title == "" {
+			title = x.details.Title
+		}
 		if title == "" {
 			title = code
 		}
 		x.details.Title = title
-		x.details.Actors = f.Actors
-		x.details.Genres = f.Genres
-		x.details.Plot = f.Plot
+		if len(f.Actors) > 0 {
+			x.details.Actors = f.Actors
+		}
+		if len(f.Genres) > 0 {
+			x.details.Genres = f.Genres
+		}
+		if f.Plot != "" {
+			x.details.Plot = f.Plot
+		}
 	}
 	return rows.Err()
 }
