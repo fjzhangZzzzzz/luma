@@ -116,3 +116,34 @@ func TestPrivateCloudFlatListing(t *testing.T) {
 		t.Fatal("expected single flat video")
 	}
 }
+
+func TestPrivateCloudCandidateMatch(t *testing.T) {
+	db, err := openStore(":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if initQueue(db) != nil || importFeed(db, []byte(`[{"code":"TEST-123","plot":"known"},{"code":"TEST-456"},{"code":"TEST-789"}]`)) != nil {
+		t.Fatal("feed")
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	items := []item{
+		{Name: "[test-123] 1080p.mp4", Source: "OpenList"},
+		{Name: "TEST-456.mp4", Source: "OpenList"},
+		{Name: "TEST-456.mkv", Source: "OpenList"},
+		{Name: "TEST-789 TEST-456.mp4", Source: "OpenList"},
+		{Name: "TEST-789.mp4", Source: "Local"},
+	}
+	if matchPrivateCloud(tx, items) != nil || items[0].details.PrivateCode != "TEST-123" || items[0].details.Plot != "known" {
+		t.Fatal("expected one unique match")
+	}
+	for _, x := range items[1:] {
+		if x.details.PrivateCode != "" {
+			t.Fatal("ambiguous or local match")
+		}
+	}
+}
