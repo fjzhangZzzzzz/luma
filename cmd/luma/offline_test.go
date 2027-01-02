@@ -21,12 +21,19 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 		writes int32
 	}{
 		{"accepted", 204, 1},
+		{"https", 204, 1},
 		{"business-error", 502, 1},
 		{"redirect", 502, 1},
 		{"missing-task", 502, 1},
 		{"existing", 409, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			link := "magnet:?xt=urn:btih:" + hash
+			manifest := `[{"sourceId":"opaque_1","target":"TEST-1.mkv","bytes":4294967296,"infoHash":"` + hash + `"}]`
+			if tc.name == "https" {
+				link = "https://media.example/TEST-1.mkv"
+				manifest = strings.Replace(strings.Replace(manifest, "infoHash", "httpsURL", 1), hash, link, 1)
+			}
 			var lists, writes atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "POST" || (r.URL.RawQuery != "" && r.URL.Path != "/api/task/offline_download/info") || r.Header.Get("Cookie") != "" || r.Header.Get("Origin") != "" {
@@ -61,7 +68,7 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 					fmt.Fprint(w, `{"code":200,"data":{"total":0,"content":[]}}`)
 				case "/api/fs/add_offline_download":
 					writes.Add(1)
-					if lists.Load() != 1 || r.Header.Get("Authorization") != writeToken || len(body.URLs) != 1 || body.URLs[0] != "magnet:?xt=urn:btih:"+hash || body.Tool != "115 Open" || body.DeletePolicy != "delete_never" {
+					if lists.Load() != 1 || r.Header.Get("Authorization") != writeToken || len(body.URLs) != 1 || body.URLs[0] != link || body.Tool != "115 Open" || body.DeletePolicy != "delete_never" {
 						t.Error("unexpected offline submission")
 					}
 					switch tc.name {
@@ -83,7 +90,7 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 			dir := t.TempDir()
 			db, mux := setupDispatch(t, filepath.Join(dir, "db.sqlite"), "")
 			cfg := filepath.Join(dir, "offline.json")
-			if err := os.WriteFile(cfg, []byte(`[{"sourceId":"opaque_1","target":"TEST-1.mkv","bytes":4294967296,"infoHash":"`+hash+`"}]`), 0600); err != nil {
+			if err := os.WriteFile(cfg, []byte(manifest), 0600); err != nil {
 				t.Fatal(err)
 			}
 			x, err := newOfflineReceiver(cfg, &previewSource{base: srv.URL, dir: "/incoming", token: "read-only"}, writeToken, 1024)
@@ -105,7 +112,7 @@ func TestOpenListOfflineDispatch(t *testing.T) {
 				w := httptest.NewRecorder()
 				handler.ServeHTTP(w, r)
 				reply := fmt.Sprint(w.Header()) + w.Body.String()
-				for _, secret := range []string{hash, digest, writeToken, "read-only", "task-1", srv.URL, "magnet:", "synthetic-private"} {
+				for _, secret := range []string{link, hash, digest, writeToken, "read-only", "task-1", srv.URL, "magnet:", "synthetic-private"} {
 					if strings.Contains(reply, secret) {
 						t.Fatal("sensitive dispatch response")
 					}
@@ -234,4 +241,30 @@ func TestMagnetManifestPreview(t *testing.T) {
 	if err != nil || len(plans) != 1 || plans[0].Blocked || plans[0].SourceID != identify("offline-source", "", hash) || !plans[0].Subtitles {
 		t.Fatal("invalid preview")
 	}
+}
+
+func TestOfflineHTTPSManifest(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sources.json")
+	src := &previewSource{base: "https://storage.example", dir: "/test", token: "read"}
+	row := `[{"sourceId":"opaque_1","target":"TEST-1.webm","bytes":44810800,"httpsURL":"https://media.example/film.webm"}]`
+	check := func(data string, ok bool) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		x, err := newOfflineReceiver(file, src, "write", 1)
+		if (err == nil) != ok {
+			t.Fatal("清单判断错误", err)
+		}
+		if ok && x.files["opaque_1"].filename != "film.webm" {
+			t.Fatal("未使用交付文件名")
+		}
+	}
+	check(row, true)
+	for _, link := range []string{"http://media.example/film.webm", "https://127.0.0.1/film.webm", "https://media.local/film.webm", "https://user@media.example/film.webm", "https://media.example/film.webm?key=value", "https://media.example/film.mp4", "https://media.example/film.webm#x"} {
+		check(strings.Replace(row, "https://media.example/film.webm", link, 1), false)
+	}
+	check(strings.Replace(row, `"bytes":44810800,`, "", 1), false)
+	check(strings.Replace(row, `"bytes":`, `"infoHash":"0123456789abcdef0123456789abcdef01234567","bytes":`, 1), false)
+	check(strings.Replace(row, `"bytes":`, `"deliveredName":"wrong.webm","bytes":`, 1), false)
 }

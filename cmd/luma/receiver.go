@@ -63,7 +63,7 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 	names := map[string]bool{}
 	for d.More() {
 		var v delivery
-		var magnet string
+		var magnet, direct string
 		var height int
 		var subtitles bool
 		fields := map[string]any{"sourceId": &v.SourceID, "target": &v.Target, "height": &height, "subtitles": &subtitles}
@@ -71,6 +71,7 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 			fields["bytes"] = &v.Bytes
 			fields["infoHash"] = &v.url
 			fields["magnet"] = &magnet
+			fields["httpsURL"] = &direct
 			fields["deliveredName"] = &v.filename
 		} else {
 			fields["bytes"] = &v.Bytes
@@ -87,7 +88,19 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 			delete(fields, "bytes")
 			_, missingMagnet := fields["magnet"]
 			_, missingHash := fields["infoHash"]
-			if missingMagnet == missingHash {
+			_, missingDirect := fields["httpsURL"]
+			delete(fields, "httpsURL")
+			if !missingDirect {
+				if !missingMagnet || !missingHash || !validOfflineHTTPS(direct) || v.Bytes <= 0 {
+					return nil, os.ErrInvalid
+				}
+				v.url = direct
+				name := filepath.Base(direct)
+				if v.filename != "" && v.filename != name {
+					return nil, os.ErrInvalid
+				}
+				v.filename = name
+			} else if missingMagnet == missingHash {
 				return nil, os.ErrInvalid
 			}
 			delete(fields, "magnet")
@@ -116,7 +129,7 @@ func loadReceiver(file string, x *receiver, budget int64) (*receiver, error) {
 			return nil, os.ErrInvalid
 		}
 		if x.cloud != nil {
-			if budget <= 0 || !infoHashPattern.MatchString(v.url) {
+			if budget <= 0 || (direct == "" && !infoHashPattern.MatchString(v.url)) {
 				return nil, os.ErrInvalid
 			}
 			if v.filename == "" {

@@ -2207,7 +2207,8 @@ async function receiverCurrent(mode){
  $('queueNote').textContent='无法确认接收端配置，未发送。请刷新页面核对。'
  return false
 }
-function offlineProgress(id){
+function offlineProgress(record){
+ const id=record.id
  const panel=el('div'),status=el('p','muted','')
  const labels={pending:'排队中',running:'下载中',succeeded:'任务完成，请刷新核对文件',canceling:'正在取消',canceled:'已取消',retrying:'服务端重试中',failing:'处理失败中',failed:'服务端报告失败，请先刷新核对文件，勿重复提交'}
  const check=btn('查询 115 进度',async()=>{
@@ -2218,6 +2219,10 @@ function offlineProgress(id){
    if(!r.ok)throw Error()
    const value=await r.json()
    if(!Object.hasOwn(labels,value.state)||!Number.isFinite(value.progress))throw Error()
+   if(value.state==='failed'&&record.staged?.mediaId&&!record.sizeMismatch&&!record.imported){
+    status.textContent='任务报错，但上次刷新已匹配暂存文件。请核对内容，勿重复提交。'
+    return
+   }
    status.textContent=labels[value.state]+(value.state==='running'?' · '+Math.floor(value.progress)+'%':'')
   }catch{status.textContent='暂时无法确认进度，请稍后查询，勿重复提交。'}
   finally{check.disabled=false}
@@ -2358,7 +2363,7 @@ async function queueUpdate(change,focusId){
      if(!record.receiver&&record.status==='unknown'&&record.canReconcile===true)row.append(receiptPanel(record))
     }else{
      row.append(el('p','',record.receiver==='openlist115'?'已提交至 115，文件可能保留原名，不会自动入库。':record.receiver==='verified'?'本地下载已确认':record.reconciled===true?'接收端已受理 · 人工回执核对':'接收端已受理 · 直接确认'))
-     if(record.receiver==='openlist115'&&receiver==='openlist115')row.append(offlineProgress(x.id))
+     if(record.receiver==='openlist115'&&receiver==='openlist115')row.append(offlineProgress(record))
      if(record.taste)row.append(previewTastePanel(record))
      if(record.imported)row.append(el('p','muted','已完成复制，暂存原件保留。'))
      if(record.sizeMismatch)row.append(el('p','','交付大小与清单不符，已暂停试看和入库。文件保留在暂存区。'))

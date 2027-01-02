@@ -6,9 +6,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,6 +19,16 @@ import (
 
 // 解析后只保留规范化的 v1 哈希值。禁止访问 tracker 或展示用 URL。
 var infoHashPattern = regexp.MustCompile("^[0-9a-f]{40}$")
+
+// 仅接受由操作员列出的无凭据公开文件地址。任务提供方会收到完整来源。
+func validOfflineHTTPS(raw string) bool {
+	if !strings.HasPrefix(raw, "https://") || !validDiscoveryURL(raw) {
+		return false
+	}
+	u, _ := url.Parse(raw)
+	host := strings.ToLower(u.Hostname())
+	return net.ParseIP(host) == nil && u.Port() == "" && strings.Contains(host, ".") && !strings.HasSuffix(host, ".") && !strings.HasSuffix(host, ".local") && !strings.HasSuffix(host, ".localhost") && video(filepath.Base(u.Path))
+}
 
 func magnetHash(raw string) string {
 	if len(raw) > 8192 || !strings.HasPrefix(raw, "magnet:?") || strings.ContainsAny(raw, "#\r\n") {
@@ -71,7 +83,11 @@ func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchR
 	if !allowed {
 		return 409
 	}
-	receipt := "openlist115:" + identify("btih", "", file.url)
+	kind, link := "btih", "magnet:?xt=urn:btih:"+file.url
+	if validOfflineHTTPS(file.url) {
+		kind, link = "https", file.url
+	}
+	receipt := "openlist115:" + identify(kind, "", file.url)
 	var reserved bool
 	if err := db.QueryRowContext(parent, "SELECT EXISTS(SELECT 1 FROM dispatch_outbox WHERE candidate=? OR source_id=? OR target=? OR request_id=?) OR EXISTS(SELECT 1 FROM offline_receipts WHERE scope=? AND filename=? COLLATE NOCASE)", v.ID, v.SourceID, v.Target, receipt, x.cloud.scope(), file.filename).Scan(&reserved); err != nil {
 		return 500
@@ -93,7 +109,7 @@ func (x *receiver) submitOffline(parent context.Context, db *sql.DB, v dispatchR
 		}
 	}
 	body, _ := json.Marshal(map[string]any{
-		"path": s.dir, "urls": []string{"magnet:?xt=urn:btih:" + file.url},
+		"path": s.dir, "urls": []string{link},
 		"tool": "115 Open", "delete_policy": "delete_never",
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base+"/api/fs/add_offline_download", bytes.NewReader(body))
