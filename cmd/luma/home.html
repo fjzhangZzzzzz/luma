@@ -1100,6 +1100,20 @@ async function loadDiscoveryHome(root,change=null){
  }
  if(pending.length){
   const budget={remaining:homeTranslations}
+  const ranked=pending.map(x=>({x,r:x.summary.ratings?.find(r=>r.source==='JavDB'&&r.votes>0)})).filter(v=>v.r)
+   .sort((a,b)=>b.r.score-a.r.score||b.r.votes-a.r.votes).slice(0,12)
+  if(ranked.length){
+   const section=el('section','ratedDiscovery')
+   shelf(section,'JavDB 高分候选',ranked.map(v=>v.x),null,x=>{
+    const rating=ranked.find(v=>v.x.id===x.id).r
+    const card=discoveryCard(x)
+    card.append(el('small','muted',rating.score.toFixed(2)+' / 10 · '+rating.votes.toLocaleString('zh-CN')+' 人评价'))
+    const evidence=indexEvidence(x.summary)
+    if(evidence)card.append(evidence)
+    return card
+   })
+   root.append(section)
+  }
   const recent=recentImports(pending)
   if(recent.length){
    const section=el('section','recentImports')

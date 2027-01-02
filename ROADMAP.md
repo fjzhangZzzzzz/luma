@@ -11,7 +11,9 @@
 3. 用 OpenList 115 Open 提交一项获准任务，核对回执和实际交付文件。状态不明不重投。
 4. 通过内置调用 [Javinizer-Go](https://github.com/javinizer/javinizer-go) 刮削，核对 NFO 番号和标题，再以番号入库并从私有首页试看。
 
-**仍未完成真实联合验收。** 优先复用 [JavMaster 的高评榜缓存](https://github.com/evolutionXMR/javmaster/blob/f151fe99716c1ccd2cfb54b10e0159a4ac0ee2f0/most_wanted.py)。已有该服务时，私有库用 `-javmaster-chart` 指向只读的 `javlibrary_best_rated.json` 绝对路径，替代 `-best-rated`。只接收最近一天的公开榜单，按原顺序选取首个有效作品预览，名次不作为数值评分。JavMaster 需要自行刷新缓存。JAVBus 复用上述本机 API，仍依赖站点可访问。
+**仍未完成真实联合验收。** 私有库可用 `-javdb-weekly` 指向可信的 [javdbapi 程序](https://github.com/RPbro/javdbapi/tree/4f04a57791d3beb10a406f1b764115b639dc5d35) 绝对路径，仅读取一页公开周榜摘要，不读取个人会话。保留有评价人数的评分，按五分制换算至十分制。首页高分候选按已存评分和人数排序，排除已跳过作品，不代表原站排名。与 `-javbus-module` 同时启用时优先抽查当轮评分最高的一部，未取到榜单时回退到公开新作。未设置入库评分规则时不会改变画质资格。
+
+优先复用 [JavMaster 的高评榜缓存](https://github.com/evolutionXMR/javmaster/blob/f151fe99716c1ccd2cfb54b10e0159a4ac0ee2f0/most_wanted.py)。已有该服务时，私有库用 `-javmaster-chart` 指向只读的 `javlibrary_best_rated.json` 绝对路径，替代 `-best-rated`。只接收最近一天的公开榜单，按原顺序选取首个有效作品预览，名次不作为数值评分。JavMaster 需要自行刷新缓存。JAVBus 复用上述本机 API，仍依赖站点可访问。
 
 公开新作可独立启用 `-javbus-module`，传入可信的 [JavBus API 2.1.6](https://github.com/ovnrain/javbus-api/tree/490754db05ebb8a8c0cd8624ee84656e5c423166) 编译产物 `dist/javbus-parser.js` 绝对路径。需要 Node.js、上游依赖及编译产物。Luma 每次启动和间隔至少 12 小时的发现刷新会调用模块，读取首屏和首个符合编号条件的作品详情与版本。不会启动额外 HTTP 服务。只保存公开候选，版本摘要保留在当前进程，未核实的标签不用于自动交付。这个来源没有评分，独立于高评榜，与本机 JAVBus API 预览二选一。
 
