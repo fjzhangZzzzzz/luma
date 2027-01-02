@@ -242,6 +242,7 @@ func scoreLibrary(items []item, review map[string]int64) func(map[string]state) 
 
 func registerRanking(mux *http.ServeMux, items []item, db *sql.DB) {
 	registerReviewActors(mux, db)
+	registerRatingRecheck(mux, db)
 	mux.HandleFunc("GET /api/v1/shortlist", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if _, guest := guestFrom(r); guest {

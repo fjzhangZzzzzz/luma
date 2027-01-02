@@ -300,7 +300,7 @@ Without a block, unknown height needs more data. Favorite cast, classic and
 explicitly rating-qualified items get priority at eligible quality, or a
 replacement hint below it. Missing descriptive evidence can be filtered
 separately. Counts precede other filters. Groups never approve, archive or
-dispatch a candidate and raw provider scores never set the qualification flag.
+dispatch a candidate. Qualification requires an explicit rule or manual choice.
 
 For newly confirmed imports, private shortlist ranking can use the original
 candidate's cast, genres and plot to fill missing fields when learning from
@@ -332,6 +332,15 @@ In the loopback review dialog, expand a candidate to inspect its cast, genres,
 synopsis and individual ratings. Feed records can carry up to eight unique
 sources on a 0–10 scale. An absent vote count is unknown. Zero means a known
 count of zero. By default, ratings alone do not grant a quality exception.
+
+For existing pending items, choose one trusted rating source and enter both
+minimums in local Web review. The 720p recheck button counts only visible
+non-classics with a recorded height of 720–1079 and no prior qualification.
+Confirmation permanently marks up to 200 matches as rating-qualified in
+one transaction. A stale status or failed threshold cancels the batch.
+The action records the evidence, leaves decisions pending and does not
+save a rule for future imports. A higher minimum later does not revoke
+previous qualifications. Version matching still checks the actual source.
 
 To allow 720p when a trusted feed first supplies qualifying ratings, pass
 `-rating-rule Survey:8.2:50 -rating-rule Panel:9:100` (example thresholds).
