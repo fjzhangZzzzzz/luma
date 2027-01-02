@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,7 +24,7 @@ func TestWeeklyRatings(t *testing.T) {
 			t.Fatal("同分时人数优先", e)
 		}
 	}
-	if _, err := saveWeekly(db, []byte(data), true); err != nil {
+	if _, err := saveWeekly(db, []byte(data), true, true); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := db.Begin()
@@ -35,10 +36,36 @@ func TestWeeklyRatings(t *testing.T) {
 	if err != nil || len(scores) != 2 || scores["TEST-123"] == nil || !scores["TEST-123"].Lookup {
 		t.Fatal("周榜快照", err)
 	}
+	calls := 0
+	meta := localInsights(weeklyVersions(http.NotFoundHandler(), db, "", false, func(ctx context.Context, code string) ([]byte, error) {
+		calls++
+		if code != "TEST-123" {
+			t.Fatal("错误的查询编号")
+		}
+		return []byte(`<movie><actor><name>甲</name></actor><genre>剧情</genre><plot>简介</plot></movie>`), nil
+	}))
+	for _, pair := range []struct {
+		body string
+		want int
+	}{{"999", 404}, {"1", 204}, {"1", 429}} {
+		req := httptest.NewRequest("POST", "http://127.0.0.1:18096/api/v1/review/public-metadata", strings.NewReader(pair.body))
+		req.Header.Set("Origin", "http://127.0.0.1:18096")
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "127.0.0.1:9000"
+		w := httptest.NewRecorder()
+		meta.ServeHTTP(w, req)
+		if w.Code != pair.want {
+			t.Fatal(w.Code, pair.want)
+		}
+	}
+	var saved string
+	if calls != 1 || db.QueryRow("SELECT features FROM candidate_features WHERE candidate=1").Scan(&saved) != nil || !strings.Contains(saved, "Javinizer") || !strings.Contains(saved, "简介") || !strings.Contains(saved, "JavDB") {
+		t.Fatal("未合并周榜资料")
+	}
 	if _, err = db.Exec("UPDATE temp.weekly_public SET checked=0"); err != nil {
 		t.Fatal(err)
 	}
-	h := localInsights(weeklyVersions(http.NotFoundHandler(), db, "", false))
+	h := localInsights(weeklyVersions(http.NotFoundHandler(), db, "module", false, nil))
 	for body, want := range map[string]int{"1": 404, "1" + strings.Repeat(" ", 128) + "2": 400} {
 		r := httptest.NewRequest("POST", "http://127.0.0.1:18096/api/v1/review/public-versions", strings.NewReader(body))
 		r.Header.Set("Origin", "http://127.0.0.1:18096")
