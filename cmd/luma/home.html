@@ -688,9 +688,9 @@ function shelf(root,label,list,key,custom){
 }
 let localCovers=false,discoveryHomeEpoch=0
 const interestHint='偏好会影响相似作品的排序，不会通过审核或创建任务。在审核页再次点击可撤销。'
-async function saveInterest(x,choice,scope=""){
+async function saveInterest(x,choice,scope="",undo=false){
  const response=await fetch('/api/v1/review/interest',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({id:x.id,choice,scope,version:x.interest.version})})
+  body:JSON.stringify({id:x.id,choice,scope:choice?scope:"",version:x.interest.version,...(undo?{undo:true}:{})})})
  if(response.status===409){alert('偏好已更新，请核对后重试。');return false}
  if(response.status!==204)throw Error()
  clearAdvice()
@@ -933,8 +933,10 @@ function previewSize(n){
 function previewBudget(entries,limits){
  let tasks=0,bytes=0
  const configured=limits&&[limits.tasks,limits.bytes,limits.parallel].every(n=>Number.isSafeInteger(n)&&n>0)
+ const added=new Set(limits?.added||[])
  const outcomes=entries.map(({x,owned})=>{
   if(owned)return ''
+  if(limits?.newOnly&&!added.has(x.id))return '历史想看 · 不计额度'
   const v=x.version,n=v?.estimatedBytes
   if(!v||v.blocked||!v.height||!Number.isSafeInteger(n)||n<=0)return '资料待核'
   if(!configured)return '额度未设全'
@@ -963,14 +965,19 @@ function previewLimitsEditor(panel,entries,labels){
   input.type='number';input.min=1;input.step=1;input.placeholder='未设置';input.disabled=true
   fields[key]=input;label.append(input);form.append(label)
  }
+ const mode=el('input')
+ mode.type='checkbox';mode.disabled=true
+ const toggle=el('label','flex')
+ toggle.append(mode,el('span','','只预演保存后新增的想看'))
+ form.append(toggle)
  const save=btn('保存预演额度',async()=>{
-  const values={version:limits.version}
+  const values={version:limits.version,newOnly:mode.checked}
   for(const [key,input] of Object.entries(fields)){
    const n=input.value===''?0:Number(input.value)*(key==='bytes'?1048576:1)
    if(!input.checkValidity()||!Number.isSafeInteger(n)){input.reportValidity();summary.textContent='请填写有效的正整数，或留空清除。';return}
    values[key]=n
   }
-  save.disabled=true
+  save.disabled=true;mode.disabled=true
   for(const input of Object.values(fields))input.disabled=true
   try{
    const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)})
@@ -981,7 +988,7 @@ function previewLimitsEditor(panel,entries,labels){
    summary.textContent='已保存 · '+summary.textContent
   }catch{summary.textContent='额度未确认，请刷新核对。';return}
   for(const input of Object.values(fields))input.disabled=false
-  save.disabled=false
+  save.disabled=false;mode.disabled=false
  })
  save.disabled=true
  form.append(save)
@@ -992,6 +999,7 @@ function previewLimitsEditor(panel,entries,labels){
    input.value=data[key]?data[key]/(key==='bytes'?1048576:1):''
    input.disabled=false
   }
+  mode.checked=!!data.newOnly;mode.disabled=false
   paint();save.disabled=false
  }).catch(()=>summary.textContent='无法读取本库额度，请刷新核对。')
 }
@@ -1005,7 +1013,7 @@ function showWantedPreview(root,all,matches,expanded){
  panel.open=!!restore||expanded
  let focus
  panel.append(el('summary','','想看 · 拟执行清单（仅预览） · 新增候选 '+(plan.entries.length-plan.existing)+' · 已有 '+plan.existing+' · 已知用量 '+(plan.bytes?previewSize(plan.bytes):'暂无')+' · 大小未知 '+plan.unknown),
-  el('p','muted','按清单顺序从零测算一天的用量，含历史想看。仅预演，不授权目录、不提交任务。留空保存可清除额度。'))
+  el('p','muted','按清单顺序从零测算一天的用量，默认含历史想看。勾选并保存后，原有想看仅展示。关闭后再开启会重新开始统计。仅预演，不授权目录、不提交任务。留空保存可清除额度。'))
  const labels=[]
  const editor=el('div','quotaPreview')
  panel.append(editor)
@@ -1079,7 +1087,7 @@ async function loadDiscoveryHome(root,change=null){
   const undo=btn('撤销',async()=>{
    undo.disabled=true
    try{
-    await saveInterest(fresh,change.x.interest.choice,change.x.interest.scope)
+    await saveInterest(fresh,change.x.interest.choice,change.x.interest.scope,true)
     if($('candidates').open)await queueUpdate()
     else if(root.isConnected)await loadDiscoveryHome(root)
    }catch{alert('撤销结果未确认，请刷新核对。')}
