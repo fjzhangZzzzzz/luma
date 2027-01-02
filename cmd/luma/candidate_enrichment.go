@@ -70,7 +70,7 @@ func importCandidateNFO(db *sql.DB, root string, rules ...ratingRule) error {
 	}
 	defer tx.Rollback()
 	for _, in := range inputs {
-		if err = saveCandidateFeatures(tx, in.Code, in.candidateFeatures, rules...); err != nil {
+		if err = saveSourcedFeatures(tx, in.Code, in.candidateFeatures, "NFO", rules...); err != nil {
 			return err
 		}
 	}

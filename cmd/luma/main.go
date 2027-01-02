@@ -20,6 +20,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -454,6 +455,7 @@ func main() {
 	cert := flag.String("tls-cert", "", "TLS certificate chain path")
 	keyFile := flag.String("tls-key", "", "TLS private key path")
 	candidateNFO := flag.String("candidate-nfo", "", "optional trusted local metadata directory for pending candidates")
+	publisherLimit := flag.Int("publisher-details", 0, "每轮最多补充的发行方公开详情数（0–4，默认关闭）")
 	var listing, xmlFeed, feedURL discoverySources
 	flag.Var(&listing, "discover-listing", "可信 HTML 榜单地址，可重复指定")
 	flag.Var(&xmlFeed, "discover-xml", "可信 RSS 2.0 或 Atom 地址，可重复指定")
@@ -621,6 +623,9 @@ func main() {
 	}
 	if *versionsURL != "" && (*versions != "" || !validDiscoveryURL(*versionsURL)) {
 		log.Fatal("Use one valid version inventory source")
+	}
+	if *publisherLimit < 0 || *publisherLimit > 4 || (*publisherLimit > 0 && (!*privateLibrary || !slices.Contains(listing, publisherReleases))) {
+		log.Fatal("发行方详情补全需配置私有库和发行页，每轮最多四条")
 	}
 	for _, endpoint := range listing {
 		if endpoint == publisherReleases && !*privateLibrary {
@@ -828,7 +833,9 @@ func main() {
 			if *charts != "" && importCharts(db, *charts) != nil {
 				failed = append(failed, "localCharts")
 			}
-			failed = append(failed, listing.refresh("listing", func(endpoint string) error { return discoverListing(context.Background(), db, endpoint) })...)
+			failed = append(failed, listing.refresh("listing", func(endpoint string) error {
+				return discoverListingDetails(context.Background(), db, endpoint, *publisherLimit)
+			})...)
 			failed = append(failed, xmlFeed.refresh("syndication", func(endpoint string) error { return discoverSyndication(context.Background(), db, endpoint, rules...) })...)
 			if *candidateNFO != "" && importCandidateNFO(db, *candidateNFO, rules...) != nil {
 				failed = append(failed, "candidateNFO")
@@ -839,7 +846,9 @@ func main() {
 			return failed
 		}}
 		if len(listing) == 1 && listing[0] == publisherReleases {
-			discovery.retryListing = func() error { return discoverListing(context.Background(), db, publisherReleases) }
+			discovery.retryListing = func() error {
+				return discoverListingDetails(context.Background(), db, publisherReleases, *publisherLimit)
+			}
 		}
 		discovery.poll(false, false)
 		if *every > 0 {

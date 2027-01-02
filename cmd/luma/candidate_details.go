@@ -57,11 +57,11 @@ func candidateDetails(db *sql.DB, next http.Handler, endpoint, model, key string
 			return
 		}
 		var data struct {
-			candidateFeatures
+			storedFeatures
 			Translation  string `json:"translatedPlot,omitempty"`
 			CanTranslate bool   `json:"canTranslate"`
 		}
-		if err != nil || json.Unmarshal([]byte(encoded), &data.candidateFeatures) != nil {
+		if err != nil || json.Unmarshal([]byte(encoded), &data.storedFeatures) != nil {
 			w.WriteHeader(500)
 			return
 		}
