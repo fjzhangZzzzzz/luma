@@ -16,7 +16,7 @@ const busModuleRunner = `
 import {getMoviesByPage,getMovieDetail,getMovieMagnets} from './javbus-parser.js'
 const {movies}=await getMoviesByPage({})
 const list=movies.slice(0,40).map(({id,title})=>({id,title}))
-const id=list.find(m=>/^[A-Z]{2,12}-[0-9]{3,5}$/.test(m.id))?.id
+const id=process.env.LUMA_PUBLIC_PICK||list.find(m=>/^[A-Z]{2,12}-[0-9]{3,5}$/.test(m.id))?.id
 let title='',rows=[]
 try{
  if(id){
@@ -30,26 +30,34 @@ try{
 process.stdout.write(JSON.stringify({list,id,title,rows}))
 `
 
-func refreshBusModule(ctx context.Context, db *sql.DB, module string) error {
+func refreshBusModule(ctx context.Context, db *sql.DB, module, top string) error {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "--input-type=module", "-e", busModuleRunner)
 	cmd.Dir = filepath.Dir(module)
-	cmd.Env = []string{"NODE_ENV=production"}
-	for _, kv := range os.Environ() {
-		k, _, _ := strings.Cut(kv, "=")
-		switch strings.ToUpper(k) {
-		case "SYSTEMROOT", "PATH", "TEMP", "TMP", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY":
-			cmd.Env = append(cmd.Env, kv)
-		}
+	cmd.Env = publicCommandEnv()
+	if publicCode.MatchString(top) {
+		cmd.Env = append(cmd.Env, "LUMA_PUBLIC_PICK="+top)
 	}
 	data, e := cmd.Output()
 	if e != nil {
 		return discoveryIssue("unavailable")
 	}
-	return applyBusModule(db, data)
+	return applyPublicBatch(db, data, top)
 }
-func applyBusModule(db *sql.DB, data []byte) error {
+func publicCommandEnv() []string {
+	env := []string{"NODE_ENV=production"}
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(k) {
+		case "SYSTEMROOT", "PATH", "TEMP", "TMP", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY":
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+func applyBusModule(db *sql.DB, data []byte) error { return applyPublicBatch(db, data, "") }
+func applyPublicBatch(db *sql.DB, data []byte, top string) error {
 	var batch struct {
 		List      []struct{ ID, Title string }
 		ID, Title string
@@ -83,7 +91,7 @@ func applyBusModule(db *sql.DB, data []byte) error {
 		return errCandidate
 	}
 	detail, ok := syndicationCandidate(batch.Title, candidateFeatures{})
-	if !seen[batch.ID] || !ok || detail.Code != batch.ID || len(batch.Rows) == 0 {
+	if (!seen[batch.ID] && (top == "" || batch.ID != top)) || !ok || detail.Code != batch.ID || len(batch.Rows) == 0 {
 		return discoveryIssue("versions")
 	}
 	return busHints(db, batch.ID, batch.Rows)
