@@ -128,6 +128,13 @@ test('索引线索仅展示整包标注，不计入单文件预算',()=>{
  ctx.indexEvidence(summary)
  assert.ok(lines.some(x=>x.includes('1080p')&&x.includes('整包')&&x.includes('中文字幕')))
  const plan=ctx.wantedPreview([{summary,interest:{choice:'want'}}],new Set())
+ assert.match(plan.entries[0].reason,/待核实交付版本/)
+ const empty={code:'B',indexEmptyAt:1700000000}
+ ctx.indexEvidence(empty)
+ assert.ok(lines.some(x=>x.includes('抽样未命中')))
+ const missing=ctx.wantedPreview([empty,{code:'C'}].map(summary=>({summary,interest:{choice:'want'}})),new Set())
+ assert.match(missing.entries[0].reason,/等待后续刷新/)
+ assert.match(missing.entries[1].reason,/暂无有效查询记录/)
  assert.equal(plan.unknown,1)
  assert.equal(plan.bytes,0)
  assert.equal(ctx.previewBudget(plan.entries,{tasks:1,parallel:1,bytes:8589934592}).tasks,0)
