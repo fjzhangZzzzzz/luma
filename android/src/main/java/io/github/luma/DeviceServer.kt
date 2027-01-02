@@ -16,7 +16,9 @@ internal fun parseDeviceSetup(line: String): DeviceServer? {
     val parts = line.split(' ', limit = 4)
     if (parts.size != 3) return null
     val (_, origin, pin) = parts
-    if (serverOrigin(origin) != origin || pin.isEmpty() || !validPin(pin)) return null
+    if (serverOrigin(origin) != origin) return null
+    if (origin.startsWith("http://")) return if (pin == "-") DeviceServer(origin) else null
+    if (pin.isEmpty() || !validPin(pin)) return null
     return DeviceServer(origin, pin)
 }
 
@@ -24,7 +26,7 @@ internal fun parseDeviceSetup(line: String): DeviceServer? {
 internal class DeviceServer(val origin: String, val pin: String = "") {
     init {
         require(sessionOrigin(origin) != null)
-        require(validPin(pin) && (pin.isEmpty() || serverOrigin(origin) == origin))
+        require(validPin(pin) && (pin.isEmpty() || origin.startsWith("https://")))
     }
 
     private val sockets by lazy {

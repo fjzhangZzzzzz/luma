@@ -93,3 +93,56 @@ func TestDeviceExpiryOnlyOnLocalLibrary(t *testing.T) {
 		}
 	}
 }
+
+func TestHouseholdDeviceHTTP(t *testing.T) {
+	const addr, peer = "192.168.80.10:18098", "192.168.80.12"
+	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+	for _, tc := range [][5]string{
+		{"", "0.0.0.0:18098", peer, "", ""},
+		{"", "8.8.8.8:18098", peer, "", ""},
+		{"", "[fd00::1]:18098", "fd00::2", "", ""},
+		{"", addr, "", "", ""},
+		{"", addr, "8.8.8.8", "", ""},
+		{addr, addr, peer, "", ""},
+		{"", addr, peer, "cert", ""},
+		{"", addr, peer, "", "key"},
+	} {
+		if _, err := deviceServer(backend, tc[0], tc[1], tc[2], tc[3], tc[4]); err == nil {
+			t.Fatalf("accepted %v", tc)
+		}
+	}
+	srv, err := deviceServer(backend, "", addr, peer, "", "")
+	if err != nil || srv.TLSConfig != nil {
+		t.Fatal("expected plain HTTP", err)
+	}
+	for _, tc := range []struct {
+		ip, path string
+		status   int
+	}{
+		{peer, "library", 204}, {"192.168.80.13", "library", 403}, {peer, "review/device-setup", 403},
+	} {
+		r := httptest.NewRequest("GET", "/api/v1/"+tc.path, nil)
+		r.Host, r.RemoteAddr = addr, tc.ip+":1234"
+		w := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(w, r)
+		if w.Code != tc.status {
+			t.Fatalf("%v got %d", tc, w.Code)
+		}
+	}
+	h := deviceSetup(backend, srv)
+	for _, path := range []string{"library", "review/device-setup"} {
+		r := httptest.NewRequest("GET", "http://127.0.0.1:18096/api/v1/"+path, nil)
+		r.RemoteAddr = "127.0.0.1:45678"
+		r = r.WithContext(context.WithValue(r.Context(), insightsAdmin{}, true))
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if path == "library" {
+			if w.Header().Get("X-Luma-Device-Scheme") != "http" || w.Header().Get("X-Luma-Device-Expires") != "" {
+				t.Fatal("unexpected HTTP setup headers")
+			}
+		} else if strings.TrimSpace(w.Body.String()) != `{"expires":0,"profile":"LUMA1 http://192.168.80.10:18098 -"}` {
+			t.Fatal("unexpected HTTP setup profile")
+		}
+	}
+}

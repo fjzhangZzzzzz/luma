@@ -18,6 +18,29 @@ import kotlin.concurrent.thread
 class DeviceServerTest {
     @get:Rule val folder = TemporaryFolder()
 
+    @Test fun explicitLanHttpRequiresPrivateLiteralPortAndNoPin() {
+        val digest = "ab".repeat(32)
+        for (host in listOf("10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.1.2")) {
+            val origin = "http://$host:8096"
+            assertEquals(origin, sessionOrigin(origin))
+            val server = requireNotNull(parseDeviceSetup("LUMA1 $origin -"))
+            assertEquals("", server.pin)
+            val request = server.open("/api/v1/pair")
+            assertEquals("$origin/api/v1/pair", request.url.toString())
+            assertFalse(request.instanceFollowRedirects)
+            assertNull(parseDeviceSetup("LUMA1 $origin $digest"))
+            assertThrows(IllegalArgumentException::class.java) { DeviceServer(origin, digest) }
+        }
+        assertNull(parseDeviceSetup("LUMA1 https://192.168.1.2:8096 -"))
+        for (authority in listOf("10.0.0.1", "10.0.0.1:0", "10.0.0.1:65536", "10.0.0.1:80/api",
+            "172.15.0.1:80", "172.32.0.1:80", "192.169.0.1:80", "169.254.0.1:80", "8.8.8.8:80",
+            "010.0.0.1:80", "10.1:80", "10.0.0.256:80", "10.0.0.1.example:80", "[::1]:80",
+            "user@10.0.0.1:80", "10.0.0.1:80?q", "10.0.0.1:80#frag")) {
+            assertNull(authority, serverOrigin("http://$authority"))
+            assertNull(parseDeviceSetup("LUMA1 http://$authority -"))
+        }
+    }
+
     @Test fun validatesScopeAndFingerprint() {
         val digest = "ab".repeat(32)
         for (value in listOf(digest.dropLast(1), digest + "0", "z".repeat(64), " $digest")) {

@@ -457,6 +457,7 @@ func main() {
 	every := flag.Duration("discover-every", 0, "poll period (minimum 15m), default once at startup")
 	cloudRescan := flag.Duration("private-rescan", 0, "refresh a private OpenList library periodically (minimum 5m)")
 	rescan := flag.Duration("strm-rescan", 0, "refresh a dedicated STRM library periodically (minimum 5m)")
+	plainDeviceAddr := flag.String("device-http", "", "development only: unencrypted household device listener on RFC1918 IPv4:port")
 	mobileAddr := flag.String("device-https", "", "optional private device TLS listener IP:port")
 	allowedDevices := flag.String("device-allow", "", "comma-separated permitted device IPs")
 	mobileCert := flag.String("device-cert", "", "device TLS server certificate")
@@ -604,9 +605,9 @@ func main() {
 	if *dispatchURL != "" {
 		dispatchKey = os.Getenv("LUMA_DISPATCH_KEY")
 	}
-	mobileTLS := *mobileAddr != "" || *allowedDevices != "" || *mobileCert != "" || *mobileKey != ""
-	if mobileTLS && (!*tv || *indexOnly || *containerHTTP) {
-		log.Fatal("Use -tv for private device TLS without container or index-only mode")
+	mobileEnabled := *plainDeviceAddr != "" || *mobileAddr != "" || *allowedDevices != "" || *mobileCert != "" || *mobileKey != ""
+	if mobileEnabled && (*privateLibrary || !*tv || *indexOnly || *containerHTTP) {
+		log.Fatal("Use -tv for household devices without container or index-only mode")
 	}
 	if *localRescan && (*folder == "" || *base != "" || *strmRoot != "" || *indexOnly || *containerHTTP || *nfo != "") {
 		log.Fatal("Local refresh requires a dedicated local library and loopback administration")
@@ -921,18 +922,22 @@ func main() {
 			log.Fatal("Cannot load paired device")
 		}
 		devices := http.Server{Addr: "127.0.0.1:18097", Handler: pair.device(handler), ReadHeaderTimeout: 5 * time.Second}
-		if mobileTLS {
-			secure, err := deviceTLS(devices.Handler, *mobileAddr, *allowedDevices, *mobileCert, *mobileKey)
+		if mobileEnabled {
+			mobile, err := deviceServer(devices.Handler, *mobileAddr, *plainDeviceAddr, *allowedDevices, *mobileCert, *mobileKey)
 			if err != nil {
-				log.Fatal("Invalid device HTTPS configuration")
+				log.Fatal("Invalid device listener configuration")
 			}
-			handler = deviceSetup(handler, secure)
-			listener, err := net.Listen("tcp", secure.Addr)
+			handler = deviceSetup(handler, mobile)
+			listener, err := net.Listen("tcp", mobile.Addr)
 			if err != nil {
-				log.Fatal("Cannot bind device HTTPS listener")
+				log.Fatal("Cannot bind device listener")
 			}
 			go func() {
-				if secure.ServeTLS(listener, "", "") != nil {
+				if mobile.TLSConfig == nil {
+					log.Print("Development device HTTP enabled. Pairing, credentials and media are unencrypted.")
+					log.Fatal(mobile.Serve(listener))
+				}
+				if mobile.ServeTLS(listener, "", "") != nil {
 					log.Fatal("Device TLS listener stopped")
 				}
 			}()
