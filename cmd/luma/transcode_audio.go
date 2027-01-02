@@ -64,40 +64,57 @@ func registerAudioTracks(mux *http.ServeMux, sources map[string]http.HandlerFunc
 			w.WriteHeader(404)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-		defer cancel()
-		if !audioProbeGate.acquire(ctx) {
-			w.WriteHeader(429)
-			return
-		}
-		defer audioProbeGate.release()
-		source, stop, err := loopbackMedia(ctx, open, nil)
-		if err != nil {
-			w.WriteHeader(502)
-			return
-		}
-		defer stop()
-		cmd := command(ctx, source)
-		out, err := cmd.StdoutPipe()
-		if err != nil || cmd.Start() != nil {
-			w.WriteHeader(502)
-			return
-		}
-		const limit = 64 << 10
-		data, err := io.ReadAll(io.LimitReader(out, limit+1))
-		if err != nil || len(data) > limit {
-			cancel()
-		}
-		if cmd.Wait() != nil || ctx.Err() != nil {
-			w.WriteHeader(502)
-			return
-		}
-		tracks := parseAudioTracks(string(data))
-		if len(tracks) == 0 {
+		probeStreams(w, r, open, command, false)
+	})
+}
+func probeStreams(w http.ResponseWriter, r *http.Request, open http.HandlerFunc, command func(context.Context, string) *exec.Cmd, facts bool) {
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	if !audioProbeGate.acquire(ctx) {
+		w.WriteHeader(429)
+		return
+	}
+	defer audioProbeGate.release()
+	source, stop, err := loopbackMedia(ctx, open, nil)
+	if err != nil {
+		w.WriteHeader(502)
+		return
+	}
+	defer stop()
+	cmd := command(ctx, source)
+	var diagnostics probeLog
+	if facts {
+		cmd.Stderr = &diagnostics
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		w.WriteHeader(502)
+		return
+	}
+	const limit = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(out, limit+1))
+	if err != nil || len(data) > limit {
+		cancel()
+	}
+	if cmd.Wait() != nil || ctx.Err() != nil {
+		w.WriteHeader(502)
+		return
+	}
+	if facts {
+		v, ok := parseMediaFacts(string(data), string(diagnostics))
+		if !ok {
 			w.WriteHeader(502)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(tracks)
-	})
+		json.NewEncoder(w).Encode(v)
+		return
+	}
+	tracks := parseAudioTracks(string(data))
+	if len(tracks) == 0 {
+		w.WriteHeader(502)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(tracks)
 }

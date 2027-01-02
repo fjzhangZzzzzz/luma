@@ -138,6 +138,9 @@ func registerTranscode(mux *http.ServeMux, items []item, ffmpeg string) {
 		return
 	}
 	sources := transcodeSources(items)
+	mux.HandleFunc("GET /api/v1/media-facts/{id}", func(w http.ResponseWriter, r *http.Request) {
+		probeFacts(w, r, sources[r.PathValue("id")], ffmpeg)
+	})
 	registerCompatible(mux, sources, func(ctx context.Context, source string, ms int64, audio string) *exec.Cmd {
 		return compatibleCommand(ctx, ffmpeg, source, ms, audio)
 	})

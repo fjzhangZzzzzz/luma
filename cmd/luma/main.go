@@ -1025,6 +1025,9 @@ func main() {
 		if previews != nil {
 			local := http.NewServeMux()
 			registerDispatchHistory(local, db, *dispatchURL != "", previews)
+			if *ffmpeg != "" {
+				registerStagedFacts(local, db, previews, *ffmpeg)
+			}
 			local.Handle("/", handler)
 			handler = local
 			if downloads != nil {
